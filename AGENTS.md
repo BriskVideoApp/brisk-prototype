@@ -1,16 +1,26 @@
 # AGENTS.md - Brisk Prototype
 
-You are working on the Brisk prototype. Brisk is a SaaS for video production teams. This repo is a front-end-only reference. The developer will rebuild it for production. Read this file fully before doing anything else.
+You are working on Brisk, a SaaS for video production teams. This repository contains the approved mock prototype and a bounded, test-only backend. Read this file fully before doing anything else. Speak to Tom in plain language; explain technical terms when needed.
+
+## Start here and preserve the work
+
+Read `README.md` for setup/checks, `Docs/backend-test-foundation.md` for current architecture and product decisions, and `Docs/cloud-continuation-handoff.md` for the checkpoint and next steps. These four files are the current working guide. Dated reviews and the original PDFs are evidence, not current execution instructions. Do not depend on another chat or assistant's memory.
+
+The authoritative working copy is this repository, `/workspace/brisk-prototype` in the original cloud workspace. Reviewed Brief/HTTP source has been consolidated here. `/workspace/shared` archives and older candidate directories are recovery/reference copies, not parallel places to implement features. Tom approved saving the complete consolidated work, including earlier UI changes, on `codex/backend-foundation` as a local Git checkpoint. Check `git status` and `git log -1` before editing; preserve any subsequent changes. No push is authorised.
+
+Tom approved consolidation, documentation and fresh-copy local verification. Browser wiring to the new HTTP API is a separate next step to review with him. This checkpoint does not authorise new product features or changes to the live test service.
+
+Local reads, documentation, reversible checks and previously authorised local implementation need no repeated approval. Obtain explicit approval before creating/switching branches, staging/committing/pushing/merging, deploying or changing aliases, running hosted migrations/history repair, changing hosted data/access/auth/settings/credentials, creating services, sending email or using real client data. Prepare the exact change and recovery plan before asking. Never put secrets, tokens, private environment files or browser profiles in the repository.
 
 Read `Brisk DS/guidelines/Guidelines.md` before using any component; it defines the exact prefixes, token paths and missing-asset protocol.
 
 ## Working repository and approved rules
 
-- Work in `BriskVideoApp/brisk-prototype` on `codex/unified-brisk-prototype`. Do not switch to or update `main`, or create another branch, unless Tom explicitly asks.
+- Work in `BriskVideoApp/brisk-prototype` on `codex/backend-foundation`. The earlier `codex/unified-brisk-prototype` branch is preserved at its previous commit. Do not switch to or update `main`, or create another branch, unless Tom explicitly asks.
 - Latest explicit user-approved decisions take precedence over older planning documents and screenshots. Existing code is evidence of current behaviour, not proof that a conflicting product decision was approved.
-- The prototype exposes **Studio Admin**, **Studio Staff**, **Studio Freelancer**, **Client Owner** and **Client Teammate** access levels, defined in `src/data/prototype-permissions.ts`. Existing `Studio Staff`, `Studio Freelancer` and `Customer` strings remain compatibility groups. Job titles do not grant access. See the 30 October permission scope in `Docs/desktop-design-baseline.md`.
+- The prototype exposes **Studio Admin**, **Studio Staff**, **Studio Freelancer**, **Client Owner** and **Client Teammate** access levels, defined in `src/data/prototype-permissions.ts`. Existing `Studio Staff`, `Studio Freelancer` and `Customer` strings remain compatibility groups. Job titles do not grant access. Current permission decisions in `Docs/backend-test-foundation.md` override older role restrictions in the desktop baseline and PDFs; code has not yet implemented every new decision.
 - Never use legacy assets from `Brisk Visuals/Flow icons/`. Use the current `StageChip` stage presentation and approved assets exposed through `DsIcon` under `/public/brisk-icons/`.
-- Keep the prototype front-end only with mock data. Product plans for authentication, Studio isolation or integrations do not authorise backend work.
+- Keep ordinary prototype routes mock-only. The authorised backend and `/test-connection` are a separate synthetic test slice. Product plans do not authorise connecting other screens, production services or provider integrations.
 - Preserve this branch's newer production flows, optional Storyboard, Animation, pinned Media, Client preview and project naming behaviour. Do not replace them with older fixed-stage or five-role guidance from `main` or Notion. Resolve material conflicts before changing the affected behaviour.
 - The `brisk-*.md` files are reusable project guidance, not installed Codex `SKILL.md` packages.
 
@@ -28,14 +38,14 @@ Do not automatically run Matt Pocock's full Grill Me, To Spec or To Tickets flow
 
 ## Mission
 
-Make screens that show how Brisk should look and behave. This is a reference, not a finished product.
+Preserve the approved screens while developing and testing the agreed backend slices. The mock prototype is not evidence of working production services.
 
 ## Scope
 
-- **Front-end only.** No backend, no real database, no real auth.
-- **Hard-coded mock data.** Just typed arrays in `src/data/`. No API layer.
-- **No deployment.** `npm run dev` working locally is enough.
-- **No tests.** Skip unless asked.
+- **Mock product UI plus test-only backend.** Supabase Auth/Postgres, shared command checks and restricted database operations support the bounded test workflow.
+- **HTTP boundary exists but is not wired to the browser.** See `Docs/test-http-api.md`. Do not claim deployed or end-to-end HTTP behaviour from unit tests.
+- **No deployment or hosted changes without approval.** Local tests use fake users and a disposable local database, never the hosted project.
+- **Run relevant existing tests and type checks.** Use README commands. For documentation-only changes, check text, links and diff instead of application tests.
 
 ## Current design sequence
 
@@ -54,8 +64,10 @@ Tom approved desktop-first sequencing on 20 October 2026. Get the full desktop U
 - **TypeScript** (strict, no `any`)
 - **Brisk DS** - Yura's component library, sits in `Brisk DS/` at the repo root
 - **npm** for installs
+- **Supabase JS** for the bounded Auth/database test connection
+- **Vitest / Testing Library** for local tests; disposable **PostgreSQL 17 in Docker** for database verification
 
-That is the whole stack. No TanStack Query, no Zustand, no MSW, no Storybook, no Clerk, no React Hook Form. Add nothing without asking Tom first.
+Use the versions in `package-lock.json`; install with `npm ci`. No TanStack Query, no Zustand, no MSW, no Storybook, no Clerk, no React Hook Form. New services or libraries need Tom's approval.
 
 ## Where things live
 
@@ -75,13 +87,19 @@ brisk-prototype/
 
 ├── Brisk Visuals/                  ← exported visual references; archived Flow icons must not be used
 
-├── docs/                           ← feature briefs (added as we go)
+├── Docs/                           ← current guides, decisions and historical reviews
+
+├── supabase/                       ← ordered migrations and local database tests
+
+├── scripts/                        ← disposable database/concurrency runners
 
 └── src/
 
 	├── app/                        ← Next.js pages
 
-	├── components/                 ← prototype-only components
+	├── backend/                    ← shared commands, sessions and HTTP boundary
+
+	├── components/                 ← mock UI and isolated connected test screen
 
 	└── data/                       ← hard-coded mock data
 
@@ -153,17 +171,17 @@ Before building or modifying any screen, read `Docs/References/screen-inventory.
 Use this verification ladder instead:
 
 1. **`npx tsc --noEmit`** - type-check without emitting files. Safe to run any time.
-2. **Runtime check via the running dev server** - curl the affected route (`curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/[route]`) and confirm it returns 200, not 500. This catches hydration errors, client-only crashes, and stale-import bugs that `tsc` misses.
+2. **Run relevant tests and check runtime behaviour** using README commands. An HTTP status checks routing/server response only; inspect the browser for hydration, interaction and visibility errors. A disabled test API should return 503, not 200.
 3. **Only run `npm run build` when the operator explicitly asks** for a production-build check before handing off to a developer. If a production check is unavoidable mid-session, warn the operator first and be ready to guide the operator through `rm -rf .next && npm run dev` afterwards.
 
-`tsc` + a runtime HTTP check is the minimum bar for "work complete". `npm run build` passing is neither necessary nor sufficient - it doesn't catch hydration errors, and it breaks the dev server.
+Type checks, relevant tests and an appropriate runtime check are required for application changes. Database changes also need the local database and concurrency suite. A production build alone does not prove browser behaviour or hosted permissions. Never run it over a live development server's output; use an isolated verification copy when explicitly approved.
 
 ## Final review and handoff
 
 Before marking a ticket complete:
 
 1. Review the diff against the full ticket and acceptance criteria, then against Brisk's role, visibility, visual, terminology and scope rules.
-2. For application changes, run the approved verification above and inspect the affected behaviour in the running prototype on desktop. An HTTP 200 alone does not verify browser interactions or role visibility. Mobile verification is deferred under Current design sequence unless explicitly requested. Do not add tests or run a production build unless requested.
+2. For application changes, run the approved verification above and inspect affected behaviour on desktop. An HTTP 200 alone does not verify browser interactions or role visibility. Add focused regression tests for meaningful backend/permission fixes. Mobile verification is deferred under Current design sequence unless explicitly requested. Production builds require explicit approval.
 3. Fix in-scope issues found during review. Report unresolved gaps, consequential decisions and any checks that could not be run; do not claim unverified behaviour works.
 4. For instruction-only or documentation-only changes, verify the saved text, links and diff instead of running application checks. Confirm application code and assets are unchanged.
 
@@ -189,7 +207,7 @@ The prototype must include a persistent Test mode switcher for:
 - Client Owner
 - Client Teammate
 
-Tom requested this split on 30 October 2026 and supplied the [Brisk User Roles ticket](https://app.notion.com/p/35dabf184ca980abaebee740b3abb5bf). Staff retain all Studio projects. Narrower Staff project visibility and new stage permission controls remain deferred to V2. Preserve existing production actions and Client-only visibility boundaries. This supersedes the earlier three-view restriction, not the front-end-only scope. The unrelated historical five-role/job-title scheme remains superseded.
+Tom requested this split on 30 October 2026 and supplied the [Brisk User Roles ticket](https://app.notion.com/p/35dabf184ca980abaebee740b3abb5bf). Staff retain all Studio projects. Narrower Staff project visibility and new stage permission controls remain deferred. Current approved role decisions are recorded in `Docs/backend-test-foundation.md`. Preserve existing production actions and Client-only visibility boundaries. The unrelated historical five-role/job-title scheme remains superseded.
 
 Tom approved the hybrid desktop navigation on 20 October 2026. Put the role switcher inside the quiet Test mode control at the bottom of the left sidebar, below the account menu and Studio settings where permitted. Preserve the existing top-bar control on narrow screens and clean-entry views while the mobile design pass is deferred.
 
@@ -205,7 +223,7 @@ This is a prototype demo affordance only - in production, role is set by the use
 - **Filmmaker** is a shared professional identity, not an access role.
 - Do not rename code types, stored values or permission identifiers purely for this language change.
 
-## Mock data rules
+## Mock data rules (ordinary prototype routes only)
 
 - Mock data lives in `src/data/` as typed arrays. No fetch calls. Components import data directly.
 - Seed realistic counts: dozens of projects, not 3 demo rows.
@@ -224,10 +242,10 @@ This is a prototype demo affordance only - in production, role is set by the use
 
 ## Don't
 
-- Don't add backend code, real auth, real APIs, or real databases.
+- Don't expand backend work beyond the authorised test slice or treat the mock role switcher as real authorisation.
 - Don't add libraries to the stack without asking.
 - Don't rebuild components that already exist in `Brisk DS/`.
-- Don't write tests or set up CI/CD unless asked.
+- Don't set up deployment automation without approval. Existing local tests are part of normal verification.
 - Use "Stage" for units of work inside a video's production journey (see Production Journey guidance). Development tickets and the existing Today to-do terminology are not additional production stages.
 - Don't use Style Frames / Styleframes as an Active Videos stage. It is redundant for Brisk's current production flow.
 - Don't design Quote, Proposal, or Concept flows - they're not in Brisk yet.

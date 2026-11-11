@@ -1,0 +1,24 @@
+{
+  "name": "Synthetic Studio Brief",
+  "fields": {
+    "workingTitle": {"id":"workingTitle","label":"Working title","value":"","confidence":"missing","source":"missing","required":true},
+    "videoType": {"id":"videoType","label":"Video type","value":"","confidence":"missing","source":"missing","required":true},
+    "platform": {"id":"platform","label":"Platform","value":"","confidence":"missing","source":"missing","required":true},
+    "description": {"id":"description","label":"Description","value":"","confidence":"missing","source":"missing","required":true},
+    "purpose": {"id":"purpose","label":"Purpose","value":"","confidence":"missing","source":"missing","required":false},
+    "audience": {"id":"audience","label":"Who's this video for?","value":"","confidence":"missing","source":"missing","required":true},
+    "feeling": {"id":"feeling","label":"What is the tone?","value":"","confidence":"missing","source":"missing","required":false},
+    "referenceVideos": {"id":"referenceVideos","label":"Any similar videos that already exist?","value":"","confidence":"missing","source":"missing","required":true},
+    "brandKit": {"id":"brandKit","label":"Which brand kit should we use?","value":"","confidence":"missing","source":"missing","required":false},
+    "liveFootage": {"id":"liveFootage","label":"What footage will the video use?","value":"","confidence":"missing","source":"missing","required":true},
+    "voiceover": {"id":"voiceover","label":"Do you want a voiceover?","value":"","confidence":"missing","source":"missing","required":false},
+    "callToAction": {"id":"callToAction","label":"What do we want them to do next?","value":"","confidence":"missing","source":"missing","required":true},
+    "deliverables": {"id":"deliverables","label":"What versions do you need?","value":"","confidence":"missing","source":"missing","required":true},
+    "deadline": {"id":"deadline","label":"When do you need it by?","value":"","confidence":"missing","source":"missing","required":true}
+  },
+  "configuration": {
+    "excludedFieldIds": [], "excludedOptionValues": {}, "showClientDeliveryDates": true,
+    "fieldOrder": ["workingTitle","videoType","platform","description","purpose","audience","feeling","referenceVideos","brandKit","liveFootage","voiceover","callToAction","deliverables","deadline"]
+  },
+  "videoTypeIds": ["Live Action"], "customVideoTypes": [], "customVideoType": null
+}

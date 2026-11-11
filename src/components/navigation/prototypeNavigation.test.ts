@@ -16,6 +16,10 @@ import { getRoleHome } from "@/components/navigation/navigationConfig";
 import { prototypeScenarios } from "@/data/prototype-scenarios";
 
 describe("test mode layout navigation", () => {
+  it.each(["Studio Staff", "Studio Freelancer", "Customer"] as const)("keeps connected test actions outside the mock role shell for %s", (role) => {
+    expect(getAppShellPresentation("/test-connection", true, role)).toBe("standalone");
+    expect(getAppShellPresentation("/test-connection", false, role)).toBe("standalone");
+  });
   it.each([
     "/prototype/journey-entry",
     "/workspaces/northstar-films/clients/harbour-health/portal",
@@ -32,8 +36,6 @@ describe("test mode layout navigation", () => {
   it.each([
     "/studio-onboard",
     "/prototype/journey-entry",
-    "/workspaces/northstar-films/clients/harbour-health/portal",
-    "/customer-dashboard",
   ])("keeps the clean entry layout around %s outside Test Mode", (pathname) => {
     expect(getAppShellPresentation(pathname, false)).toBe("clean-entry");
   });
@@ -43,11 +45,17 @@ describe("test mode layout navigation", () => {
     expect(getAppShellPresentation("/projects/harbour-health-care-journey", true)).toBe("product");
   });
 
-  it("keeps the full Studio header on Client portal previews", () => {
+  it.each(["/workspaces/northstar-films/clients/harbour-health/portal", "/customer-dashboard"])(
+    "retains the approved portal sidebar outside Test Mode on %s", (pathname) => {
+      expect(getAppShellPresentation(pathname, false)).toBe("product");
+    },
+  );
+
+  it("keeps the product shell on Client portals and Studio previews without granting permissions", () => {
     const portal = "/workspaces/northstar-films/clients/loom/portal";
     expect(getAppShellPresentation(portal, true, "Studio Staff")).toBe("product");
     expect(getAppShellPresentation(portal, false, "Studio Staff", true)).toBe("product");
-    expect(getAppShellPresentation(portal, true, "Customer", true)).toBe("clean-entry");
+    expect(getAppShellPresentation(portal, true, "Customer", true)).toBe("product");
   });
 
   it.each([

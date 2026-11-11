@@ -128,9 +128,8 @@ it("saves a Studio change through the shared date picker without creating a prop
   project().deadline = { finalDueAt: clientDate };
   render(<Providers><DeadlineEntry /></Providers>);
   fireEvent.click(screen.getByRole("link", { name: "Open deadline" }));
-  fireEvent.click(screen.getByRole("button", { name: "6 November, 2026" }));
   fireEvent.click(screen.getByRole("button", { name: "Friday, 20 November 2026" }));
-  fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Agreed in our call." } });
+  fireEvent.change(screen.getByLabelText(/Message to Client/), { target: { value: "Agreed in our call." } });
   fireEvent.click(screen.getByRole("button", { name: "Save deadline" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   cleanup();
@@ -145,9 +144,8 @@ it("does not overwrite a deadline changed in another tab while the Studio is edi
   project().deadline = { finalDueAt: clientDate };
   render(<Providers><DeadlineEntry /></Providers>);
   fireEvent.click(screen.getByRole("link", { name: "Open deadline" }));
-  fireEvent.click(screen.getByRole("button", { name: "6 November, 2026" }));
   fireEvent.click(screen.getByRole("button", { name: "Friday, 20 November 2026" }));
-  fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Local draft" } });
+  fireEvent.change(screen.getByLabelText(/Message to Client/), { target: { value: "Local draft" } });
   const agreement: ProjectDeliveryAgreement = { projectId: project().id, originalDate: clientDate, agreedDate: laterDate, proposals: [] };
   const key = `brisk-timing-warnings-v1:${northStarWorkspaceId}:default`;
   act(() => {
@@ -324,27 +322,45 @@ for (const level of prototypeAccessLevels) {
       act(() => { expect(hook.result.current.timing.saveDeadline(project(), "edit", "dates", internal, clientDate)).toBe(role === "Studio Staff"); });
       hook.unmount();
       render(<Providers><FinalDeliveryPage projectId={project().id} /></Providers>);
-      expect(screen.getAllByRole("button").map((button) => button.textContent).join(" | ")).toContain(role === "Studio Staff" ? "Change date" : "Discuss date");
-      expect(screen.queryAllByRole("button", { name: /Change date/ }).length > 0).toBe(role === "Studio Staff");
-      expect(Boolean(screen.queryByRole("button", { name: "Change proposal" }))).toBe(role === "Studio Staff");
-      expect(Boolean(screen.queryByRole("button", { name: "Propose another date" }))).toBe(role === "Customer");
-      expect(screen.queryByText(/Internal review due:/) !== null).toBe(role !== "Customer");
-      expect(Boolean(screen.queryByRole("button", { name: "Agree date" }))).toBe(role === "Customer");
-      for (const summary of screen.getAllByText("Timing details")) expect(summary.closest("details")).not.toHaveAttribute("open");
+      expect(screen.getByRole("dialog", { name: "Final delivery" })).toBeInTheDocument();
+      expect(Boolean(screen.queryByRole("button", { name: "Edit proposal" }))).toBe(role === "Studio Staff");
+      expect(Boolean(screen.queryByRole("button", { name: "Agree to date" }))).toBe(role === "Customer");
+      expect(screen.queryByText(/Internal WIP1/)).not.toBeInTheDocument();
+      // Stage timing is now separate; the final-delivery calendar never exposes it.
+      expect(screen.queryByText("Timing details")).not.toBeInTheDocument();
+      const dateButton = screen.getByRole("button", { name: "Tuesday, 24 November 2026" });
+      expect(dateButton.hasAttribute("disabled")).toBe(role === "Studio Freelancer");
+      fireEvent.click(dateButton);
+      if (role === "Studio Freelancer") {
+        expect(screen.queryByRole("dialog", { name: "Change deadline" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Save deadline" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Send proposal" })).not.toBeInTheDocument();
+      } else {
+        expect(screen.getByRole("dialog", { name: "Change deadline" })).toBeInTheDocument();
+        expect(Boolean(screen.queryByRole("radio", { name: "Change date" }))).toBe(role === "Studio Staff");
+        expect(screen.getByRole("button", { name: role === "Studio Staff" ? "Save deadline" : "Send proposal" })).toBeEnabled();
+        if (role === "Customer") expect(screen.queryByRole("button", { name: "Save deadline" })).not.toBeInTheDocument();
+      }
     });
   });
 }
 
-it("opens the single deadline editor directly, with Studio save and propose choices", () => {
+it("opens the calendar first, then Studio save/propose choices, with Cancel returning to the calendar", () => {
   render(<Providers><FinalDeliveryPage projectId={project().id} /></Providers>);
-  expect(screen.getByRole("dialog", { name: "Deadline" })).toBeInTheDocument();
-  expect(screen.getByText("TBC")).toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "Final delivery" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save deadline" })).not.toBeInTheDocument();
   expect(screen.queryByText("Delivery history")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Friday, 20 November 2026" }));
+  expect(screen.getByRole("dialog", { name: "Change deadline" })).toBeInTheDocument();
+  expect(screen.getByText("Current deadline · TBC")).toBeInTheDocument();
   expect(screen.getByRole("radio", { name: "Change date" })).toBeChecked();
-  expect(screen.getByRole("button", { name: "Save deadline" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Save deadline" })).toBeEnabled();
   fireEvent.click(screen.getByRole("radio", { name: "Propose change" }));
   expect(screen.getByRole("button", { name: "Send proposal" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("dialog", { name: "Final delivery" })).toBeInTheDocument();
+  expect(fixture.push).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(fixture.push).toHaveBeenCalledWith("/active-videos");
 });
 
@@ -376,19 +392,17 @@ it("lets a Client counter-propose through the shared form and the Studio agree",
   fixture.viewer = client;
   const view = render(<Providers><DeadlineEntry /></Providers>);
   fireEvent.click(screen.getByRole("link", { name: "Open deadline" }));
-  fireEvent.click(screen.getByRole("button", { name: "Propose another date" }));
-  fireEvent.click(screen.getByRole("button", { name: "20 November, 2026" }));
   fireEvent.click(screen.getByRole("button", { name: "Tuesday, 24 November 2026" }));
-  fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Our launch moved." } });
+  fireEvent.change(screen.getByLabelText(/Message to Studio/), { target: { value: "Our launch moved." } });
   expect(screen.queryByRole("radio", { name: "Change date" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Send proposal" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("link", { name: "Open deadline" }));
-  expect(screen.getByText("Waiting for Studio agreement")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Agree date" })).not.toBeInTheDocument();
+  expect(screen.getByText(/Awaiting Studio/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Agree to date" })).not.toBeInTheDocument();
   fixture.viewer = staff;
   view.rerender(<Providers><DeadlineEntry /></Providers>);
-  fireEvent.click(screen.getByRole("button", { name: "Agree date" }));
+  fireEvent.click(screen.getByRole("button", { name: "Agree to date" }));
   expect(screen.getByText("Delivery date agreed.")).toBeInTheDocument();
 });
 
@@ -396,17 +410,16 @@ it("submits a Studio proposal from the calendar without changing the deadline, t
   project().deadline = { finalDueAt: clientDate };
   const view = render(<Providers><DeadlineEntry /></Providers>);
   fireEvent.click(screen.getByRole("link", { name: "Open deadline" }));
-  fireEvent.click(screen.getByRole("radio", { name: "Propose change" }));
-  fireEvent.click(screen.getByRole("button", { name: "6 November, 2026" }));
   fireEvent.click(screen.getByRole("button", { name: "Friday, 20 November 2026" }));
-  fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Allow time for your final review." } });
+  fireEvent.click(screen.getByRole("radio", { name: "Propose change" }));
+  fireEvent.change(screen.getByLabelText(/Message to Client/), { target: { value: "Allow time for your final review." } });
   fireEvent.click(screen.getByRole("button", { name: "Send proposal" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   fixture.viewer = client;
   view.rerender(<Providers><DeadlineEntry /></Providers>);
   fireEvent.click(screen.getByRole("link", { name: "Open deadline" }));
-  expect(screen.getAllByText(/Fri 6 Nov/).length).toBeGreaterThan(0);
-  fireEvent.click(screen.getByRole("button", { name: "Agree date" }));
+  expect(screen.getByRole("button", { name: "Friday, 6 November 2026" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Agree to date" }));
   expect(screen.getByText("Delivery date agreed.")).toBeInTheDocument();
 });
 
@@ -414,10 +427,10 @@ it("saves an automatic stage deadline inside the same dialog without changing fi
   render(<Providers><StageDeadlinePanel project={project()} /></Providers>);
   fireEvent.click(screen.getByRole("button", { name: /Set deadline/ }));
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
-  expect(screen.getByRole("dialog", { name: "Deadline" })).toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "Stage timing" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Save stage deadline" }));
   expect(screen.getAllByText("3 working days left").length).toBeGreaterThan(0);
-  expect(screen.getByText("TBC")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Final delivery.*TBC/ })).toBeInTheDocument();
 });
 
 it("blocks writes for a viewer outside the workspace and for completed projects", () => {

@@ -51,8 +51,8 @@ function renderFollowUp(scenario: StudioOnboardingScenario = fullServiceScenario
 }
 
 function reachProductionModel() {
-  fireEvent.click(screen.getByRole("button", { name: "We develop them with clients" }));
-  advancePastPressedState();
+  expect(screen.getByRole("heading", { name: "Do you shoot footage, or do you only do post-production?" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "We develop them with clients" })).not.toBeInTheDocument();
 }
 
 function reachVideoTypes() {
@@ -70,32 +70,35 @@ describe("StudioAiFollowUp single-select questions", () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
-  it("saves a contextual answer, shows its pressed state, and advances without Continue", () => {
+  it("saves the production model, shows its pressed state, and advances without Continue", () => {
     const { onAnswersChange, onStepChange } = renderFollowUp();
-    const answer = screen.getByRole("button", { name: "We develop them with clients" });
+    const answer = screen.getByRole("button", { name: "Post-production only" });
 
     expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
     fireEvent.click(answer);
 
     expect(answer).toHaveAttribute("aria-pressed", "true");
     expect(answer).toBeDisabled();
-    expect(screen.getByRole("heading", { name: "Who develops concepts and scripts?" })).toBeInTheDocument();
+    expect(screen.getByText("Question 1 of 2")).toBeInTheDocument();
     expect(onAnswersChange).toHaveBeenLastCalledWith(expect.objectContaining({
-      contextualAnswer: "We develop them with clients",
+      productionModel: "post-production-only",
     }));
 
     advancePastPressedState();
 
     expect(screen.getByRole("heading", {
-      name: "Do you shoot footage, or do you only do post-production?",
+      name: "What kinds of videos do you make?",
     })).toBeInTheDocument();
-    expect(onStepChange).toHaveBeenLastCalledWith("production-model");
-    expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
+    expect(onStepChange).toHaveBeenLastCalledWith("video-types");
+    expect(screen.getByText("Question 2 of 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Documentaries" }));
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
   });
 
   it("uses native buttons so focused answers support Enter and Space activation", () => {
     renderFollowUp();
-    const answer = screen.getByRole("button", { name: "We develop them with clients" });
+    const answer = screen.getByRole("button", { name: "Post-production only" });
 
     answer.focus();
 
@@ -105,28 +108,24 @@ describe("StudioAiFollowUp single-select questions", () => {
     expect(answer).not.toBeDisabled();
   });
 
-  it("returns to the saved answer and saves a replacement before advancing again", () => {
-    const { onAnswersChange } = renderFollowUp();
-    const firstAnswer = screen.getByRole("button", { name: "We develop them with clients" });
-
-    fireEvent.click(firstAnswer);
-    advancePastPressedState();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-
-    expect(screen.getByRole("button", { name: "We develop them with clients" }))
-      .toHaveAttribute("aria-pressed", "true");
-
-    const replacement = screen.getByRole("button", { name: "Clients create them" });
+  it("restores a saved production answer on remount and saves a replacement before advancing", () => {
+    const onAnswersChange = vi.fn();
+    render(<StudioAiFollowUp scenario={fullServiceScenario} initialStepId="production-model"
+      initialAnswers={{ contextualAnswer: "Legacy answer", productionModel: "post-production-only", productionScale: null,
+        videoTypeIds: ["Documentary"], customVideoType: null }}
+      onAnswersChange={onAnswersChange} onBack={vi.fn()} onContinue={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Post-production only" })).toHaveAttribute("aria-pressed", "true");
+    const replacement = screen.getByRole("button", { name: "Shoot + post-production" });
     fireEvent.click(replacement);
 
     expect(replacement).toHaveAttribute("aria-pressed", "true");
     expect(onAnswersChange).toHaveBeenLastCalledWith(expect.objectContaining({
-      contextualAnswer: "Clients create them",
+      contextualAnswer: "Legacy answer", productionModel: "shoot-and-post", videoTypeIds: ["Documentary"],
     }));
 
     advancePastPressedState();
     expect(screen.getByRole("heading", {
-      name: "Do you shoot footage, or do you only do post-production?",
+      name: "What kinds of videos do you make?",
     })).toBeInTheDocument();
   });
 
@@ -142,11 +141,13 @@ describe("StudioAiFollowUp single-select questions", () => {
     advancePastPressedState();
 
     expect(screen.getByRole("heading", { name: "What kinds of videos do you make?" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Documentaries" }));
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
   });
 
-  it("treats crew size as its own single-select screen and restores it on Back", () => {
-    renderFollowUp();
+  it("advances shoot-and-post directly to video types without the retired crew-size screen", () => {
+    const { onBack, onStepChange } = renderFollowUp();
     reachProductionModel();
 
     const productionModel = screen.getByRole("button", { name: "Shoot + post-production" });
@@ -154,54 +155,43 @@ describe("StudioAiFollowUp single-select questions", () => {
     expect(productionModel).toHaveAttribute("aria-pressed", "true");
     advancePastPressedState();
 
-    expect(screen.getByRole("heading", { name: "What size are your crews?" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
-
-    const crewSize = screen.getByRole("button", { name: "Large (4+ people)" });
-    fireEvent.click(crewSize);
-    expect(crewSize).toHaveAttribute("aria-pressed", "true");
-    advancePastPressedState();
-
+    expect(screen.queryByRole("heading", { name: "What size are your crews?" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "What kinds of videos do you make?" })).toBeInTheDocument();
+    expect(onStepChange).toHaveBeenLastCalledWith("video-types");
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(screen.getByRole("heading", { name: "What size are your crews?" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Large (4+ people)" }))
-      .toHaveAttribute("aria-pressed", "true");
-
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(screen.getByRole("button", { name: "Shoot + post-production" }))
-      .toHaveAttribute("aria-pressed", "true");
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("StudioAiFollowUp explicit actions", () => {
-  it("keeps Continue for a custom text answer", () => {
-    renderFollowUp(animationScenario);
-
-    fireEvent.click(screen.getByRole("button", { name: "Something else" }));
-
-    const continueButton = screen.getByRole("button", { name: "Continue" });
-    expect(continueButton).toBeDisabled();
-
-    fireEvent.change(screen.getByPlaceholderText("Add a short answer..."), {
-      target: { value: "We write scripts in-house" },
-    });
-
-    expect(continueButton).toBeEnabled();
-    fireEvent.click(continueButton);
-    expect(screen.getByRole("heading", {
-      name: "Do you shoot footage, or do you only do post-production?",
-    })).toBeInTheDocument();
+  it("redirects a legacy contextual step to production model without losing saved answers", () => {
+    const onAnswersChange = vi.fn();
+    render(<StudioAiFollowUp scenario={animationScenario} initialStepId="contextual"
+      initialAnswers={{ contextualAnswer: "We write scripts in-house", productionModel: null, productionScale: null,
+        videoTypeIds: ["Animation"], customVideoType: null }}
+      onAnswersChange={onAnswersChange} onBack={vi.fn()} onContinue={vi.fn()} />);
+    reachProductionModel();
+    expect(screen.queryByRole("button", { name: "Something else" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Post-production only" }));
+    advancePastPressedState();
+    expect(onAnswersChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      contextualAnswer: "We write scripts in-house", productionModel: "post-production-only", videoTypeIds: ["Animation"],
+    }));
+    expect(screen.getByRole("checkbox", { name: "Animations" })).toBeChecked();
   });
 
   it("keeps Continue for the multi-select question", () => {
     const { onContinue } = renderFollowUp();
     reachVideoTypes();
 
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Documentaries" }));
+    expect(onContinue).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(onContinue).toHaveBeenCalledTimes(1);
     expect(onContinue).toHaveBeenLastCalledWith(expect.objectContaining({
-      videoTypeIds: expect.not.arrayContaining(["Live Action"]),
+      videoTypeIds: ["Documentary"],
     }));
   });
 
@@ -361,12 +351,19 @@ describe("StudioAiFollowUp explicit actions", () => {
     expect(onContinue).not.toHaveBeenCalled();
   });
 
-  it("keeps the hidden checkbox operable from the keyboard", () => {
+  it("uses a focusable native checkbox and persists its activation", () => {
     renderFollowUp();
     reachVideoTypes();
     const commercials = screen.getByRole("checkbox", { name: "TV Ads" });
 
-    fireEvent.keyDown(commercials, { key: "Space", code: "Space" });
+    // JSDOM keydown does not perform native Space activation. Exercise actual
+    // keyboard activation separately in Chromium, not with a fake keyboard claim.
+    expect(commercials.tagName).toBe("INPUT");
+    expect(commercials).toHaveAttribute("type", "checkbox");
+    commercials.focus();
+    expect(commercials).toHaveFocus();
+    expect(commercials).not.toBeDisabled();
+    fireEvent.click(commercials);
 
     expect(commercials).toBeChecked();
     expect(commercials).toHaveAttribute("aria-checked", "true");

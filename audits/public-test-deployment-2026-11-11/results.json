@@ -1,0 +1,35 @@
+{
+  "date_local": "2026-11-11 Australia/Sydney",
+  "branch": "codex/unified-brisk-prototype",
+  "baseline": "264549972f400d5b9d7869d4ac1eec2035a35c69",
+  "working_tree": "uncommitted; includes preserved prior work",
+  "vitest": {
+    "passed": 203,
+    "files": 18,
+    "exit_code": 0
+  },
+  "typescript": {
+    "command": "npx tsc --noEmit",
+    "exit_code": 0
+  },
+  "desktop": {
+    "width": 1440,
+    "height": 1000,
+    "transport": "loopback Chromium CDP",
+    "password_inputs": 0,
+    "label": "Brisk \u00b7 Public test"
+  },
+  "mock_route_http_status": 200,
+  "vercel": {
+    "authorised_environment": "Preview only",
+    "reference_url": "https://brisk-prototype-git-codex-unified-brisk-prototype-brisk1.vercel.app/today",
+    "reference_probe": "proxy CONNECT 403; curl exit 56; no Vercel HTTP response",
+    "api_probe": "proxy CONNECT 403; curl exit 56; no Vercel HTTP response",
+    "authentication": "not configured",
+    "permissions": "unverified",
+    "project_identifiers": "unverified",
+    "deployment_attempted": false
+  },
+  "hosted_sign_in_attempted": false,
+  "production_build_run": false
+}

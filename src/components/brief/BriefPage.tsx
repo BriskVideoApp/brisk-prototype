@@ -3197,7 +3197,8 @@ function BriefTableViewport({ children, className, label }: { children: ReactNod
   </div>;
 }
 
-function BriefDeliverablesTable({
+export function BriefDeliverablesTable({
+  emptyMainVideo,
   deadlineReadOnly = false,
   showDeliveryDates,
   mainDeadline,
@@ -3209,6 +3210,7 @@ function BriefDeliverablesTable({
   onChange,
   value,
 }: {
+  emptyMainVideo?: Pick<DeliverableRow, "duration" | "platform" | "format" | "captions" | "captionOptions">;
   deadlineReadOnly?: boolean;
   showDeliveryDates: boolean;
   mainDeadline: string;
@@ -3220,7 +3222,9 @@ function BriefDeliverablesTable({
   onChange: (value: string) => void;
   value: string;
 }) {
-  const rows = parseDeliverables(value, mainDeadline);
+  const rows = emptyMainVideo && (!value.trim() || value.trim() === "[]")
+    ? [{ ...createMainDeliverableRow(mainDeadline), ...emptyMainVideo }]
+    : parseDeliverables(value, mainDeadline);
   const [openNotesRowIds, setOpenNotesRowIds] = useState<string[]>([]);
 
 
@@ -4371,7 +4375,7 @@ function serialiseDeliverables(rows: DeliverableRow[]) {
   return usableRows.length > 0 ? JSON.stringify(usableRows) : "";
 }
 
-function isDeliverableRow(value: unknown): value is DeliverableRow {
+export function isDeliverableRow(value: unknown): value is DeliverableRow {
   if (!value || typeof value !== "object") {
     return false;
   }

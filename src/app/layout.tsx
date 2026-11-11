@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Plus_Jakarta_Sans } from "next/font/google";
+import "./plus-jakarta-sans.css";
 import { Suspense } from "react";
 import "./globals.css";
 import "@/components/video-review/video-review.css";
@@ -74,20 +74,16 @@ export const metadata: Metadata = {
   description: "Studio production screens for the Brisk prototype",
 };
 
-const plusJakartaSans = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-brisk-loaded",
-  display: "swap",
-});
-
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en-AU" className={plusJakartaSans.variable} suppressHydrationWarning>
+    <html lang="en-AU" className="brisk-font-loaded" suppressHydrationWarning>
+      <head>
+        <link rel="preload" href="/fonts/plus-jakarta-sans/latin.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
+      </head>
       <body suppressHydrationWarning>
         <PrototypeScenarioProvider>
           <PrototypeStateProvider>

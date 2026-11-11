@@ -24,13 +24,25 @@ describe("StudioAiQuestion actions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(onBack).toHaveBeenCalledTimes(1);
 
-    fireEvent.change(screen.getByLabelText("What does your Studio do?"), {
-      target: { value: "We make documentaries for charities." },
+    fireEvent.change(screen.getByLabelText("Website"), {
+      target: { value: "synthetic.example.test" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(onAnalyse).toHaveBeenCalledWith(expect.objectContaining({
-      studioDescription: "We make documentaries for charities.",
+      studioName: "", studioDescription: "",
+      sources: [{ id: "studio-website", type: "website", label: "https://synthetic.example.test/" }],
     }));
+  });
+
+  it("requires a name and description in the manual no-website path", () => {
+    const onAnalyse = vi.fn();
+    render(<StudioAiQuestion manual onAnalyse={onAnalyse} onBack={vi.fn()} onDraftChange={vi.fn()} />);
+    expect(screen.queryByLabelText("Website")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Studio name"), { target: { value: "Synthetic Studio" } });
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("About Studio"), { target: { value: "Synthetic internal videos." } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(onAnalyse).toHaveBeenCalledWith({ studioName: "Synthetic Studio", studioDescription: "Synthetic internal videos.", sources: [] });
   });
 });

@@ -1,5 +1,22 @@
 # Approved desktop design baseline
 
+### Isolated connected test slice - 10 November 2026
+
+Tom authorised finishing the existing test-only sign-in/project/partial-Brief UI
+while preserving the approved design and mock workflow. `/test-connection`
+reuses `StudioEntryCard`, extracted from `StudioSignIn` without a visual change,
+and the actual `BriefDeliverablesTable` plus DS Input/Textarea/Button controls.
+Only this connected consumer starts an empty Main Video at the verified
+60-second production default. Deadline controls, invitations, approvals and
+release/send actions are excluded. Mock Google/email-link entry and full Brief
+flows retain their behaviour. No new DS primitive or style contract is created.
+On 11 November 2026 Tom approved replacing the private-preview requirement with
+an explicitly configured, publicly reachable synthetic-only test deployment.
+The route now requires public-synthetic-test mode, the exact HTTPS application
+origin and the existing public-key configuration; its UI labels it Public test. Local desktop fixture verification and
+automated tests are recorded in [connected test UI](connected-test-ui.md);
+hosted behaviour and Tom's visual sign-off remain separate.
+
 Current approval register, established on 20 October and updated with the scoped decisions recorded below through 30 October 2026. Use it for future work. It is not blanket screen sign-off, a new design proposal or confirmation that Yura's Figma source has been updated.
 
 ### Shoot plan approval - 6 November 2026

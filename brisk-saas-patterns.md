@@ -1,5 +1,11 @@
 # Skill: Brisk SaaS Patterns
 
+## Current scope
+
+Read [current architecture and permission decisions](Docs/backend-test-foundation.md) before using older role or authentication examples below. This is project guidance, not an installed skill. Studio Staff can see project finances and invite staff, freelancers and clients; Studio subscription/billing settings remain Admin-only. Both Client levels may approve permitted videos. Client financial restrictions remain unresolved. These are approved product rules, not a claim that all screens and commands have been updated.
+
+Ordinary prototype screens remain mock-only; the bounded connected test screen and HTTP API are separate. Magic-link copy below is a product design reference, not evidence of a working login flow or permission to change Auth. The current synthetic connection uses the existing verified-user flow.
+
 ## How to use this skill
 
 - Load alongside the Design System skill whenever you're generating onboarding, settings, Studio, role, or client-portal screens.
@@ -22,7 +28,7 @@ This is reusable project guidance, not an installed skill. Latest explicit decis
 
 ## User roles
 
-Brisk has two access-role groups: **Studio** (the production company) and **Customer** (the client side). The prototype exposes **Studio Admin**, **Studio Staff**, **Studio Freelancer**, **Client Owner** and **Client Teammate**, within the existing Studio Staff, Studio Freelancer and Customer compatibility groups. See the 30 October permission scope in the desktop baseline for the current matrix and unresolved approval default. These are mock-data visibility rules, not production authentication.
+Brisk has two access-role groups: **Studio** (the production company) and **Customer** (the client side). The prototype exposes **Studio Admin**, **Studio Staff**, **Studio Freelancer**, **Client Owner** and **Client Teammate**, within the existing Studio Staff, Studio Freelancer and Customer compatibility groups. The desktop baseline records historical screen behaviour; the current permission decisions linked above settle approval and take precedence over older restrictions. These are mock-data visibility rules, not production authentication.
 
 ### User-facing terminology
 
@@ -82,7 +88,7 @@ Studio Staff can open Client-facing screens for any Client in their own Studio. 
 
 - If a user can't do something, explain why in plain English.
 - Bad: "Insufficient permissions."
-- Good: "Only Studio Admins can manage Studio settings in this prototype."
+- Good: "Only Studio Admins can manage the Studio subscription and billing settings."
 - Name the relevant prototype role when access matters without suggesting production access controls are implemented.
 
 ## Empty states (SaaS-specific)

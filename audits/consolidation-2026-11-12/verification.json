@@ -1,0 +1,118 @@
+{
+  "checkpoint": "2026-11-12 Australia/Sydney",
+  "scope": "Local consolidation and documentation only; no hosted changes or new product features",
+  "repository": "BriskVideoApp/brisk-prototype",
+  "branch": "codex/unified-brisk-prototype",
+  "head": "264549972f400d5b9d7869d4ac1eec2035a35c69",
+  "committed": false,
+  "input_archive": {
+    "name": "brisk-http-api-20261112.tar.gz",
+    "bytes": 3928074,
+    "sha256": "b0a042f6b434d7fdad9be3a979126b3e6fde19a586392eb2393240b242c11382"
+  },
+  "consolidation": {
+    "matching_candidate_files": 658,
+    "reviewed_replacements": 10,
+    "reviewed_additions": 23,
+    "candidate_non_document_files_verified": 689,
+    "original_files_deleted": 0,
+    "pre_change_files_preserved_in_local_archive": 4629
+  },
+  "verification": {
+    "kind": "fresh source copy, not committed Git checkout",
+    "node": "24.19.0",
+    "npm": "11.9.0",
+    "dependency_install": "npm ci --cache /tmp/brisk-npm-cache-consolidation --no-audit --no-fund",
+    "installed_packages": 166,
+    "npm_initial_failure": "default cache read-only; resolved with writable temporary cache",
+    "vitest": {
+      "command": "npm test -- --maxWorkers=1",
+      "files_passed": 23,
+      "tests_passed": 328,
+      "exit_code": 0
+    },
+    "typescript": {
+      "command": "./node_modules/.bin/tsc --noEmit --incremental false",
+      "exit_code": 0,
+      "also_checked_after_next_route_generation": true
+    },
+    "database": {
+      "command": "BRISK_TEST_POSTGRES_MAJOR=17 bash scripts/test-backend-foundation.sh",
+      "exit_code": 0,
+      "image_digest": "sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac",
+      "network": "none",
+      "hosted_connection": false,
+      "concurrency": [
+        "duplicate project creation",
+        "last Admin protection",
+        "template/project creation",
+        "Staff/Client Brief save",
+        "duplicate Send",
+        "queued Send after role downgrade"
+      ]
+    },
+    "browser": {
+      "engine": "Chromium via Playwright",
+      "viewport": [
+        1440,
+        1000
+      ],
+      "home": 200,
+      "home_rendered_after_explicit_wait": true,
+      "test_connection": 200,
+      "test_connection_text": "Connected test unavailable",
+      "unconfigured_brief_api": 503,
+      "page_errors": 0,
+      "external_requests": 0,
+      "screenshots_inspected": true,
+      "scope": "mock homepage and disabled test connection; not hosted sign-in or shared workflow acceptance"
+    },
+    "documentation": "saved text, relative links, original PDF bytes and whitespace checked"
+  },
+  "package_lock_sha256": "8e2a7caebb84ed00674fa006faf70f33bd72c33db03b15abaf257516d274f69e",
+  "migration_007_sha256": "1681b18d488db56fd994470b22cd22f193444018c39eac99f2339abc5e753929",
+  "source_pdfs": {
+    "Brisk_backend_decision_brief.pdf": "56ae5b281df88849319d3be4968135913c9d4196737ea4742c1594fc4aa658e2",
+    "Brisk_database_architecture_review.pdf": "b03ee02e6450f1e38906c58243a23f32e1cc6444a4bdf6ea557d9371012a39c7"
+  },
+  "evidence_logs": {
+    "npm-ci-retry.log": {
+      "sha256": "7723575c94e6e300cbb1b7e4aed59927aa6d86a2b0ee7949483fcd0e3db22a11",
+      "local_path": "/workspace/shared/brisk-consolidation-20261112/npm-ci-retry.log"
+    },
+    "vitest.log": {
+      "sha256": "cc65fb5354d9a8af92e9ee92d36d4314bfdceadf834e34fce2ed35b347811ee9",
+      "local_path": "/workspace/shared/brisk-consolidation-20261112/vitest.log"
+    },
+    "typecheck.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "local_path": "/workspace/shared/brisk-consolidation-20261112/typecheck.log"
+    },
+    "typecheck-after-routes.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "local_path": "/workspace/shared/brisk-consolidation-20261112/typecheck-after-routes.log"
+    },
+    "database-pg17.log": {
+      "sha256": "d574d533a3fe6adabdc68d8fd1ddb056683f36153c805a4a81a8379e1e0830da",
+      "local_path": "/workspace/shared/brisk-consolidation-20261112/database-pg17.log"
+    },
+    "runtime.json": {
+      "sha256": "0344f2df7dad292fbcd6492c869955ae9cbabb22c589a5ee8267d5b4b0111740",
+      "local_path": "/workspace/shared/brisk-consolidation-20261112/runtime.json"
+    },
+    "home-settled.json": {
+      "sha256": "a5993cd2bf5fb617aac73d6a1a9574919e18c1903e5c4655aa298092d379941d",
+      "local_path": "/workspace/shared/brisk-consolidation-20261112/home-settled.json"
+    }
+  },
+  "not_verified": [
+    "production build",
+    "clean committed Git checkout",
+    "fresh hosted Auth/RLS behaviour",
+    "browser wired to HTTP",
+    "new independent reviewer pass",
+    "provider backup restore",
+    "Shade/Mux integration"
+  ],
+  "external_preservation": "Previously uploaded HTTP input archive independently restored. New consolidated documentation/checkpoint is local only."
+}

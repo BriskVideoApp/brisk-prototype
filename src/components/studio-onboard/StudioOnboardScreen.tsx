@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { Input } from "../../../Brisk DS/src/app/components/Input";
+import { StudioEntryCard } from "./StudioEntryCard";
 import {
   StudioAiFollowUp,
 } from "@/components/studio-onboard/StudioAiFollowUp";
@@ -436,11 +437,7 @@ function StudioSignIn({
   const [workEmailIsValid, setWorkEmailIsValid] = useState(false);
 
   return (
-    <main className="studio-onboard-entry studio-sign-up-entry">
-      <section
-        className="studio-sign-in-card"
-        aria-labelledby={magicLinkSent ? "studio-magic-link-heading" : "studio-sign-in-heading"}
-      >
+    <StudioEntryCard labelledBy={magicLinkSent ? "studio-magic-link-heading" : "studio-sign-in-heading"}>
         {magicLinkSent ? (
           <div className="studio-magic-link-state" role="status">
             <div>
@@ -510,8 +507,7 @@ function StudioSignIn({
             </form>
           </>
         )}
-      </section>
-    </main>
+    </StudioEntryCard>
   );
 }
 

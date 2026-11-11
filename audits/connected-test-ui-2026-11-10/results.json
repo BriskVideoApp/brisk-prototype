@@ -1,0 +1,29 @@
+{
+  "date": "2026-11-10",
+  "timezone": "Australia/Sydney",
+  "head": "264549972f400d5b9d7869d4ac1eec2035a35c69",
+  "branch": "codex/unified-brisk-prototype",
+  "vitest": {
+    "passed": 197,
+    "failed": 0,
+    "files": 18
+  },
+  "typescriptExitCode": 0,
+  "browser": {
+    "engine": "Chromium 154",
+    "transport": "local DevTools protocol",
+    "viewport": [
+      1440,
+      1000
+    ],
+    "connectedFixtureCreateSaveSignoutReopen": true,
+    "hostedAuth": false,
+    "deadlineControls": 0,
+    "mockEmailLinkClick": true,
+    "liveGateHasPasswordInput": false
+  },
+  "privatePreviewVerified": false,
+  "publishableKeyConfigured": false,
+  "hostedWrites": false,
+  "environmentPublishedByAgent": false
+}

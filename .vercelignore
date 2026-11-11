@@ -1,0 +1,25 @@
+# Upload application sources and approved runtime assets, not local state/evidence.
+.git
+.next
+node_modules
+dist
+build
+out
+*.tsbuildinfo
+*.log
+.env
+.env.*
+.aws
+.codex
+.agents
+.vscode
+.idea
+Docs
+audits
+Brisk Visuals
+scripts
+supabase/migrations
+supabase/setup
+supabase/tests/*.sql
+*.tar.gz
+*.sha256

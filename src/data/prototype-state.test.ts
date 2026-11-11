@@ -208,13 +208,16 @@ describe("onboarding-empty fixture", () => {
 });
 
 describe("Studio Brand Kit colours", () => {
-  it("commits the full palette to the canonical workspace used by the Client portal", () => {
+  it("retains the approved purple palette during onboarding, including in the Client portal", () => {
     const { client, state } = createFirstProjectState();
     const workspace = state.workspaces.find((candidate) => candidate.id === northStarWorkspaceId);
     const portal = selectClientPortalData(state, northStarWorkspaceId, client.id, { kind: "studio-preview" });
 
-    expect(workspace?.brandColours).toEqual(studioDraft.brandColours);
-    expect(portal?.workspace.brandColours).toEqual(studioDraft.brandColours);
+    const originalPalette = createOnboardingEmptyFixture().workspaces
+      .find((candidate) => candidate.id === northStarWorkspaceId)?.brandColours;
+    expect(workspace?.brandColours).toEqual(originalPalette);
+    expect(workspace?.brandAccentId).toBe("purple");
+    expect(portal?.workspace.brandColours).toEqual(originalPalette);
     expect(workspace?.brandColours).not.toBe(studioDraft.brandColours);
   });
 
@@ -310,17 +313,34 @@ describe("first project activation", () => {
     expect(snapshotAfter?.configuration.excludedFieldIds).toEqual([]);
   });
 
-  it("keeps a Queued project visible without counting it as active", () => {
+  it("starts the first Studio project in production with an unsent, Studio-owned Brief", () => {
     const { project, state } = createFirstProjectState();
 
-    expect(project.status).toBe("Queued");
+    expect(project.status).toBe("In Production");
     expect(project.briefStatus).toBe("Not sent");
+    expect(project.stages.brief).toEqual(expect.objectContaining({
+      state: "in_progress", assignedTo: studioDraft.studioName, inputRequired: true,
+    }));
     expect(selectWorkspaceProjects(state, northStarWorkspaceId)).toContainEqual(expect.objectContaining({ id: project.id }));
-    expect(getActiveProjectCount(selectWorkspaceProjects(state, northStarWorkspaceId))).toBe(0);
+    expect(getActiveProjectCount(selectWorkspaceProjects(state, northStarWorkspaceId))).toBe(1);
   });
 
-  it("inviting the Client moves the project and Brief into production", () => {
-    const { client, project, state } = createFirstProjectState();
+  it("keeps subsequent projects Queued without increasing the active count", () => {
+    const { client, state } = createFirstProjectState();
+    const next = createProjectFromStudioTemplateState(state, { clientId: client.id, name: "Second synthetic video" });
+    expect(next).not.toBeNull();
+    expect(next?.project.status).toBe("Queued");
+    expect(next?.project.briefStatus).toBe("Not sent");
+    expect(selectWorkspaceProjects(next!.state, northStarWorkspaceId)).toContainEqual(next!.project);
+    expect(getActiveProjectCount(selectWorkspaceProjects(next!.state, northStarWorkspaceId))).toBe(1);
+  });
+
+  it.each([false, true])("an ordinary Client invitation does not send the Brief or change production status (subsequent project: %s)", (subsequent) => {
+    const first = createFirstProjectState();
+    const { client } = first;
+    const { project, state } = subsequent
+      ? createProjectFromStudioTemplateState(first.state, { clientId: client.id, name: "Queued invitation test" })!
+      : first;
     const invited = inviteClientToProjectState(state, {
       clientId: client.id,
       projectId: project.id,
@@ -331,10 +351,11 @@ describe("first project activation", () => {
       .find((candidate) => candidate.id === project.id);
 
     expect(updatedProject).toEqual(expect.objectContaining({
-      status: "In Production",
-      briefStatus: "Waiting on Client",
+      status: subsequent ? "Queued" : "In Production",
+      briefStatus: "Not sent",
     }));
-    expect(updatedProject?.stages.brief.state).toBe("waiting");
+    expect(updatedProject?.stages).toEqual(project.stages);
+    expect(invited.projectBriefSnapshots).toEqual(state.projectBriefSnapshots);
     expect(invited.invitations).toEqual([expect.objectContaining({
       workspaceId: northStarWorkspaceId,
       clientId: client.id,
@@ -342,6 +363,19 @@ describe("first project activation", () => {
       status: "Pending",
     })]);
     expect(getActiveProjectCount(selectWorkspaceProjects(invited, northStarWorkspaceId))).toBe(1);
+  });
+
+  it("only an explicit mock sendBrief action hands over a Brief without starting a queued project", () => {
+    const { client, state } = createFirstProjectState();
+    const next = createProjectFromStudioTemplateState(state, { clientId: client.id, name: "Queued synthetic video" })!;
+    const invited = inviteClientToProjectState(next.state, {
+      clientId: client.id, projectId: next.project.id, name: "Synthetic Client", email: "client@example.test", sendBrief: true,
+    });
+    const updated = invited.projects.find((candidate) => candidate.id === next.project.id)!;
+    expect(updated.status).toBe("Queued");
+    expect(updated.briefStatus).toBe("Waiting on Client");
+    expect(updated.stages.brief).toEqual(expect.objectContaining({ state: "waiting", assignedTo: client.name }));
+    expect(next.project.briefStatus).toBe("Not sent");
   });
 
   it("requires both an invitation and project membership for external access", () => {
