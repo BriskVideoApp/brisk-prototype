@@ -1,0 +1,198 @@
+{
+  "project_ref": "ujfxeoyfpobxvvhdxqnu",
+  "checked_at_utc": "2026-11-13T06:31:26Z",
+  "method": "Supabase documented read-only SQL endpoint; read-only project-scoped token",
+  "comparison": "Exact names and attributes; only result-row ordering ignored; inner array order preserved",
+  "categories": [
+    {
+      "section": "core",
+      "http_status": 201,
+      "checked_at": "2026-11-13T06:31:26.709575+00:00",
+      "categories": {
+        "enums": {
+          "rows": 16,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "columns": {
+          "rows": 195,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "schemas": {
+          "rows": 4,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "policies": {
+          "rows": 24,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "functions": {
+          "rows": 69,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "relations": {
+          "rows": 25,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "constraints": {
+          "rows": 171,
+          "exact_attributes_match_ignoring_row_order": true
+        }
+      }
+    },
+    {
+      "section": "access",
+      "http_status": 201,
+      "checked_at": "2026-11-13T06:31:26.686917+00:00",
+      "categories": {
+        "indexes": {
+          "rows": 61,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "triggers": {
+          "rows": 20,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "default_acl": {
+          "rows": null,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "effective_schema": {
+          "rows": 12,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "effective_functions": {
+          "rows": 207,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "effective_relations": {
+          "rows": 72,
+          "exact_attributes_match_ignoring_row_order": true
+        }
+      }
+    },
+    {
+      "section": "supplement",
+      "http_status": 201,
+      "checked_at": "2026-11-13T06:31:26.497419+00:00",
+      "categories": {
+        "roles": {
+          "rows": 5,
+          "exact_attributes_match_ignoring_row_order": false
+        },
+        "version": {
+          "rows": null,
+          "exact_attributes_match_ignoring_row_order": false
+        },
+        "default_acl": {
+          "rows": null,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "memberships": {
+          "rows": 16,
+          "exact_attributes_match_ignoring_row_order": false
+        },
+        "pgrst_config": {
+          "rows": null,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "auth_triggers": {
+          "rows": 1,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "index_validity": {
+          "rows": 61,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "sequence_privileges": {
+          "rows": 3,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "column_explicit_acls": {
+          "rows": 13,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "remaining_table_privileges": {
+          "rows": 72,
+          "exact_attributes_match_ignoring_row_order": true
+        }
+      }
+    },
+    {
+      "section": "structure",
+      "http_status": 201,
+      "checked_at": "2026-11-13T06:31:26.655114+00:00",
+      "categories": {
+        "columns": {
+          "rows": 195,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "relations": {
+          "rows": 25,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "constraints": {
+          "rows": 171,
+          "exact_attributes_match_ignoring_row_order": true
+        },
+        "nonfunctions": {
+          "rows": null,
+          "exact_attributes_match_ignoring_row_order": true
+        }
+      }
+    }
+  ],
+  "platform_differences_unchanged_from_prior_hosted": {
+    "roles": true,
+    "version": true,
+    "memberships": true
+  },
+  "current_heads": [
+    {
+      "existing_projects": 1,
+      "existing_brief_heads": 1,
+      "heads_needing_review": 0
+    }
+  ],
+  "history_table_exists": false,
+  "pending_tables_absent": [
+    "brief_collaborators",
+    "brief_handoffs",
+    "brief_visibility"
+  ],
+  "backup": {
+    "id": 2245872086,
+    "physical": true,
+    "all_six_observed_activity_timestamps_before_backup": true,
+    "restore_tested": false,
+    "backup_timestamp_utc": "2026-11-12T18:10:03.755Z"
+  },
+  "remaining_limits": [
+    "Data API exposed schema selection not refreshed through this token; prior dashboard evidence only",
+    "Read-only account is not the future migration account",
+    "Coverage, retention expiry and restore procedure remain to be confirmed",
+    "External code-backup download deferred by user; no successful receipt",
+    "No hosted writes, migration-history repair or deployment performed"
+  ],
+  "raw_evidence_path": "/workspace/shared/brisk-supabase-connection-review-20261113/fresh-catalog",
+  "sha256": {
+    "access.differences.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+    "access.parsed.json": "78d38cfc27e46c891ff646e2dfdb2a261a684175d1c3b174c02c5fe468c418b1",
+    "access.response.json": "5a656ede70adbb1bb709f99ea92bb6b6b760b8255548e73fbb402cca1f61a589",
+    "access.sql": "21ffab2955f30b83bd6f1cd06ccf0b52c1914b31f8dbff5aa8a63a9f13c3b3ec",
+    "comparison.json": "64a555f379d4022dc3aa1be690c332ecd2eff52c2b2fd5bbf7803cd62b26891c",
+    "core.differences.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+    "core.parsed.json": "714be37bc3d6027fc7ee33cad55b7145332b6aa49118e4d427a12f15a4e5f779",
+    "core.response.json": "2800a8f61444c72c228088571e653b8f0ed962e1baf4461249e7b0a8f2eb2b1f",
+    "core.sql": "01f579a7426b616077637909ce4b35d40b4d482deb41dcc356da04190e9934a8",
+    "current-heads.response.json": "7054abe04c2386233963428493f06190a83100de53984076181d23a498ae0725",
+    "current-heads.sql": "b25defd98a865bd0085d1935a3c4429a13769ffb9f8e8c47130505c61f5c148a",
+    "structure.differences.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+    "structure.parsed.json": "885e89b0f8802d3156b8de6459765b812cba9d1550b23719f082d7276903ab1c",
+    "structure.response.json": "1d151eafcffb7dd536a45fc19c34abd75b55298b64d73ea22998e34f6a3244b5",
+    "structure.sql": "059056b30f9c008f865696687e354d339b4b8ce6192e321d6c8b044e55d5824c",
+    "supplement.differences.json": "6bc04dcb534d6d1c7ac2686ca1fcb5e520d90d63b5d8e0f7663a7e7aeb8bb18e",
+    "supplement.parsed.json": "361215350956e8488c7dbf2cf5a9a7377a9fb7b576c82a7bb3198a3f0f4c3884",
+    "supplement.response.json": "2a8c87951fadb65fc13176c90885d429e9d840daab7b4d16845654658a9e6495",
+    "supplement.sql": "10feca116ecc439a0cb93081ce0eaed8b1eb6c90c6634a95dfc50bcfc8a875fe"
+  }
+}
