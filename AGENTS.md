@@ -8,7 +8,7 @@ Read `README.md` for setup/checks, `Docs/backend-test-foundation.md` for current
 
 The authoritative working copy is this repository, `/workspace/brisk-prototype` in the original cloud workspace. Reviewed Brief/HTTP source has been consolidated here. `/workspace/shared` archives and older candidate directories are recovery/reference copies, not parallel places to implement features. Tom approved saving the complete consolidated work, including earlier UI changes, on `codex/backend-foundation` as a local Git checkpoint. Check `git status` and `git log -1` before editing; preserve any subsequent changes. No push is authorised.
 
-Tom approved consolidation, documentation and fresh-copy local verification. Browser wiring to the new HTTP API is a separate next step to review with him. This checkpoint does not authorise new product features or changes to the live test service.
+Tom approved consolidation, documentation and fresh-copy local verification. On 13 November he also approved a local always-visible Brief checkpoint and browser wiring to the existing HTTP API for test project creation and Brief open/save. He subsequently approved saving the completed HTTP wiring, tests and rollout notes as a local Git checkpoint and testing a clean copy, including a production build in a separate folder. That approval does not authorise broader features or changes to the live test service.
 
 Local reads, documentation, reversible checks and previously authorised local implementation need no repeated approval. Obtain explicit approval before creating/switching branches, staging/committing/pushing/merging, deploying or changing aliases, running hosted migrations/history repair, changing hosted data/access/auth/settings/credentials, creating services, sending email or using real client data. Prepare the exact change and recovery plan before asking. Never put secrets, tokens, private environment files or browser profiles in the repository.
 
@@ -43,7 +43,7 @@ Preserve the approved screens while developing and testing the agreed backend sl
 ## Scope
 
 - **Mock product UI plus test-only backend.** Supabase Auth/Postgres, shared command checks and restricted database operations support the bounded test workflow.
-- **HTTP boundary exists but is not wired to the browser.** See `Docs/test-http-api.md`. Do not claim deployed or end-to-end HTTP behaviour from unit tests.
+- **The test browser uses HTTP for project creation and Brief open/save.** Sign-in, access/setup reads and Send/approval retain their existing SDK path. See `Docs/test-http-api.md`. Local intercepted tests do not prove hosted behaviour; the published mock Preview still has the backend disabled and predates this wiring.
 - **No deployment or hosted changes without approval.** Local tests use fake users and a disposable local database, never the hosted project.
 - **Run relevant existing tests and type checks.** Use README commands. For documentation-only changes, check text, links and diff instead of application tests.
 

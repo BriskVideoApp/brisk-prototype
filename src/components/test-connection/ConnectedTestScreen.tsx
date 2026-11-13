@@ -7,7 +7,8 @@ import { Textarea } from "../../../Brisk DS/src/app/components/Textarea";
 import { StudioEntryCard } from "../studio-onboard/StudioEntryCard";
 import { BriefDeliverablesTable, isDeliverableRow } from "../brief/BriefPage";
 import { createTestClient, TestSessionError } from "@/backend/test-session";
-import { connectedWorkflow, testConnectionReady, type ConnectedWorkflow, type TestConnectionConfig,
+import { connectedHttpWorkflow } from "@/backend/http-test-client";
+import { testConnectionReady, type ConnectedWorkflow, type TestConnectionConfig,
   type CreationContext, type ConnectedProject } from "@/backend/connected-test-workflow";
 import { reconcileBrief } from "@/backend/brief-reconciliation";
 import type { BriefDraft } from "@/data/brief";
@@ -22,7 +23,7 @@ export function ConnectedTestScreen({ config, createWorkflow }: { config: TestCo
   const factory = useMemo<Factory>(() => createWorkflow ?? ((invalidate) => {
     const client = createTestClient(config);
     if (!client) throw new Error("The test connection is unavailable.");
-    return connectedWorkflow(client, invalidate, () => testConnectionReady(config, location.origin));
+    return connectedHttpWorkflow(client, invalidate, config, () => location.origin);
   }), [config, createWorkflow]);
   return <ConnectedTestWorkspace createWorkflow={ready ? factory : undefined} />;
 }

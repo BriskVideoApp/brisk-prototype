@@ -25,7 +25,7 @@ export function createTestClient(config: { enabled?: string; url?: string; publi
   });
 }
 
-type Reply = { data: unknown; error: { code?: string } | null };
+type Reply = { data: unknown; error: { code?: string; revalidate?: boolean } | null };
 export type TestSessionPort = {
   getUser(): Promise<{ id: string } | null>;
   rpc(command: string, parameters: Readonly<Record<string, unknown>>): PromiseLike<Reply>;
@@ -134,6 +134,12 @@ export function createTestSession(port: TestSessionPort, onInvalidate: () => voi
     }
     check(version);
     if (result.error) {
+      // HTTP can report lost authority after a write was submitted. Hide the
+      // draft and preserve the original retry until live access is rechecked.
+      if (result.error.revalidate) {
+        suspended = true;
+        throw new TestSessionError("ACCESS_UNVERIFIED");
+      }
       const rawCode = result.error.code ?? "";
       // A transport failure returned by the SDK has no confirmed SQL outcome.
       const code = /^(?:[0-9A-Z]{5}|PGRST[0-9]{3})$/.test(rawCode) ? rawCode : "NETWORK";

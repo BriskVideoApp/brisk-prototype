@@ -1,6 +1,6 @@
 # Brisk
 
-Brisk combines an approved mock video-production app with a small, test-only backend. Most screens still use mock data. The connected test screen and the new HTTP API are separate: the browser does **not** call the new HTTP API yet.
+Brisk combines an approved mock video-production app with a small, test-only backend. Most screens still use mock data. The local `/test-connection` screen uses the HTTP API for project creation and Brief open/save; its remaining access/setup reads and Send/approval use the existing scoped SDK operations. This wiring has not been deployed or activated against the hosted database.
 
 ## Read first
 
@@ -70,4 +70,4 @@ Keep environment files, tokens, passwords, deployment state and browser profiles
 
 ## What is not connected yet
 
-The main product screens, billing, invitations/email delivery, Shade, Mux, original-file storage and AI services are not production implementations. The test HTTP API supports project creation and Brief load/save only. Save, sharing, Send and approval remain distinct actions; connecting the browser is the next proposed slice, not part of this consolidation.
+The main product screens, billing, invitations/email delivery, Shade, Mux, original-file storage and AI services are not production implementations. The test HTTP API supports project creation and Brief load/save only. Save, sharing, Send and approval remain distinct actions. The new browser wiring is locally verified with synthetic replies; hosted migration, deployment and acceptance checks still require a separate reviewed approval.

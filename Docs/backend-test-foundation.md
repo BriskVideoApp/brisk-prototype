@@ -27,8 +27,8 @@ The authoritative working source is now this repository. The reviewed shared-Bri
 | Part | What exists now | Limit |
 | --- | --- | --- |
 | Ordinary product screens | Next.js/React prototype, typed mock data and browser state | No claim of shared database persistence |
-| `/test-connection` | Synthetic project creation and shared-Brief UI using shared commands and the Supabase SDK | Still calls restricted database operations directly; not the new HTTP routes |
-| `/api/test/projects` and `/api/test/projects/{projectId}/brief` | TypeScript HTTP routes for create, load and save | Local candidate; browser wiring and hosted acceptance remain outstanding |
+| `/test-connection` | Synthetic project creation and shared-Brief UI using shared commands | Local browser wiring uses HTTP for create/load/save; Auth, access/setup reads and Send/approval retain their scoped SDK path |
+| `/api/test/projects` and `/api/test/projects/{projectId}/brief` | TypeScript HTTP routes for create, load and save | Browser wiring verified locally with synthetic replies; hosted activation and acceptance remain outstanding |
 | `src/backend/` | Input validation, verified-user sessions, access checks, revision checks and safe retry handling | Fixed synthetic Studio/Client scope, not general onboarding |
 | `supabase/migrations/` | Nine ordered migrations, constraints, row access rules, audited commands and immutable revisions | Hosted evidence covers 001–006 only; 007, 008 and 009 remain local |
 | Local tests | Vitest plus disposable PostgreSQL and simultaneous-save tests | Hosted Auth and provider behaviour require separate acceptance checks |

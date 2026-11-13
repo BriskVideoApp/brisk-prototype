@@ -1,5 +1,7 @@
 # Connected test UI checkpoint
 
+**Current update - 13 November 2026:** the local screen now uses the [HTTP API](test-http-api.md) for project creation and Brief open/save, preserving this screen's controls. Auth, access/setup reads and Send/approval retain their scoped SDK path. The current Brief is always visible to active project Clients; Make private is deferred. See [the handover](cloud-continuation-handoff.md) for current approval and checks. The dated implementation/deployment notes below are historical, not authority for a new rollout.
+
 11 November 2026 update: public synthetic deployment is approved. See
 [public test deployment](public-test-deployment.md) for current activation and
 Vercel access blockers. The private-preview requirement is superseded.

@@ -1,7 +1,7 @@
 import type { BriefDraft } from "@/data/brief";
 import { prepareBriefSave, readBriefDraft, type BriefSnapshot } from "./brief-draft-boundary";
 import { prepareProjectCreation } from "./project-creation-boundary";
-import { createTestSession, supabaseSessionPort, TestSessionError, type TestSdkClient } from "./test-session";
+import { createTestSession, supabaseSessionPort, TestSessionError, type TestSdkClient, type TestSessionPort } from "./test-session";
 
 // Existing hosted bootstrap identifiers, not mock identities or permission grants.
 export const testStudioId = "62f440e0-dc70-43c0-8692-8cb381e0540b";
@@ -101,7 +101,8 @@ export interface ConnectedWorkflow {
   dispose(): void;
 }
 
-export function connectedWorkflow(client: TestSdkClient, onInvalidate: () => void, allowed: () => boolean): ConnectedWorkflow {
+export function connectedWorkflow(client: TestSdkClient, onInvalidate: () => void, allowed: () => boolean,
+  makePort: (client: TestSdkClient, userId: string) => TestSessionPort = supabaseSessionPort): ConnectedWorkflow {
   let session: ReturnType<typeof createTestSession> | null = null;
   let scope: Awaited<ReturnType<ReturnType<typeof createTestSession>["openStudio"]>> | null = null;
   let projectScope: Awaited<ReturnType<ReturnType<typeof createTestSession>["openProject"]>> | null = null;
@@ -186,7 +187,7 @@ export function connectedWorkflow(client: TestSdkClient, onInvalidate: () => voi
     session?.dispose(); session = null; clear(); const version = generation;
     const { data, error } = await client.auth.signInWithPassword({ email, password }); check(version);
     if (error || !data?.user) throw new Error("Test sign-in failed. Check your details and try again.");
-    session = createTestSession(supabaseSessionPort(client), () => { if (scope || projectScope) clear(); }, data.user.id);
+    session = createTestSession(makePort(client, data.user.id), () => { if (scope || projectScope) clear(); }, data.user.id);
     return enter(session, version);
   }
   async function retryAction() {
