@@ -1,0 +1,79 @@
+{
+  "checked_commit": "6ec502eb6ef7d44f55a28adac22d3bef181700dc",
+  "date_utc": "2026-11-13",
+  "branch": "codex/backend-foundation",
+  "checkout": {
+    "method": "local Git clone --no-hardlinks, detached checkout of exact committed tree",
+    "tracked_files": 4665,
+    "clean_before_and_after": true,
+    "fresh_dependencies_from_lockfile": true,
+    "copied_env_files": false,
+    "borrowed_build_output": false
+  },
+  "versions": {
+    "node": "24.19.0",
+    "npm": "11.9.0",
+    "next": "15.5.29",
+    "postgres": "17 (disposable Alpine container)"
+  },
+  "checks": {
+    "npm_ci": "passed",
+    "vitest": {
+      "files": 25,
+      "tests": 345,
+      "result": "passed",
+      "command": "npm test -- --maxWorkers=1"
+    },
+    "typescript": {
+      "result": "passed",
+      "command": "./node_modules/.bin/tsc --noEmit --incremental false"
+    },
+    "database": {
+      "result": "passed",
+      "command": "BRISK_TEST_POSTGRES_MAJOR=17 bash scripts/test-backend-foundation.sh",
+      "scope": "Historical 001-008, current 009 and concurrency regressions; disposable network-none container"
+    },
+    "production_build": {
+      "result": "passed",
+      "command": "npm run build",
+      "config": "Connection flags and Supabase/Vercel environment variables omitted; this is not an enabled hosted deployment artifact"
+    },
+    "browser": {
+      "homepage_http": 200,
+      "test_page_http": 200,
+      "disabled_heading_visible": true,
+      "login_form_absent": true,
+      "brief_api_http": 503,
+      "brief_api_body": {
+        "error": {
+          "code": "TEST_UNAVAILABLE",
+          "retry": "none",
+          "outcome": "not_submitted",
+          "message": "The request could not be confirmed. Keep unsaved work; no automatic retry was made."
+        }
+      },
+      "page_errors": [],
+      "unexpected_external_requests": [],
+      "config": "All connection flags and Supabase/Vercel variables omitted",
+      "production_build_runtime_only": true,
+      "hosted_integration_verified": false
+    },
+    "current_guide_local_links": "passed"
+  },
+  "evidence_directory": "/workspace/shared/brisk-checkpoint-build-20261113",
+  "log_sha256": {
+    "runtime-server.log": "e5018e3daae11f66fe8e06fc9a042af35eb444258122a4de2c75c7bf5f223477",
+    "install.log": "806618be4ade4535066f5f6ef5e4f3e92aa75bdbcff9a4abcb286bee4ae74954",
+    "build.log": "80dc5cc1cb161ea6028fdf271b71253539e90e23757c4fb121c2eb68a0c3c04c",
+    "database.log": "56b1c490cd4771e26027e0d31087ca0b36503e0a902d9ee7b646c846fe48ade5",
+    "unit.log": "a469ee7c94df8983cb38f5ade6caf3cb535ff35ab78c7476ec066cccc98a1a93",
+    "types.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "changes_to_hosted_database": false,
+  "deployment_or_push": false,
+  "limitations": [
+    "Live Supabase Auth/PostgREST and connected HTTP workflow not acceptance-tested",
+    "Backup restoration and final-source independent external preservation remain unverified",
+    "This evidence does not approve deployment, history repair, migration or hosted test writes"
+  ]
+}
