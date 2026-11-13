@@ -1,6 +1,6 @@
 # Isolated test HTTP API
 
-Consolidated local candidate only. See [current checkpoint](cloud-continuation-handoff.md) for fresh verification, preservation and later decisions. No hosted migration, permission change or deployment has been made for this adapter. It depends on reviewed migration 007 and its restricted `brisk_test_api.read_project_access` and exact Brief-base save contract. The existing mock and connected browser workflows are unchanged.
+The adapter source is consolidated and included in the published mock Preview, with its backend feature gate disabled. See [current checkpoint](cloud-continuation-handoff.md) for verification, preservation and later decisions. No hosted migration, permission change or enabled HTTP backend rollout has been performed. It depends on reviewed migration 007 and its restricted `brisk_test_api.read_project_access` and exact Brief-base save contract. The browser is not wired to HTTP. The later local visibility correction is documented in [the shared Brief contract](shared-working-brief.md); 008 changes the database access predicates used by these same load/save routes; 009 makes the current Brief always visible to active project Clients and disables the deferred privacy command. All three remain unapplied to the hosted database.
 
 ## Architecture and provenance
 
@@ -22,7 +22,7 @@ All routes are under `/api/test`. Successful responses are `{ "data": receiptOrS
 
 `content` uses the existing complete Brief field structure; individual field values may remain empty while saving a partial draft. The deadline field remains empty and deliverable deadlines remain excluded. Extra internal-note fields are rejected, including on an upstream read response. Save does not Send, share, approve, invite or change responsibility. Those HTTP commands are absent.
 
-Studio Admin and Staff may create projects. Studio users, assigned Studio Freelancers, and explicitly shared active Client Owner/Client User collaborators may load/save as permitted by the existing database predicates. HTTP role tests simulate authoritative RPC replies; they are not evidence of hosted RLS execution. The reviewed SQL tests remain the evidence for actual local database role behaviour.
+Studio Admin and Staff may create projects. Studio users, assigned Studio Freelancers, and active Client Owner/Client User project members while the Brief is visible may load/save as permitted by the existing database predicates. HTTP role tests simulate authoritative RPC replies; they are not evidence of hosted RLS execution. The reviewed SQL tests remain the evidence for actual local database role behaviour.
 
 GET allows a client to reopen the latest saved Brief, but must never silently replace unsaved text. A consumer owns its local editor buffer and deliberate reconciliation UI. This adapter returns no instructions to discard that buffer, and makes no client UI changes.
 

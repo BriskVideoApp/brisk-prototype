@@ -185,7 +185,7 @@ it("lets a named Client enter only their shared project route", async () => {
 
 it("separates Save, Send and exact-revision approval for the Client", async () => {
   const h = harness(true, "client"); await signIn(); await create();
-  expect(screen.queryByRole("button", { name: "Share working Brief" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Brief options" })).toBeNull();
   expect(screen.getByRole("button", { name: "Send to Studio" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Approve this saved revision" })).toBeEnabled();
   fireEvent.change(screen.getByLabelText("Logline"), { target: { value: "Unsaved Client edit" } });
@@ -196,27 +196,21 @@ it("separates Save, Send and exact-revision approval for the Client", async () =
   fireEvent.click(screen.getByRole("button", { name: "Send to Studio" }));
   await waitFor(() => expect(h.workflow.act).toHaveBeenCalledWith(expect.anything(), "send"));
 });
-it("shares only on the separate named-collaborator action", async () => {
+it("keeps the Brief available without privacy or sharing controls", async () => {
   const h = harness(true); await signIn(); await create();
-  fireEvent.change(screen.getByLabelText("Existing Client collaborator user ID"), { target: { value: fixtureProjectId } });
-  fireEvent.click(screen.getByRole("button", { name: "Share working Brief" }));
-  await waitFor(() => expect(h.workflow.act).toHaveBeenCalledWith(expect.anything(), "share", fixtureProjectId));
-  expect(h.workflow.save).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "Brief options" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Share with project clients" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send to Client" })).toBeEnabled();
+  await screen.findByText(/Visible to every client/);
+  expect(h.workflow.act).not.toHaveBeenCalled();
 });
 
-it("keeps local validation and known rejection editable, without impossible Retry", async () => {
+it("keeps a rejected Send editable without an impossible retry", async () => {
   const h = harness(true); await signIn(); await create();
-  h.workflow.act.mockRejectedValueOnce(new Error("Invalid identifier"));
-  fireEvent.change(screen.getByLabelText("Existing Client collaborator user ID"), { target: { value: "not-a-uuid" } });
-  fireEvent.click(screen.getByRole("button", { name: "Share working Brief" }));
-  await screen.findByText(/request was not accepted/);
-  expect(screen.getByLabelText("Existing Client collaborator user ID")).toBeEnabled();
-  expect(screen.queryByRole("button", { name: "Retry original Brief action" })).toBeNull();
   h.workflow.act.mockRejectedValueOnce(new TestSessionError("23505"));
-  fireEvent.change(screen.getByLabelText("Existing Client collaborator user ID"), { target: { value: fixtureProjectId } });
-  fireEvent.click(screen.getByRole("button", { name: "Share working Brief" }));
-  await waitFor(() => expect(h.workflow.act).toHaveBeenCalledTimes(2));
-  await waitFor(() => expect(screen.getByLabelText("Existing Client collaborator user ID")).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Send to Client" }));
+  await screen.findByText(/request was not accepted/);
+  expect(screen.getByRole("button", { name: "Send to Client" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Retry original Brief action" })).toBeNull();
   expect(screen.getByRole("button", { name: "Reload saved Brief" })).toBeEnabled();
 });
@@ -261,5 +255,14 @@ it("does not trap an initially unverifiable sign-in in recovery without a scope"
 it("offers an assigned Freelancer Save but no sharing, Send or approval powers", async () => {
   harness(true,"freelancer"); await signIn(); await create();
   expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();
-  expect(screen.queryByRole("button", { name: /Share working Brief|Send to Client|Send to Studio|Approve this saved revision/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Brief options|Send to Client|Send to Studio|Approve this saved revision/ })).toBeNull();
+});
+
+it("requires saving or reloading unsaved edits before Send", async () => {
+  const h = harness(true); await signIn(); await create();
+  fireEvent.change(screen.getByLabelText("Logline"), { target: { value: "Not saved yet" } });
+  expect(screen.getByRole("button", { name: "Send to Client" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Send to Client" }));
+  expect(h.workflow.act).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Logline")).toHaveValue("Not saved yet");
 });

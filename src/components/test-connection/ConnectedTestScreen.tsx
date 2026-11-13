@@ -39,7 +39,6 @@ export function ConnectedTestWorkspace({ createWorkflow }: { createWorkflow?: Fa
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState<"create" | "save" | "action" | null>(null);
   const [latest, setLatest] = useState<ConnectedProject | null>(null);
-  const [shareUserId, setShareUserId] = useState("");
   const [conflict, setConflict] = useState(false);
   const [projectName, setProjectName] = useState("");
   const [projectId, setProjectId] = useState("");
@@ -51,7 +50,7 @@ export function ConnectedTestWorkspace({ createWorkflow }: { createWorkflow?: Fa
     if (!createWorkflow) { setWorkflow(null); return; }
     const invalidate = () => {
       epoch.current++; setContext(null); setProject(null); setDraft(null); setPending(null);
-      setSuspended(false); setConflict(false); setLatest(null); setShareUserId(""); setProjectName(""); setProjectId(""); setMessage("");
+      setSuspended(false); setConflict(false); setLatest(null); setProjectName(""); setProjectId(""); setMessage("");
       if (passwordRef.current) passwordRef.current.value = "";
     };
     const active = createWorkflow(invalidate);
@@ -133,7 +132,7 @@ export function ConnectedTestWorkspace({ createWorkflow }: { createWorkflow?: Fa
       <form className="studio-email-sign-in" onSubmit={signIn}>
         <Input label="Email" name="email" type="email" autoComplete="username" required disabled={busy} />
         <Input label="Password" ref={passwordRef} type="password" autoComplete="current-password" required disabled={busy} />
-        <Input label="Project ID (Client or assigned Freelancer)" name="sharedProjectId" hint="For an existing named Client or assigned Freelancer. Studio Admin/Staff leave this blank." disabled={busy} />
+        <Input label="Project ID (Client or assigned Freelancer)" name="sharedProjectId" hint="For an existing project Client or assigned Freelancer. Studio Admin/Staff leave this blank." disabled={busy} />
         <Button size="M" type="submit" disabled={busy}>Sign in</Button>
       </form>
       {message ? <p role="status" className="paragraph-s">{message}</p> : null}
@@ -159,7 +158,7 @@ export function ConnectedTestWorkspace({ createWorkflow }: { createWorkflow?: Fa
           <h1 className="headings-m-bold" id="test-project-heading">{project.name}</h1>
           <p className="paragraph-s">{project.code} · {project.status}</p>
           <p className="paragraph-s">Project ID: {project.id}</p>
-          <p className="paragraph-s">{project.collaboration?.shared ? "Shared with named collaborators. Both sides see the latest saved Brief." : "Private to the Studio until explicitly shared with a named collaborator."} Deadline editing is excluded.</p>
+          <p className="paragraph-s">{project.collaboration?.shared ? "Visible to every client with access to this project. Both sides see the latest saved Brief." : "This database still uses the earlier Brief rules. Update the approved test setup before continuing."} Deadline editing is excluded.</p>
           </div>
           <Textarea label="Logline" value={draft.logline} disabled={locked} onChange={(e) => setDraft({ ...draft, logline: e.target.value })} />
         </section>
@@ -184,13 +183,9 @@ export function ConnectedTestWorkspace({ createWorkflow }: { createWorkflow?: Fa
           <Button size="S" variant="secondary" disabled={busy} onClick={() => { showProject(latest); setLatest(null); setConflict(false); }}>Discard my edits and use saved Brief</Button>
         </section> : null}
         {project.collaboration ? <section className="brief-section-panel" aria-labelledby="brief-working-actions">
-          <h2 className="headings-s-bold" id="brief-working-actions">Sharing and handoff</h2>
-          <p className="paragraph-s">Save changes before sharing, sending or approving. Send hands responsibility to the other side; it does not make another draft.</p>
+          <h2 className="headings-s-bold" id="brief-working-actions">Send and approval</h2>
+          <p className="paragraph-s">Save changes before sending or approving. Send hands responsibility to the other side; it does not make another draft.</p>
           <p className="paragraph-s">Responsibility: {project.collaboration.handoff?.recipient === "client" ? "Client" : "Studio"}. {project.collaboration.approvedRevisionId === project.brief.brief?.revisionId ? "This saved revision is approved." : "This saved revision is not approved."}</p>
-          {project.side !== "client" && project.side !== "freelancer" ? <form className="studio-email-sign-in" onSubmit={(e) => { e.preventDefault(); void run(() => workflow.act(project, "share", shareUserId.trim()), showProject, "action"); }}>
-            <Input label="Existing Client collaborator user ID" hint="Shares only with this existing active project collaborator. No invitation or email is sent." value={shareUserId} onChange={(e) => setShareUserId(e.target.value)} disabled={locked || dirty} />
-            <Button size="S" type="submit" variant="secondary" disabled={locked || dirty || !shareUserId.trim()}>Share working Brief</Button>
-          </form> : null}
           {project.collaboration.shared && project.side !== "freelancer" ? <Button size="S" variant="secondary" disabled={locked || dirty} onClick={() => void run(() => workflow.act(project, "send"), showProject, "action")}>{project.side === "client" ? "Send to Studio" : "Send to Client"}</Button> : null}
           {project.side === "client" && project.collaboration.handoff?.recipient === "client" && project.collaboration.handoff.revisionId === project.brief.brief?.revisionId ? <Button size="S" variant="secondary" disabled={locked || dirty || project.collaboration.approvedRevisionId === project.brief.brief?.revisionId} onClick={() => void run(() => workflow.act(project, "approve"), showProject, "action")}>Approve this saved revision</Button> : null}
           {pending === "action" ? <Button size="S" disabled={busy} onClick={() => void run(() => workflow.retryAction(), showProject, "action")}>Retry original Brief action</Button> : null}

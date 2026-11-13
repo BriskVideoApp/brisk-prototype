@@ -1,5 +1,6 @@
+import { buildSearchEntries } from "@/components/search/search-data";
 import { describe, expect, it } from "vitest";
-import { canActOnProject, canViewPendingOfferBrief, canViewProject, getClientPortalAccess, type PrototypeViewer } from "@/data/prototype-access";
+import { canViewBrief, canActOnProject, canViewPendingOfferBrief, canViewProject, getClientPortalAccess, type PrototypeViewer } from "@/data/prototype-access";
 import { createPopulatedStudioFixture, northStarWorkspaceId, selectClientPortalData, updateProjectTeamState } from "@/data/prototype-state";
 import { getPrototypeFreelancerViewer } from "@/components/prototype-state/usePrototypeViewer";
 import { getMediaCapabilities } from "@/lib/media";
@@ -179,4 +180,27 @@ describe("prototype project access", () => {
     } : slot));
     expect(getPendingFreelancerEngagements(withdrawn.projects, "jl").map((engagement) => engagement.invitationId)).not.toContain(jordanPending.invitationId);
   });
+});
+
+it("keeps the Brief visible to project Clients despite an older saved private flag", () => {
+  const privateState = { ...state, projects: state.projects.map((p) => ({ ...p, briefIsPrivate: true })) };
+  expect(canViewBrief(client, loom, state)).toBe(true);
+  expect(canViewProject(client, loom, privateState)).toBe(true);
+  expect(canViewBrief(client, loom, privateState)).toBe(true);
+  expect(canActOnProject(client, loom, privateState, "approve", "brief")).toBe(true);
+  expect(canViewBrief(staff, loom, privateState)).toBe(true);
+  expect(canViewBrief(freelancer, ninaProject, privateState)).toBe(true);
+  expect(canViewBrief(client, otherClient, state)).toBe(false);
+});
+
+it("keeps permitted Brief search available despite an older private flag", () => {
+  const seeded = { ...state, projectBriefSnapshots: state.projectBriefSnapshots.map((brief) => ({ ...brief,
+    fields: { ...brief.fields, purpose: { ...brief.fields.purpose, value: "private search regression" } } })) };
+  expect(buildSearchEntries(seeded, client, [], []).some((e) => e.projectId === loom.id && e.kind === "Briefs")).toBe(true);
+  const hidden = { ...seeded, projects: seeded.projects.map((p) => ({ ...p, briefIsPrivate: true })) };
+  const results = buildSearchEntries(hidden, client, [], []);
+  expect(results.some((e) => e.kind === "Briefs" && e.projectId === loom.id)).toBe(true);
+  expect(results.some((e) => e.kind === "Briefs" && e.projectId === otherClient.id)).toBe(false);
+  expect(results.some((e) => e.kind === "Videos" && e.projectId === loom.id)).toBe(true);
+  expect(buildSearchEntries(hidden, staff, [], []).some((e) => e.kind === "Briefs")).toBe(true);
 });

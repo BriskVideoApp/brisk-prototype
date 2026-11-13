@@ -4,7 +4,41 @@ Now consolidated into the main repository. See [current checkpoint](cloud-contin
 
 Prepared in the existing managed cloud task from the verified 662-file session-fix candidate (archive SHA-256 `cd76fef1f7d64dd39d4a32942b64fc53102ef26cb2277e772fb6c7b635714f0c`). Original checkout and both prior recovery archives remain unchanged. This is new local work, not a deployment or hosted migration.
 
-## Approved behavior
+## Current decision: always visible - 13 November 2026
+
+Tom deferred **Make private**. The current Brief is always visible to every active project Client, regardless of its author. “Public” never means anonymous access. Project/company/Studio membership checks, internal Studio comments and exact-revision approval remain separate.
+
+The local mock and synthetic test screens remove the privacy control. Old browser `briefIsPrivate` values are ignored by mock Brief viewing, actions and search. The existing Share control copies a link for project clients; it does not grant membership, send or approve. The main browser remains unwired to the HTTP API.
+
+Local migration `202611130009_brief_always_visible.sql` supersedes 008 without editing historical migrations. It makes previously private current heads visible, advances those project revisions to invalidate stale editors, retains the current-head boundary for earlier private history, adds a constraint preventing private state, and revokes the former privacy RPC from all ordinary caller roles. Unsupported extra fields in an affected legacy head abort the whole migration for explicit review, rather than exposing or deleting those fields. This backfill widens current-head visibility and requires separate hosted approval, refreshed recovery evidence and a compatible frontend. No hosted migration has been run.
+
+Tom approved a separate updated mock Preview on 13 November 2026: `https://brisk-prototype-8dmii8nne-brisk1.vercel.app` (`dpl_ETCyRMU9hqHeMuMbNY5ikkrZrGhp`). Its remote build passed and it is READY with the backend disabled. The previous Preview and canonical alias remain unchanged. Local desktop behaviour is verified; the protected hosted page still needs user inspection. No hosted database migration was run. Prior working source is preserved outside the repo at `/workspace/shared/brisk-always-visible-20261113/before-change.tar.gz`.
+
+### Local verification for the always-visible change
+
+TypeScript passed. The 23-file Vitest run passed 330 tests and identified two obsolete privacy expectations; after updating those expectations, both affected files passed all 42 tests, covering the final 332-test set. The full disposable PostgreSQL 17 runner passed, including historical 001–008 regressions and the new 009 access, old-private-state, internal-comment, stale-save, exact-approval and disabled-command assertions. Desktop Chromium checks passed for both Client roles, old saved private flags, reloads, removed controls and project-client link wording, with no page errors. The disabled HTTP route returned 503. Source review and screenshots confirm the existing header/Share design is retained. The subsequent separately approved Preview deployment passed its remote production build; no local production build was run.
+
+Evidence is outside the repository at `/workspace/shared/brisk-always-visible-20261113`. Migration 009 SHA-256: `febd89a21d95e6c7abaf2df2eb204781d56a0ef498462af095e8c1fab5b042d5`. Migrations 007/008 and earlier reviewed archives are unchanged. This is local verification, not hosted permission verification or a new clean-checkout certification.
+
+## New visibility decision after checkpoint 884f4af
+
+**Historical 008 decision, superseded by the always-visible rule above.** Its tests and implementation below record the earlier checkpoint, not the current product requirement.
+
+Tom corrected the default: a client with project access can see the Brief regardless of who started it. Studio Admin/Staff can choose **Make private** in the Brief overflow menu. Sharing the private Brief with clients makes it visible again. "Public" is project-client visibility, not an anonymous/public link. Private Studio comments remain protected separately; Save, Send and approval remain distinct.
+
+Tom confirmed the audience: **every client with active access to that project**, including both Client levels. The local working tree now implements this with `202611120008_brief_visibility.sql`, shared session commands and the prototype/test screens. Migration 007 and immutable archives are unchanged. This is not deployed.
+
+- New projects need no separate Brief invitation or share. Staff can make the Brief private in its overflow menu. Clients then lose read/save/comment/approval access, including to their own earlier revisions. Assigned Freelancers retain preparation access but cannot change visibility or approve.
+- Sharing restores project-wide Client access to the saved head. It does not invite people, send email, hand over responsibility or approve. Private intermediate revisions and internal comments stay hidden. A later active project member receives the same visible Brief without a separate collaborator record.
+- Save, visibility changes and handoffs use the project lock, expected project/Brief revisions, audit and original retry key. A queued Client save cannot cross a committed privacy change. Already downloaded content cannot be recalled; access is checked on subsequent requests, not through a new real-time revocation service.
+- **Upgrade safeguard:** projects already present before 008 retain private preparation if they have no active 007 collaborator. Previously shared projects become visible to all their active project clients from the latest saved revision. Staff must explicitly share retained private projects. This backfill and its wider audience require review as part of any hosted rollout, not silent publication of old private drafts.
+- The mock screen stores its demonstration state locally and hides private Brief fields from search. The synthetic test screen uses the real database commands. The HTTP create/load/save routes inherit the database visibility checks, but the browser remains unwired to HTTP and there are still no HTTP visibility/Send/approval endpoints.
+
+### Local verification for 008
+
+Verified locally: 332 Vitest tests across 23 files; TypeScript; the full disposable PostgreSQL 17 runner, including an observed queued Client save versus Make private; and desktop Chromium checks for both Client roles, reload persistence, Staff resharing and keyboard focus. Browser checks reported no page errors and blocked external sample-logo requests. No production build was run. See `/workspace/shared/brisk-brief-visibility-check` for logs, screenshots and `verification.json`. The earlier review and test counts below belong to 007. They are not an independent review of 008. No hosted verification, migration, deployment or new commit has been performed for this correction.
+
+## Implemented behaviour at checkpoint 884f4af
 
 Studio Admin/Staff prepare a private Brief. Sharing explicitly names an existing active Client project collaborator; it never creates an invitation, membership or email. Both Client Owner and Client Teammate can then read and save the latest working Brief. Sharing begins at the current saved revision, leaving earlier private history inaccessible to that newly shared collaborator. An invitation alone grants no Brief access.
 

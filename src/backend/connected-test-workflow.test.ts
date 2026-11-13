@@ -16,7 +16,7 @@ function harness(side: "studio" | "client" | "freelancer" = "studio") {
     if (command === "read_brief_draft") return { data: structuredClone(stored), error: null };
     if (command === "read_brief_workflow") return { data: { shared: false, handoff: null, approved_revision_id: null }, error: null };
     writes.push(structuredClone({ command, params }));
-    if (["share_brief", "transition_brief"].includes(command)) return { data: { project_revision: ++stored.project_revision }, error: null };
+    if (["share_brief", "make_brief_private", "transition_brief"].includes(command)) return { data: { project_revision: ++stored.project_revision }, error: null };
     if (command === "create_project_from_template") return { data: { project_id: fixtureProjectId, project_code: "synth001", project_revision: 1,
       studio_revision: 4, brief_revision_id: fixtureRevisionId, template_id: fixtureTemplateId, template_revision_id: fixtureRevisionId }, error: null };
     if (command === "save_brief_draft") {
@@ -137,7 +137,7 @@ describe("shared working workflow", () => {
       if (cmd === "share_brief" && !lost) { lost = true; throw new Error("response lost"); }
       return result;
     });
-    await expect(h.workflow.act(project,"share",fixtureRevisionId)).rejects.toMatchObject({ code: "NETWORK" });
+    await expect(h.workflow.act(project,"share")).rejects.toMatchObject({ code: "NETWORK" });
     await h.workflow.retryAction();
     const shares = h.rpc.mock.calls.filter(([c]) => c === "share_brief");
     expect(shares).toHaveLength(2); expect(shares[0][1]).toEqual(shares[1][1]);
@@ -159,14 +159,14 @@ describe("shared working workflow", () => {
 it("does not retain an action for invalid input or a confirmed server rejection", async () => {
   const h = harness(); await h.workflow.signIn("studio@example.test","fixture");
   const project = await h.workflow.open(fixtureProjectId);
-  await expect(h.workflow.act(project,"share","invalid")).rejects.toThrow("identifier");
+  await expect(h.workflow.act({ ...project, id: "invalid" },"share")).rejects.toThrow("identifier");
   await expect(h.workflow.retryAction()).rejects.toThrow("No Brief action");
   const original = h.rpc.getMockImplementation()!; let reject = true;
   h.rpc.mockImplementation(async (cmd,params) => cmd === "share_brief" && reject
     ? { data: null, error: { code: "23514" } } : original(cmd,params));
-  await expect(h.workflow.act(project,"share",fixtureRevisionId)).rejects.toMatchObject({ code: "23514" });
+  await expect(h.workflow.act(project,"share")).rejects.toMatchObject({ code: "23514" });
   await expect(h.workflow.retryAction()).rejects.toThrow("No Brief action");
-  reject = false; await expect(h.workflow.act(project,"share",fixtureRevisionId)).resolves.toMatchObject({id:fixtureProjectId});
+  reject = false; await expect(h.workflow.act(project,"share")).resolves.toMatchObject({id:fixtureProjectId});
 });
 it("opens an assigned Freelancer without Studio setup privileges", async () => {
   const h = harness("freelancer");
@@ -232,4 +232,14 @@ it.each(["57014","PGRST002"])("retains the write's original operation after post
   await expect(h.workflow.save(p,{...p.brief.brief!.content,logline:"Retain after authority failure"})).rejects.toMatchObject({code:"ACCESS_UNVERIFIED"});
   await h.workflow.revalidateAccess();expect((await h.workflow.retrySave()).brief?.content.logline).toBe("Retain after authority failure");
   const writes=h.rpc.mock.calls.filter(([c])=>c==="save_brief_draft");expect(writes).toHaveLength(2);expect(writes[0][1]).toEqual(writes[1][1]);expect(h.writes).toHaveLength(1);
+});
+
+it("rejects the removed privacy action before any database call", async () => {
+  const h = harness(); await h.workflow.signIn("studio@example.test", "fixture");
+  const project = await h.workflow.open(fixtureProjectId);
+  h.rpc.mockClear();
+  await expect(Reflect.apply(h.workflow.act, h.workflow, [project, "make-private"]))
+    .rejects.toThrow("Unsupported Brief action");
+  expect(h.rpc).not.toHaveBeenCalled();
+  await expect(h.workflow.retryAction()).rejects.toThrow("No Brief action");
 });

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { captureVideoPoster } from "@/lib/video-poster";
 import { useBriskAi, useBriefAiState } from "@/components/ai/BriskAiContext";
 import { usePrototypeViewer } from "@/components/prototype-state/usePrototypeViewer";
-import { canViewProject, canActOnProject } from "@/data/prototype-access";
+import { canViewBrief, canActOnProject } from "@/data/prototype-access";
 
 import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/ConfirmationDialog";
 
@@ -618,6 +618,7 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
   const { getProjectStages, setProjectStageStatus } = useProjectStageStatus();
   const briefStageStatus = getProjectStages(project).brief;
   const projectState = state.projects.find((candidate) => candidate.id === project.id);
+  const briefVisible = canViewBrief(viewer, project, state);
   const projectClient = state.clients.find((candidate) => candidate.id === project.clientId);
   const clientRecipientNames = projectClient?.contacts
     .filter((contact) => (projectState?.clientMemberIds.includes(contact.id) ?? contact.projectIds.includes(project.id)) && contact.portalAccess !== "Paused")
@@ -667,7 +668,7 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchedField, project.id]);
   useSearchSource({ label: "This Brief", replaceSource: `brief:${project.id}`, entries: Object.values(briefFields)
-    .filter((field) => field.value.trim() && !briefConfiguration?.excludedFieldIds.includes(field.id))
+    .filter((field) => briefVisible && field.value.trim() && !briefConfiguration?.excludedFieldIds.includes(field.id))
     .map((field) => ({ id: `brief:${project.id}:${field.id}`, source: `brief:${project.id}`, kind: "Briefs" as const,
       title: field.label, text: field.value, meta: `${project.clientName} · ${project.name}`, projectId: project.id,
       href: `/projects/${project.id}/stages/brief?searchField=${field.id}`, onSelect: () => revealSearchField(field.id) })) });
@@ -1296,7 +1297,7 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     selectStep(stepId);
   }
 
-  const canUseBriefAssistant = canViewProject(viewer, project, state)
+  const canUseBriefAssistant = briefVisible
     && (selectedRole !== "Studio Freelancer" || canActOnProject(viewer, project, state, "edit", "brief"));
   useEffect(() => {
     if (!canUseBriefAssistant) return;
@@ -1357,6 +1358,14 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     />
   );
 
+  if (hasHydrated && !briefVisible && selectedRole === "Customer") return (
+    <main className="client-not-found">
+      <h1 className="headings-s-bold">This Brief is unavailable</h1>
+      <p className="paragraph-s">You need access to this project to view its Brief.</p>
+      <Link className="client-secondary-button label-s-semibold" href={`/projects/${project.id}`}>Back to project</Link>
+    </main>
+  );
+
   return (
     <main className="brief-shell">
       <div className="brief-main">
@@ -1364,22 +1373,25 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
           activeStage="brief"
           project={project}
           showProjectShare={false}
-          actions={<StageShareControl
-            context="brief"
-            userRole={selectedRole}
-            density="compact"
-            allowProjectScope
-            initialAccess={briefShareAccess}
-            onAccessChange={setBriefShareAccess}
-            initialLinkOpens="stageOnly"
-            projectId={project.id}
-            projectName={project.name}
-            studioName={studioName}
-            customerName={project.clientName}
-            scopeType="stage"
-            shareTitle="Brief"
-            shareUrl={`/projects/${project.id}/stages/brief`}
-          />}
+          actions={<>
+            <StageShareControl
+              context="brief"
+              userRole={selectedRole}
+              density="compact"
+              allowProjectScope
+              initialAccess={briefShareAccess}
+              onAccessChange={setBriefShareAccess}
+              briefVisibility="project-clients"
+              initialLinkOpens="stageOnly"
+              projectId={project.id}
+              projectName={project.name}
+              studioName={studioName}
+              customerName={project.clientName}
+              scopeType="stage"
+              shareTitle="Brief"
+              shareUrl={`/projects/${project.id}/stages/brief`}
+            />
+          </>}
         />
         {approvalRemovalToast?.scope === auditStorageKey && !isBriefApproved ? (
           <div className="brief-approval-toast label-s-semibold" role="status">Brief approval removed</div>

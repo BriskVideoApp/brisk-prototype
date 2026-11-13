@@ -109,6 +109,8 @@ export type ShareActionRowProps = {
   initialLinkOpens?: ShareLinkOpens;
   initialAccess?: ShareAccess;
   onAccessChange?: (access: ShareAccess) => void;
+  /** Called only when the user confirms copying a share link. */
+  briefVisibility?: "project-clients";
   projectId?: string;
   projectName?: string;
   studioName?: string;
@@ -207,6 +209,7 @@ export function ShareActionRow({
   ensureReviewAccess,
   initialAccess = "viewOnly",
   onAccessChange,
+  briefVisibility,
   projectId,
   projectName = "Launch Film - Sales Narrative",
   studioName = "Brisk Studios",
@@ -395,7 +398,7 @@ export function ShareActionRow({
     return () => window.removeEventListener("brisk:shared-review-activity-updated", refresh);
   }, [sharedActivityKey]);
   const sharedProjectId = projectId ?? shareUrl?.match(/\/projects\/([^/?#]+)/)?.[1];
-  const canChooseProjectScope = allowProjectScope && (resolvedScopeType === "stage" || resolvedScopeType === "version") && Boolean(sharedProjectId);
+  const canChooseProjectScope = !briefVisibility && allowProjectScope && (resolvedScopeType === "stage" || resolvedScopeType === "version") && Boolean(sharedProjectId);
   const linkScopeType = canChooseProjectScope && selectedLinkScope === "project" ? "project" : resolvedScopeType;
   const linkAccess = canChooseProjectScope && selectedLinkScope === "project" ? projectAccess : access;
   const panelTitle = canChooseProjectScope ? "Share" : `Share ${resolvedShareTitle}`;
@@ -466,7 +469,7 @@ export function ShareActionRow({
       : shareUrl ?? window.location.href;
     const resolvedShareUrl = new URL(targetUrl, window.location.origin);
     resolvedShareUrl.searchParams.set("shareScope", linkScopeType);
-    resolvedShareUrl.searchParams.set("linkAccess", linkAccess);
+    if (!briefVisibility) resolvedShareUrl.searchParams.set("linkAccess", linkAccess);
 
     try {
       if (navigator.clipboard) {
@@ -776,8 +779,8 @@ export function ShareActionRow({
       <button className={`label-xs-semibold ${selectedLinkScope === "project" ? "is-active" : ""}`} type="button" aria-pressed={selectedLinkScope === "project"} onClick={() => { setSelectedLinkScope("project"); setHasCopied(false); }}>Whole project</button>
     </div> : null}
     <div className="share-link-permission">
-      <span className="label-s">Anyone with the link</span>
-      {canConfigureLink ? <BriskSelect<ShareAccess>
+      <span className="label-s">{briefVisibility ? "Clients with project access" : "Anyone with the link"}</span>
+      {briefVisibility ? null : canConfigureLink ? <BriskSelect<ShareAccess>
         ariaLabel="Permission for anyone with the link"
         clearable={false}
         options={shareAccessOptions}

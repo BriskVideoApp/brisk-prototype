@@ -43,6 +43,12 @@ export function canViewProject(viewer: PrototypeViewer | null, project: Project,
     && invitation.projectIds.includes(project.id) && invitation.status !== "Expired");
 }
 
+/** Mock visibility only. Real requests are checked by the database. */
+export function canViewBrief(viewer: PrototypeViewer | null, project: Project, state: PrototypeState): boolean {
+  // Brief privacy is deferred. Older saved mock flags do not hide project content.
+  return canViewProject(viewer, project, state);
+}
+
 export function canViewClientBrandKit(viewer: PrototypeViewer | null, clientId: string, state: PrototypeState): boolean {
   if (!viewer || viewer.workspaceId !== state.session.activeWorkspaceId) return false;
   const client = state.clients.find((candidate) => candidate.id === clientId && candidate.workspaceId === viewer.workspaceId);
@@ -77,6 +83,7 @@ export function canActOnProject(
   stage?: StageKey,
 ): boolean {
   if (!canViewProject(viewer, project, state) || !viewer) return false;
+  if (stage === "brief" && !canViewBrief(viewer, project, state)) return false;
   if (action === "mark-ready-to-edit") return stage === "edit"
     && (viewer.role === "Studio Staff" || viewer.role === "Customer");
   if (viewer.role === "Studio Staff") return true;

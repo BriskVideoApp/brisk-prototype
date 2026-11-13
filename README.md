@@ -54,7 +54,7 @@ In the managed cloud workspace, clear inherited Docker endpoint selectors if nee
 env -u DOCKER_HOST -u DOCKER_CONTEXT -u DOCKER_TLS -u DOCKER_TLS_VERIFY -u DOCKER_CERT_PATH BRISK_TEST_POSTGRES_MAJOR=17 bash scripts/test-backend-foundation.sh
 ```
 
-The runner requires a local socket, starts a disposable container with no network or published ports, tests migrations 001–006, then 007, and removes the container. It includes duplicate creation, last-Admin protection, concurrent Brief saves, repeated Send and role-revocation races. It never accepts a hosted database URL. The minimal local Auth tables do not reproduce Supabase's complete Auth service.
+The runner requires a local socket, starts a disposable container with no network or published ports, tests migrations 001–006, then historical 007/008 and the current 009 always-visible contract, and removes the container. It includes duplicate creation, last-Admin protection, concurrent Brief saves, repeated Send, role-revocation and Client-save/privacy races. It never accepts a hosted database URL. The minimal local Auth tables do not reproduce Supabase's complete Auth service.
 
 For a local runtime check, leave all connection settings unset. `/` and `/test-connection` should render; the test screen should say the connection is disabled. A GET to `/api/test/projects/00000000-0000-0000-0000-000000000001/brief` should return 503. This checks that the API stays closed without configuration; it does not test sign-in or saving. Inspect the browser for errors and relevant behaviour, not just an HTTP status.
 

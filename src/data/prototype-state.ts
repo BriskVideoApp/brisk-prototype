@@ -84,6 +84,8 @@ export type ScopedClient = Client & { workspaceId: string };
 export type ScopedProject = Project & {
   workspaceId: string;
   briefStatus: PrototypeBriefStatus;
+  /** Legacy mock value retained for storage compatibility; no longer controls access. */
+  briefIsPrivate?: boolean;
   clientMemberIds: string[];
 };
 

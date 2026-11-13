@@ -240,3 +240,12 @@ docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_E
 
 source "$repo_root/scripts/test-shared-handoff-concurrency.sh"
 source "$repo_root/scripts/test-shared-handoff-role-race.sh"
+
+# Preserve 007 regression evidence before testing its explicitly superseding contract.
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/migrations/202611120008_brief_visibility.sql"
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/tests/brief_visibility_test.sql"
+source "$repo_root/scripts/test-brief-privacy-concurrency.sh"
+
+# Privacy is deferred; retain historical 008 evidence before checking the current rule.
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/migrations/202611130009_brief_always_visible.sql"
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/tests/brief_always_visible_test.sql"

@@ -1,7 +1,7 @@
 import { recoverLegacyScriptDraft } from "@/data/project-legacy-recovery";
 import { getProjectFixture } from "@/data/project-fixtures";
 import type { PrototypeState } from "@/data/prototype-state";
-import { canViewProject, type PrototypeViewer } from "@/data/prototype-access";
+import { canViewBrief, canViewProject, type PrototypeViewer } from "@/data/prototype-access";
 import { chatMessages, directMessages, groupMessages, directConversations, groupConversations } from "@/data/chat";
 import { isStoredChatState } from "@/components/chat/chat-persistence";
 import type { ChatMessage } from "@/components/chat/types";
@@ -50,7 +50,7 @@ export function buildSearchEntries(state: PrototypeState, viewer: PrototypeViewe
       text: `${project.name} ${project.clientName} ${project.clientBadge}`, meta: project.clientName,
       href: `/active-videos?project=${encodeURIComponent(project.id)}`, projectId: project.id });
     const brief = state.projectBriefSnapshots.find((snapshot) => snapshot.projectId === project.id && snapshot.workspaceId === viewer.workspaceId);
-    for (const field of Object.values(brief?.fields ?? {})) {
+    for (const field of Object.values(canViewBrief(viewer, project, state) ? brief?.fields ?? {} : {})) {
       if (!field.value.trim() || brief?.configuration.excludedFieldIds.includes(field.id)) continue;
       entries.push({ id: `brief:${project.id}:${field.id}`, source: `brief:${project.id}`, kind: "Briefs", title: field.label,
         text: field.value, meta, projectId: project.id,

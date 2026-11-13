@@ -88,7 +88,7 @@ export function parseInitialSnapshot(value: unknown, projectId: string) {
 export interface ConnectedWorkflow {
   signIn(email: string, password: string): Promise<CreationContext>;
   signInProject(email: string, password: string, projectId: string): Promise<ConnectedProject>;
-  act(project: ConnectedProject, action: "share" | "send" | "approve", userId?: string): Promise<ConnectedProject>;
+  act(project: ConnectedProject, action: "share" | "send" | "approve"): Promise<ConnectedProject>;
   retryAction(): Promise<ConnectedProject>;
   revalidateAccess(): Promise<void>;
   signOut(): Promise<void>;
@@ -212,12 +212,12 @@ export function connectedWorkflow(client: TestSdkClient, onInvalidate: () => voi
         return open(projectId);
       });
     },
-    async act(project, action, userId) {
+    async act(project, action) {
       if (actionAttempt || saveAttempt || createAttempt) throw new Error("Resolve the pending request first.");
       if (!["share", "send", "approve"].includes(action)) throw new Error("Unsupported Brief action");
       const params = { p_project_id: id(project.id), p_expected_project_revision: project.brief.projectRevision,
         p_expected_brief_revision_id: id(project.brief.brief?.revisionId), p_idempotency_key: crypto.randomUUID(),
-        ...(action === "share" ? { p_user_id: id(userId) } : { p_action: action }) };
+        ...(action === "share" ? {} : { p_action: action }) };
       actionAttempt = { projectId: project.id, command: action === "share" ? "share_brief" : "transition_brief", payload: JSON.stringify(params) };
       return retryAction();
     },

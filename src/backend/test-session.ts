@@ -211,7 +211,7 @@ export function createTestSession(port: TestSessionPort, onInvalidate: () => voi
         readInitialSnapshot: (projectId: string) => rpc("read_project_initial_snapshot", { p_project_id: projectId }),
       });
     },
-    /** Named Client / assigned Freelancer scope; no Studio setup or sharing authority. */
+    /** Project Client / assigned Freelancer scope; no Studio setup or sharing authority. */
     async openProject(studioId: string, clientId: string, projectId: string) {
       if (disposed) throw new TestSessionError("SESSION_CHANGED");
       const before = generation;

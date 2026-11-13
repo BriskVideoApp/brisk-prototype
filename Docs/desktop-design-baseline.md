@@ -1,5 +1,9 @@
 # Approved desktop design baseline
 
+## Brief always visible - approved 13 November 2026
+
+Tom deferred Make private. Keep the existing `BriefPage`, `ProjectStageHeader` and `StageShareControl` composition; remove the privacy-only overflow and badge. The Share panel still says Clients with project access and copies a link without changing access. Both Client roles can open the Brief even if earlier mock storage marked it private. No new primitive, CSS, icons or layout redesign. Internal notes, project access, separate Save/Send and exact approval remain protected. This supersedes the earlier default-visible/private-toggle decision. The separately approved mock Preview is now READY at `https://brisk-prototype-8dmii8nne-brisk1.vercel.app`, with backend disabled; hosted database rules remain unchanged. Tom approved this published always-visible Brief preview in the main build chat on 13 November 2026. This sign-off covers this change, not the remaining app or connected backend.
+
 ### Isolated connected test slice - 10 November 2026
 
 Tom authorised finishing the existing test-only sign-in/project/partial-Brief UI
