@@ -1,0 +1,28 @@
+-- PROPOSAL ONLY. After a confirmed server-verified count, substitute its reviewed claim UUID.
+-- No provider request or automatic generation is made by this update.
+begin;
+set local lock_timeout='5s';
+set local statement_timeout='10s';
+do $$
+declare v_rows integer;
+begin
+ perform 1 from brisk_private.brief_ai_live_allowance where id=1
+   and disabled_at is not null and not count_enabled and not generation_enabled
+   and generation_started_at is null and reserved_nano_usd is null for update;
+ if not found then raise exception 'Original generation must remain unused; stop'; end if;
+ update brisk_private.brief_ai_live_followup_allowance
+ set count_enabled=false,generation_enabled=true
+ where id=1 and project_id='d31eaa64-c2e8-4002-bd9c-8d16ee1bb415'
+   and expected_project_revision=13 and brief_revision_id='95ac11f1-5a34-4666-89de-c487ad74ba7c'
+   and payload_sha256='0528a24664a993886806feb85cef1dd63310ef8064785cd2e0cc09f2c6752743'
+   and input_sha256='69b05e718e853221123c490ff518d88aec01288538e4dd8099dff218d419e1c8'
+   and disabled_at is null and count_enabled and not generation_enabled
+   and count_claim_id='__CLAIM_ID__'::uuid and count_recorded_at is not null and count_proof is not null
+   and counted_input_tokens between 1 and 1024 and count_started_at>clock_timestamp()-interval '15 minutes'
+   and contract_verified_at<=clock_timestamp() and expires_at>clock_timestamp()
+   and expires_at<=contract_verified_at+interval '1 hour'
+   and generation_started_at is null and reserved_nano_usd is null;
+ get diagnostics v_rows=row_count;
+ if v_rows<>1 then raise exception 'Expected one fresh confirmed count and unused generation; stop'; end if;
+end $$;
+commit;

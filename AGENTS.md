@@ -10,7 +10,9 @@ The authoritative working copy is this repository, `/workspace/brisk-prototype` 
 
 Tom approved consolidation, documentation and fresh-copy local verification. On 13 November he also approved a local always-visible Brief checkpoint and browser wiring to the existing HTTP API for test project creation and Brief open/save. He subsequently approved saving the completed HTTP wiring, tests and rollout notes as a local Git checkpoint and testing a clean copy, including a production build in a separate folder. That approval does not authorise broader features or changes to the live test service.
 
-Local reads, documentation, reversible checks and previously authorised local implementation need no repeated approval. Obtain explicit approval before creating/switching branches, staging/committing/pushing/merging, deploying or changing aliases, running hosted migrations/history repair, changing hosted data/access/auth/settings/credentials, creating services, sending email or using real client data. Prepare the exact change and recovery plan before asking. Never put secrets, tokens, private environment files or browser profiles in the repository.
+Tom granted standing approval on 26 November 2026 to release requested Brisk changes to the protected Studio preview at `https://brisk-studio-preview-brisk1.vercel.app`. After checking a requested change, build and deploy the scoped update and move this alias to the verified READY Preview unless Tom asks to keep the work local. Keep Vercel Authentication enabled and retain the previous deployment for rollback. Use the permanent URL for testing and share it with Tom.
+
+Local reads, documentation, reversible checks and previously authorised local implementation need no repeated approval. Obtain explicit approval for any other deployment or alias change, creating/switching branches, staging/committing/pushing/merging, running hosted migrations/history repair, changing hosted data/access/auth/settings/credentials, creating services, sending email or using real client data. Prepare the exact change and recovery plan before asking. Never put secrets, tokens, private environment files or browser profiles in the repository.
 
 Read `Brisk DS/guidelines/Guidelines.md` before using any component; it defines the exact prefixes, token paths and missing-asset protocol.
 
@@ -44,7 +46,7 @@ Preserve the approved screens while developing and testing the agreed backend sl
 
 - **Mock product UI plus test-only backend.** Supabase Auth/Postgres, shared command checks and restricted database operations support the bounded test workflow.
 - **The test browser uses HTTP for project creation and Brief open/save.** Sign-in, access/setup reads and Send/approval retain their existing SDK path. See `Docs/test-http-api.md`. Local intercepted tests do not prove hosted behaviour; the published mock Preview still has the backend disabled and predates this wiring.
-- **No deployment or hosted changes without approval.** Local tests use fake users and a disposable local database, never the hosted project.
+- **The protected Studio preview has standing deployment approval.** Local tests use fake users and a disposable local database.
 - **Run relevant existing tests and type checks.** Use README commands. For documentation-only changes, check text, links and diff instead of application tests.
 
 ## Current design sequence
@@ -181,7 +183,7 @@ Type checks, relevant tests and an appropriate runtime check are required for ap
 Before marking a ticket complete:
 
 1. Review the diff against the full ticket and acceptance criteria, then against Brisk's role, visibility, visual, terminology and scope rules.
-2. For application changes, run the approved verification above and inspect affected behaviour on desktop. An HTTP 200 alone does not verify browser interactions or role visibility. Add focused regression tests for meaningful backend/permission fixes. Mobile verification is deferred under Current design sequence unless explicitly requested. Production builds require explicit approval.
+2. For application changes, run the approved verification above and inspect affected behaviour on desktop. An HTTP 200 alone does not verify browser interactions or role visibility. Add focused regression tests for meaningful backend/permission fixes. Mobile verification is deferred under Current design sequence unless explicitly requested. Standalone production build checks outside the protected Studio preview release require explicit approval.
 3. Fix in-scope issues found during review. Report unresolved gaps, consequential decisions and any checks that could not be run; do not claim unverified behaviour works.
 4. For instruction-only or documentation-only changes, verify the saved text, links and diff instead of running application checks. Confirm application code and assets are unchanged.
 

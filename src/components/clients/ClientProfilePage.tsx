@@ -20,7 +20,9 @@ import { PeopleAvatar, PeopleProjectLinks } from "@/components/people/PeoplePrim
 import { usePrototypeState } from "@/components/prototype-state/PrototypeStateContext";
 import { InvitationStatusBadge, useInvitations, type InvitationStatus } from "@/components/invitations/InvitationContext";
 import { DsIcon } from "@/components/video-review/DsIcon";
-import { selectClientProjects } from "@/data/prototype-state";
+import { selectClientProjects, selectScopedClient } from "@/data/prototype-state";
+import { newClientWorkingFolders, shadeFolderPreviewEnabled } from "@/data/shade-folder-templates";
+import { ShadeFolderPreview } from "@/components/project/ShadeFolderPreview";
 import { getBrandKitCustomer, getBrandKitCustomerForClient } from "@/data/brand-kits";
 import { getBrandKitStorageKey, readStoredBrandKit, type StoredBrandKit } from "@/components/brand-kits/BrandKitContext";
 import { getDefaultProjectCodePrefix, type Client, type ClientContact } from "@/data/clients";
@@ -73,6 +75,9 @@ export function ClientProfilePage({ clientId }: { clientId: string }) {
   }
 
   const projects = selectClientProjects(state, state.session.activeWorkspaceId, client.id);
+  const folderPreviewName = shadeFolderPreviewEnabled
+    ? selectScopedClient(state, state.session.activeWorkspaceId, client.id)?.shadeFolderPreviewName
+    : undefined;
   const selectedContact = client.contacts.find((contact) => contact.id === selectedContactId) ?? null;
 
   const openInvite = () => openInvitePerson({ role: "Customer", clientId: client.id });
@@ -122,18 +127,29 @@ export function ClientProfilePage({ clientId }: { clientId: string }) {
       >
       <div className="client-profile-content">
         {section === "Overview" ? (
-          <OverviewSection
-            client={client}
-            clients={clients}
-            dashboardHref={portalHref}
-            projects={projects}
-            onArchive={() => setModal("archive")}
-            onRestore={() => restoreClient(client.id)}
-            onSave={(update) => {
-              updateClient(client.id, update);
-              setToast("Client details saved");
-            }}
-          />
+          <div className="client-section-stack">
+            {folderPreviewName ? (
+              <ShadeFolderPreview className="client-summary-card" path={[folderPreviewName]} folders={newClientWorkingFolders}>
+                {projects.filter(project => project.shadeFolderPreviewName).map(project => (
+                  <p key={project.id}><Link className="client-profile-link label-s-semibold" href={`/projects/${project.id}/files`}>
+                    View Shade folders for {project.name}
+                  </Link></p>
+                ))}
+              </ShadeFolderPreview>
+            ) : null}
+            <OverviewSection
+              client={client}
+              clients={clients}
+              dashboardHref={portalHref}
+              projects={projects}
+              onArchive={() => setModal("archive")}
+              onRestore={() => restoreClient(client.id)}
+              onSave={(update) => {
+                updateClient(client.id, update);
+                setToast("Client details saved");
+              }}
+            />
+          </div>
         ) : null}
         {section === "Contacts" ? (
           <ContactsSection

@@ -4,6 +4,8 @@ import { expect, it, vi } from "vitest";
 import { createInternalCutPlaybackApi } from "./internal-cut-playback-api";
 import { internalCut } from "./internal-cut-review";
 import type { TestSessionPort } from "./test-session";
+import { internalPilotEnvironment } from "./internal-review-pilot";
+import { GET as getPilotPlayback } from "../app/api/internal-review/projects/[projectId]/cuts/[cutId]/playback/route";
 
 const origin = "https://brisk-prototype-git-codex-unified-brisk-prototype-brisk1.vercel.app";
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -53,4 +55,70 @@ it("resolves signing settings only after a successful scoped database check", as
   h.rpc.mockResolvedValueOnce({ error: { code: "42501" }, data: null });
   expect((await serve(request(), internalCut.projectId)).status).toBe(403);
   expect(h.settings).not.toHaveBeenCalled();
+});
+
+it("limits the temporary rehearsal to its exact Vercel staging deployment and expiry", () => {
+  const host = "brisk-prototype-rehearsal1-brisk1.vercel.app";
+  vi.stubEnv("BRISK_INTERNAL_REVIEW_ENABLED", "true");
+  vi.stubEnv("BRISK_INTERNAL_REVIEW_ORIGIN", "staging-deployment");
+  vi.stubEnv("BRISK_INTERNAL_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_fixture");
+  vi.stubEnv("BRISK_INTERNAL_REVIEW_EXPIRES_AT", new Date(Date.now() + 60_000).toISOString());
+  vi.stubEnv("VERCEL_URL", host);
+  vi.stubEnv("VERCEL_TARGET_ENV", "brisk-internal-staging");
+  try {
+    expect(internalPilotEnvironment()?.origin).toBe(`https://${host}`);
+    vi.stubEnv("VERCEL_TARGET_ENV", "production");
+    expect(internalPilotEnvironment()).toBeNull();
+    vi.stubEnv("VERCEL_TARGET_ENV", "brisk-internal-staging");
+    vi.stubEnv("VERCEL_URL", "brisk-prototype.vercel.app");
+    expect(internalPilotEnvironment()).toBeNull();
+    vi.stubEnv("VERCEL_URL", host);
+    vi.stubEnv("BRISK_INTERNAL_REVIEW_EXPIRES_AT", "2000-01-01T00:00:00Z");
+    expect(internalPilotEnvironment()).toBeNull();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("issues the internal pilot lease for the selected cut through the route handler", async () => {
+  const pilotOrigin = "https://internal-review.example.test";
+  const projectId = "783b3691-301e-4665-8ac5-22aa00000003";
+  const cutId = "783b3691-301e-4665-8ac5-22aa00000006";
+  const playbackId = "internalFixtureCut";
+  const actorId = "studio-fixture";
+  const endpoints: string[] = [];
+  const fetchFixture: typeof fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    endpoints.push(path);
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer synthetic-token");
+    if (path === "/auth/v1/user") return Response.json({ id: actorId });
+    expect(path).toBe("/rest/v1/rpc/check_internal_pilot_playback");
+    expect(JSON.parse(String(init?.body))).toEqual({ p_project_id: projectId, p_cut_id: cutId });
+    return Response.json({ actor_id: actorId, project_id: projectId, cut_id: cutId,
+      playback_id: playbackId, rendition: "highest.mp4" });
+  };
+  vi.stubEnv("BRISK_INTERNAL_REVIEW_ENABLED", "true");
+  vi.stubEnv("BRISK_INTERNAL_REVIEW_ORIGIN", pilotOrigin);
+  vi.stubEnv("BRISK_INTERNAL_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_fixture");
+  vi.stubEnv("BRISK_INTERNAL_MUX_SIGNING_KEY_ID", "syntheticSigning");
+  vi.stubEnv("BRISK_INTERNAL_MUX_PRIVATE_KEY", signingKey);
+  vi.stubGlobal("fetch", fetchFixture);
+  try {
+    const url = `${pilotOrigin}/api/internal-review/projects/${projectId}/cuts/${cutId}/playback`;
+    const response = await getPilotPlayback(new Request(url, {
+      headers: { Authorization: "Bearer synthetic-token" },
+    }), { params: Promise.resolve({ projectId, cutId }) });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    const body = await response.json();
+    expect(body.cutId).toBe(cutId);
+    const playback = new URL(body.url);
+    expect(playback.origin + playback.pathname).toBe(`https://stream.mux.com/${playbackId}/highest.mp4`);
+    const [header, payload, signature] = playback.searchParams.get("token")!.split(".");
+    expect(verify("RSA-SHA256", Buffer.from(`${header}.${payload}`), publicKey, Buffer.from(signature, "base64url"))).toBe(true);
+    expect(endpoints).toEqual(["/auth/v1/user", "/rest/v1/rpc/check_internal_pilot_playback"]);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
 });

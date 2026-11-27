@@ -50,6 +50,7 @@ import { withTestRequestDeadline } from "@/backend/test-request-deadline";
 import { createGoogleStudioClient, hasStoredStudioSession, signOutStudioClient, studioBrowserSessionKey } from "@/backend/google-studio-sign-in";
 import { requestStudioOnboarding } from "@/backend/first-studio-client";
 import { studioPrototypeDraft } from "@/backend/studio-onboarding";
+import { shadeFolderPreviewEnabled } from "@/data/shade-folder-templates";
 
 type CreateProjectInput = {
   clientId: string;
@@ -204,7 +205,7 @@ export function PrototypeStateProvider({ children, previewSessionConfig }: {
         next = commitStudioSetupState(next, draft);
       }
       if (firstClient && !next.clients.some(client => client.id === firstClient.id)) {
-        next = addClientToPrototypeState(next, { name: firstClient.name }, firstClient.id).state;
+        next = addClientToPrototypeState(next, { name: firstClient.name, previewShadeFolders: shadeFolderPreviewEnabled }, firstClient.id).state;
       }
       return completeOnboardingState(next);
     });
@@ -282,7 +283,7 @@ export function PrototypeStateProvider({ children, previewSessionConfig }: {
   }, [previewSessionConfig]);
 
   const createClient = useCallback((input: NewClientInput) => {
-    const result = addClientToPrototypeState(stateRef.current, input);
+    const result = addClientToPrototypeState(stateRef.current, { ...input, previewShadeFolders: shadeFolderPreviewEnabled });
     stateRef.current = result.state;
     persistState(result.state);
     setState(result.state);
@@ -290,7 +291,7 @@ export function PrototypeStateProvider({ children, previewSessionConfig }: {
   }, [persistState]);
 
   const createProject = useCallback((input: CreateProjectInput) => {
-    const result = createProjectFromStudioTemplateState(stateRef.current, input);
+    const result = createProjectFromStudioTemplateState(stateRef.current, { ...input, previewShadeFolders: shadeFolderPreviewEnabled });
     if (!result) return null;
     stateRef.current = result.state;
     persistState(result.state);

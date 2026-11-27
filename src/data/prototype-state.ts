@@ -80,9 +80,10 @@ export type PrototypeWorkspace = {
   logoPreviewUrl: string | null;
 };
 
-export type ScopedClient = Client & { workspaceId: string };
+export type ScopedClient = Client & { workspaceId: string; shadeFolderPreviewName?: string };
 export type ScopedProject = Project & {
   workspaceId: string;
+  shadeFolderPreviewName?: string;
   briefStatus: PrototypeBriefStatus;
   /** Legacy mock value retained for storage compatibility; no longer controls access. */
   briefIsPrivate?: boolean;
@@ -426,15 +427,17 @@ export function updateStudioBriefTemplateState(
 
 export function addClientToPrototypeState(
   state: PrototypeState,
-  input: NewClientInput,
+  input: NewClientInput & { previewShadeFolders?: boolean },
   requestedId?: string,
 ): { state: PrototypeState; client: ScopedClient } {
   const workspaceId = state.session.activeWorkspaceId;
   const baseId = requestedId ?? makeClientId(input.name);
   const clientId = makeUniqueId(baseId, state.clients.map((client) => client.id));
+  const record = createClientRecord(input, clientId);
   const client: ScopedClient = {
-    ...createClientRecord(input, clientId),
+    ...record,
     workspaceId,
+    ...(input.previewShadeFolders ? { shadeFolderPreviewName: record.name } : {}),
   };
   return {
     client,
@@ -456,6 +459,7 @@ export function createProjectFromStudioTemplateState(
     fields?: BriefFields;
     configuration?: StudioBriefConfiguration;
     requestedId?: string;
+    previewShadeFolders?: boolean;
   },
 ): { state: PrototypeState; project: ScopedProject } | null {
   const workspaceId = state.session.activeWorkspaceId;
@@ -475,6 +479,7 @@ export function createProjectFromStudioTemplateState(
     clientBadge: client.badge,
     clientName: client.name,
     name: input.name.trim(),
+    ...(input.previewShadeFolders ? { shadeFolderPreviewName: `${code} ${input.name.trim()}` } : {}),
     videoType: input.videoType ?? "liveAction",
     videoLengthSeconds: input.videoLengthSeconds ?? 60,
     latestUpdate: { label: "Project created", daysAgo: 0, timestamp: now },
@@ -514,6 +519,7 @@ export function createProjectFromStudioTemplateState(
       projectBriefSnapshots: [...state.projectBriefSnapshots, snapshot],
       clients: state.clients.map((candidate) => candidate.id === client.id && candidate.workspaceId === workspaceId ? {
         ...candidate,
+        ...(input.previewShadeFolders && !candidate.shadeFolderPreviewName ? { shadeFolderPreviewName: candidate.name } : {}),
         latestActivity: { label: `${project.name} created`, occurredAt: now },
       } : candidate),
       onboarding: { ...state.onboarding, step: "client-preview", clientId: client.id, projectId },

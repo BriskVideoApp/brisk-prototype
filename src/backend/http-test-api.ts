@@ -9,6 +9,8 @@ import { testClientId, testConnectionReady, testStudioId, type TestConnectionCon
 import { createTestSession, TestSessionError, type TestSessionPort } from "./test-session";
 
 const rpcNames = new Set(["read_session_access", "read_project_access", "create_project_from_template", "read_brief_draft", "save_brief_draft", "reserve_fake_brief_ai_attempt", "reserve_brief_ai_count", "record_brief_ai_count", "read_brief_ai_count", "reserve_brief_ai_generation"]);
+const statusTrialRpcNames = new Set(["reserve_project_status_ai_count", "record_project_status_ai_count",
+  "read_project_status_ai_count", "reserve_project_status_ai_generation"]);
 const mutations = new Set(["create_project_from_template", "save_brief_draft", "reserve_fake_brief_ai_attempt"]);
 const maxBodyBytes = 128 * 1024;
 type Outcome = "not_submitted" | "rejected" | "unknown";
@@ -74,7 +76,7 @@ function response(status: number, value: unknown) {
  * bearer token reaches PostgREST so RLS/SQL use the caller, not an admin identity. */
 export function bearerSessionPort(config: TestConnectionConfig, token: string, fetcher: typeof fetch = fetch): TestSessionPort {
   if (!testConnectionReady(config, config.publicTestOrigin ?? "")) throw new HttpError(503, "TEST_UNAVAILABLE");
-  const permittedRpc = (name: string) => rpcNames.has(name) || name === "check_internal_cut_playback";
+  const permittedRpc = (name: string) => rpcNames.has(name) || statusTrialRpcNames.has(name) || name === "check_internal_cut_playback";
   return createScopedBearerSessionPort(config.url!, config.publishableKey!, token, permittedRpc, fetcher);
 }
 

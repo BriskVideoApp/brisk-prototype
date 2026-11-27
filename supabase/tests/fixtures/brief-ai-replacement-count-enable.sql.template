@@ -1,0 +1,34 @@
+-- PROPOSAL ONLY. Substitute reviewed UTC __T__ and __EXPIRY__ before execution.
+-- T must be fresh, after the old deployment expiry, and expiry exactly T + 1 hour.
+begin;
+set local lock_timeout='5s';
+set local statement_timeout='10s';
+do $$
+declare v_t timestamptz := '__T__'; v_expiry timestamptz := '__EXPIRY__'; v_rows integer;
+begin
+ if v_t<timestamptz '2026-11-20 05:39:48+00' or v_t>clock_timestamp()
+   or v_expiry<>v_t+interval '1 hour' or v_expiry<=clock_timestamp() then
+   raise exception 'Invalid reviewed replacement window'; end if;
+ perform 1 from brisk_private.brief_ai_live_allowance where id=1
+   and disabled_at is not null and not count_enabled and not generation_enabled
+   and count_started_at is not null and count_recorded_at is null
+   and generation_started_at is null and reserved_nano_usd is null for update;
+ if not found then raise exception 'Original allowance drift; stop'; end if;
+ perform 1 from brisk_private.brief_ai_live_followup_allowance where id=1
+   and disabled_at is not null and not count_enabled and not generation_enabled
+   and count_started_at is not null and count_recorded_at is null
+   and generation_started_at is null and reserved_nano_usd is null for update;
+ if not found then raise exception 'Follow-up allowance drift; stop'; end if;
+ update brisk_private.brief_ai_live_replacement_allowance
+ set disabled_at=null,count_enabled=true,generation_enabled=false,contract_verified_at=v_t,expires_at=v_expiry
+ where id=1 and project_id='d31eaa64-c2e8-4002-bd9c-8d16ee1bb415'
+   and expected_project_revision=13 and brief_revision_id='95ac11f1-5a34-4666-89de-c487ad74ba7c'
+   and payload_sha256='0528a24664a993886806feb85cef1dd63310ef8064785cd2e0cc09f2c6752743'
+   and input_sha256='69b05e718e853221123c490ff518d88aec01288538e4dd8099dff218d419e1c8'
+   and disabled_at is not null and not count_enabled and not generation_enabled
+   and contract_verified_at is null and expires_at is null
+   and count_started_at is null and count_recorded_at is null and generation_started_at is null;
+ get diagnostics v_rows=row_count;
+ if v_rows<>1 then raise exception 'Expected exactly one untouched replacement slot; stop'; end if;
+end $$;
+commit;

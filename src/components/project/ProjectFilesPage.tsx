@@ -11,6 +11,11 @@ import type { Project, ProjectFileLocation } from "@/components/active-videos/ty
 import { usePrototypeRole } from "@/components/navigation/PrototypeRoleContext";
 import { useProjectFiles } from "@/components/project/ProjectFilesContext";
 import { ProjectStageHeader } from "@/components/project/ProjectStageHeader";
+import { ProjectUnavailable } from "@/components/project/CanonicalStageProject";
+import { ShadeFolderPreview } from "@/components/project/ShadeFolderPreview";
+import { usePrototypeState } from "@/components/prototype-state/PrototypeStateContext";
+import { selectProject, selectScopedClient } from "@/data/prototype-state";
+import { newVideoWorkingFolders, shadeActiveProjectsFolder, shadeFolderPreviewEnabled } from "@/data/shade-folder-templates";
 import { DsIcon } from "@/components/video-review/DsIcon";
 import {
   formatFileLocationDate,
@@ -27,7 +32,20 @@ const currentFileUserByRole = {
   Customer: { id: "user-jess", name: "Jess Taylor" },
 } as const;
 
-export function ProjectFilesPage({ project }: { project: Project }) {
+export function CanonicalProjectFilesRoute({ projectId }: { projectId: string }) {
+  const { state, hasHydrated } = usePrototypeState();
+  if (!hasHydrated) return null;
+  const project = selectProject(state, projectId);
+  if (!project) return <ProjectUnavailable />;
+
+  const projectFolder = shadeFolderPreviewEnabled ? project.shadeFolderPreviewName : undefined;
+  const clientFolder = projectFolder
+    ? selectScopedClient(state, project.workspaceId, project.clientId)?.shadeFolderPreviewName : undefined;
+  const shadePath = clientFolder && projectFolder ? [clientFolder, shadeActiveProjectsFolder, projectFolder] : undefined;
+  return <ProjectFilesPage project={project} shadePath={shadePath} />;
+}
+
+export function ProjectFilesPage({ project, shadePath }: { project: Project; shadePath?: readonly string[] }) {
   const { confirm, confirmationDialog } = useConfirmation();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -93,6 +111,8 @@ export function ProjectFilesPage({ project }: { project: Project }) {
               </span>
             ) : null}
           </div>
+
+          {canManage && shadePath ? <ShadeFolderPreview className="project-file-location-card" path={shadePath} folders={newVideoWorkingFolders} /> : null}
 
           {locations.length === 0 ? (
             <section className="project-files-empty" aria-label="No file locations">

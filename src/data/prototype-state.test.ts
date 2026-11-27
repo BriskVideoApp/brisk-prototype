@@ -21,6 +21,7 @@ import {
   northStarWorkspaceId,
   selectClientPortalData,
   selectClientProjects,
+  selectProject,
   selectScopedClient,
   selectWorkspaceProjects,
   updateOnboardingProgressState,
@@ -63,6 +64,24 @@ function createFirstProjectState() {
 }
 
 describe("prototype workspace and Client isolation", () => {
+  it("persists the test Shade names against their client and video, including two videos with the same title", () => {
+    const { state, client } = addClientToPrototypeState(createPopulatedStudioFixture(), {
+      name: "Synthetic Shade Client", previewShadeFolders: true,
+    });
+    const first = createProjectFromStudioTemplateState(state, {
+      clientId: client.id, name: "Paper Boat", previewShadeFolders: true,
+    })!;
+    const second = createProjectFromStudioTemplateState(first.state, {
+      clientId: client.id, name: "Paper Boat", previewShadeFolders: true,
+    })!;
+    const reopened = clonePrototypeState(second.state);
+    expect(selectScopedClient(reopened, client.workspaceId, client.id)?.shadeFolderPreviewName).toBe(client.name);
+    expect(selectProject(reopened, first.project.id)?.shadeFolderPreviewName).toBe(`${first.project.code} Paper Boat`);
+    expect(second.project.shadeFolderPreviewName).toBe(`${second.project.code} Paper Boat`);
+    expect(second.project.shadeFolderPreviewName).not.toBe(first.project.shadeFolderPreviewName);
+    expect(createFirstProjectState().project.shadeFolderPreviewName).toBeUndefined();
+  });
+
   it("creates a named Client video with a stable code and access for its Client", () => {
     const original = createPopulatedStudioFixture();
     const jess = original.users.find((user) => user.name === "Jess Taylor" && user.clientId === "loom");

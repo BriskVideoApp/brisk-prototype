@@ -67,3 +67,19 @@ it("refuses an expired count even if status erroneously says ready", async () =>
   fireEvent.click(screen.getByRole("button", { name: "Check generation availability" })); await screen.findByText(/Confirmed input/);
   expect(screen.getByRole("button", { name: "Generate one test answer" })).toBeDisabled();
 });
+it("labels the status scenario and its sources separately from the hosted Brief", async () => {
+  const h = fixture();
+  h.run.mockResolvedValueOnce({ ok: true, phase: "count", ...h.count })
+    .mockResolvedValueOnce({ ok: true, phase: "status", count: h.count, generationAvailable: true, generationConsumed: false })
+    .mockResolvedValueOnce({ ok: true, phase: "generation", scenario: "synthetic-status-v1", text: "Synthetic scenario: reconcile v2 with approved v1 [brief-v2, approval-v1].",
+      source: { projectId: project.id, briefRevisionId: project.brief.brief!.revisionId, revision: 10, savedAt: null } });
+  render(<LiveBriefPanel project={project} run={h.run} disabled={false} trial="project-status" />);
+  expect(screen.getByText(/evaluation fixtures, not this project/)).toBeInTheDocument();
+  expect(h.run).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Count fixed test input" })); await screen.findByText(/Confirmed input/);
+  fireEvent.click(screen.getByRole("button", { name: "Check generation availability" })); await screen.findByText(/ready for one separately requested answer/);
+  fireEvent.click(screen.getByRole("button", { name: "Generate one test answer" }));
+  await screen.findByText(/Sources: synthetic-status-v1 fixtures/);
+  expect(screen.queryByText(/Source: Saved Brief revision 10/)).not.toBeInTheDocument();
+  expect(h.run.mock.calls.map(c => c[1])).toEqual(["count", "status", "generation"]);
+});

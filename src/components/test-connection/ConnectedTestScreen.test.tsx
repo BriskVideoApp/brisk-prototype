@@ -99,6 +99,27 @@ describe("connected test UI", () => {
     expect(screen.queryByRole("button", { name: /Test mode/i })).toBeNull();
   });
 
+  it("saves only when the Brief differs from the saved draft", async () => {
+    const h = harness(); await signIn(); await create();
+    const savedLogline = h.project.brief.brief.content.logline;
+    const save = screen.getByRole("button", { name: "Save draft" });
+    const logline = screen.getByLabelText("Logline");
+
+    expect(save).toBeDisabled();
+    fireEvent.change(logline, { target: { value: "An edited logline" } });
+    expect(save).toBeEnabled();
+    fireEvent.change(logline, { target: { value: savedLogline } });
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    expect(h.workflow.save).not.toHaveBeenCalled();
+
+    fireEvent.change(logline, { target: { value: "An edited logline" } });
+    fireEvent.click(save);
+    await screen.findByText("Brief saved. No handoff or approval was made.");
+    expect(h.workflow.save).toHaveBeenCalledOnce();
+    expect(save).toBeDisabled();
+  });
+
   it("locks edits after an uncertain creation and uses the original retry operation", async () => {
     const h = harness(); h.workflow.create.mockRejectedValueOnce(new TestSessionError("NETWORK"));
     await signIn();
@@ -111,6 +132,7 @@ describe("connected test UI", () => {
 
   it("requires explicit reload after stale-save rejection", async () => {
     const h = harness(); await signIn(); await create();
+    fireEvent.change(screen.getByLabelText("Logline"), { target: { value: "A stale edit" } });
     h.workflow.save.mockRejectedValueOnce(new TestSessionError("40001"));
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
     await screen.findByText(/This work changed/);
@@ -254,6 +276,7 @@ it("does not trap an initially unverifiable sign-in in recovery without a scope"
 });
 it("offers an assigned Freelancer Save but no sharing, Send or approval powers", async () => {
   harness(true,"freelancer"); await signIn(); await create();
+  fireEvent.change(screen.getByLabelText("Logline"), { target: { value: "An assigned Freelancer edit" } });
   expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: /Brief options|Send to Client|Send to Studio|Approve this saved revision/ })).toBeNull();
 });

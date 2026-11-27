@@ -1,5 +1,9 @@
 # Icon-only buttons
 
+## Ask Brisk send control
+
+Ask Brisk uses a small primary circular IconButton with the approved arrow pointing up. Its accessible name and tooltip are “Send message”. The opening composer and the reply composer share the same control. The disabled surface uses the existing disabled button colours.
+
 ## Approved React standard
 
 Tom authorised the shared `IconButton` addition on 19 October 2026: quiet by default and context-sized. Import it from `Brisk DS/src/app/components/IconButton.tsx`. This follows the documented square/circle shapes and existing DS tokens; the size mapping below is the approved prototype proposal, not a claim about an original-kit size matrix.

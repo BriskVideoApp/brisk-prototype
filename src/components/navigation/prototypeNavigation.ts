@@ -16,6 +16,7 @@ export function getAppShellPresentation(
   studioPreview = false,
 ): AppShellPresentation {
   const isStandaloneDocument = pathname === "/test-connection"
+    || pathname === "/internal-review"
     || pathname === "/shoot-file"
     || pathname.startsWith("/print/")
     || pathname.startsWith("/share/call-sheet/");

@@ -2,7 +2,7 @@
 import { expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { createCountReceiptCodec, createLiveBriefPreflight, createResponsesTransport, liveBriefInputHash,
-  liveBriefPayloadHash, liveBriefPin, type SignedCountReceipt, type VerifiedProviderContract } from "./live-brief-preflight";
+  liveBriefPayloadHash, liveBriefPin, statusTrialInputHash, statusTrialPayloadHash, type LiveTrial, type SignedCountReceipt, type VerifiedProviderContract } from "./live-brief-preflight";
 import { fixtureBrief } from "./connected-test-fixtures";
 import type { BriefSnapshot } from "./brief-draft-boundary";
 const actorId = "00000000-0000-0000-0000-000000000001";
@@ -10,7 +10,9 @@ const claimId = "00000000-0000-0000-0000-000000000002";
 const fakeSecret = "offline_fixture_not_a_real_key_0123456789";
 const answer = () => ({ status: "completed", model: "gpt-6-luna", usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
   output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Review the saved synthetic logline." }] }] });
-function fixture() {
+function fixture(trial: LiveTrial = "brief") {
+  const payloadHash = trial === "project-status" ? statusTrialPayloadHash : liveBriefPayloadHash;
+  const inputHash = trial === "project-status" ? statusTrialInputHash : liveBriefInputHash;
   const contract: VerifiedProviderContract = { model: "gpt-6-luna", verifiedAt: new Date(Date.now()-1000).toISOString(),
     expiresAt: new Date(Date.now()+60000).toISOString(), inputNanoUsdPerToken: 125, outputNanoUsdPerToken: 500,
     countCostNanoUsd: 0, outputCapIncludesReasoning: true, allModelUsageCovered: true, equivalentCountInputVerified: true,
@@ -20,8 +22,8 @@ function fixture() {
       content: { ...fixtureBrief().brief.content, logline: liveBriefPin.logline } } };
   const state = { counted: false, generated: false, signed: null as SignedCountReceipt | null };
   const claim = (phase: "count" | "generation", claimed = true) => ({ phase, claimed, actorId, claimId, countStartedAt: new Date().toISOString(),
-    payloadSha256: liveBriefPayloadHash, inputSha256: liveBriefInputHash, reservedNanoUsd: phase === "count" ? 0 : 640000 });
-  const ports = {
+    payloadSha256: payloadHash, inputSha256: inputHash, reservedNanoUsd: phase === "count" ? 0 : 640000 });
+  const ports = { trial,
     contract: contract as VerifiedProviderContract | null,
     deployment: { enabled: true, environment: "preview", origin: "https://brisk-prototype-git-codex-unified-brisk-prototype-brisk1.vercel.app",
       supabaseRef: "ujfxeoyfpobxvvhdxqnu", branch: "codex/backend-foundation" },
@@ -173,4 +175,91 @@ it("rejects a generation reservation with the old insufficient cost bound before
   const h = fixture(); const run = createLiveBriefPreflight(h.ports); await run.count();
   h.ports.reserveGeneration.mockResolvedValue({ ...h.claim("generation"), reservedNanoUsd: 614400 });
   expect(await run.generate()).toEqual({ ok: false, code: "allowance_unavailable" }); expect(h.ports.sendOnce).toHaveBeenCalledOnce();
+});
+
+it.each(["transport", "upstream_http", "response_parse", "response_validation", "receipt_sign", "receipt_record"] as const)(
+  "reports only safe metadata for a mocked %s failure, preserving the consumed claim", async stage => {
+    const h = fixture(); const diagnostic = vi.fn();
+    const sentinel = "PRIVATE_body_header_credential_signature_raw_error";
+    const fetcher = vi.fn<typeof fetch>(async () => {
+      if (stage === "transport") throw new Error(sentinel);
+      if (stage === "upstream_http") return new Response(sentinel, { status: 401, headers: { "x-private": sentinel } });
+      if (stage === "response_parse") return new Response(sentinel, { status: 200, headers: { "x-private": sentinel } });
+      return Response.json(stage === "response_validation" ? { object: sentinel, input_tokens: 12 } :
+        { object: "response.input_tokens", input_tokens: 100 }, { headers: { "x-private": sentinel } });
+    });
+    if (stage === "receipt_sign") h.ports.receiptCodec.sign = () => { throw new Error(sentinel); };
+    if (stage === "receipt_record") h.ports.recordCount.mockRejectedValue(new Error(sentinel));
+    const run = createLiveBriefPreflight({ ...h.ports, countDiagnostic: diagnostic,
+      sendOnce: createResponsesTransport(fetcher, () => `Bearer ${sentinel}`) });
+    expect(await run.count()).toEqual({ ok: false, code: "unconfirmed" });
+    expect(diagnostic).toHaveBeenCalledOnce();
+    const event = diagnostic.mock.calls[0][0];
+    expect(event).toEqual({ stage, status: stage === "transport" ? null : stage === "upstream_http" ? 401 : 200,
+      elapsed_ms: expect.any(Number) });
+    expect(Number.isInteger(event.elapsed_ms)).toBe(true); expect(event.elapsed_ms).toBeGreaterThanOrEqual(0);
+    expect(event.elapsed_ms).toBeLessThanOrEqual(60000); expect(JSON.stringify(event)).not.toContain(sentinel);
+    expect(Object.keys(event).sort()).toEqual(["elapsed_ms", "stage", "status"]);
+    expect(h.state.counted).toBe(true); expect(h.state.signed).toBeNull(); expect(h.state.generated).toBe(false);
+    expect(await run.count()).toEqual({ ok: false, code: "allowance_unavailable" });
+    expect(fetcher).toHaveBeenCalledOnce(); expect(diagnostic).toHaveBeenCalledOnce();
+  });
+it.each([400, 403, 429, 500])("retains upstream status %s without reading its error body", async status => {
+  const h = fixture(); const diagnostic = vi.fn(); const json = vi.fn(async () => { throw new Error("private body"); });
+  const sendOnce = vi.fn(async () => ({ ok: false, status, json }));
+  expect(await createLiveBriefPreflight({ ...h.ports, countDiagnostic: diagnostic, sendOnce }).count()).toEqual({ ok: false, code: "unconfirmed" });
+  expect(diagnostic.mock.calls[0][0]).toMatchObject({ stage: "upstream_http", status }); expect(json).not.toHaveBeenCalled();
+});
+it("a timed-out count emits one event and its late response cannot log again or record a receipt", async () => {
+  vi.useFakeTimers();
+  try {
+    const h = fixture(); const diagnostic = vi.fn(); let finish!: (v: Awaited<ReturnType<typeof h.ports.sendOnce>>) => void;
+    h.ports.sendOnce.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const pending = createLiveBriefPreflight({ ...h.ports, countDiagnostic: diagnostic }).count();
+    await vi.advanceTimersByTimeAsync(30001); expect(await pending).toEqual({ ok: false, code: "unconfirmed" });
+    expect(diagnostic).toHaveBeenCalledOnce(); expect(diagnostic.mock.calls[0][0]).toMatchObject({ stage: "transport", status: null });
+    finish({ ok: true, json: async () => ({ object: "response.input_tokens", input_tokens: 100 }) });
+    await vi.advanceTimersByTimeAsync(1); expect(diagnostic).toHaveBeenCalledOnce();
+    expect(h.ports.recordCount).not.toHaveBeenCalled(); expect(h.state.counted).toBe(true);
+  } finally { vi.useRealTimers(); }
+});
+it("successful counts and disabled preflight emit no failure diagnostic", async () => {
+  const h = fixture(); const diagnostic = vi.fn();
+  expect((await createLiveBriefPreflight({ ...h.ports, countDiagnostic: diagnostic }).count()).ok).toBe(true);
+  expect(await createLiveBriefPreflight({ ...h.ports, contract: null, countDiagnostic: diagnostic }).count()).toEqual({ ok: false, code: "not_ready" });
+  expect(diagnostic).not.toHaveBeenCalled();
+});
+
+it("separates the richer synthetic trial from all old payload receipts", async () => {
+  const old = fixture(); await createLiveBriefPreflight(old.ports).count();
+  const h = fixture("project-status"); h.state.signed = old.state.signed;
+  const run = createLiveBriefPreflight(h.ports);
+  expect(await run.generate()).toEqual({ ok: false, code: "count_unavailable" });
+  expect(h.ports.reserveGeneration).not.toHaveBeenCalled(); expect(h.ports.sendOnce).not.toHaveBeenCalled();
+  expect(statusTrialPayloadHash).not.toBe(liveBriefPayloadHash);
+  expect(statusTrialInputHash).not.toBe(liveBriefInputHash);
+});
+it("limits the synthetic status scenario to one count and separately requested answer across instances", async () => {
+  const h = fixture("project-status"); const a = createLiveBriefPreflight(h.ports); const b = createLiveBriefPreflight(h.ports);
+  expect((await Promise.all([a.count(), b.count()])).filter(r => r.ok)).toHaveLength(1);
+  expect(h.ports.sendOnce.mock.calls.map(c => c[0])).toEqual(["count"]);
+  const results = await Promise.all([a.generate(), b.generate()]);
+  expect(results.filter(r => r.ok)).toHaveLength(1);
+  expect(results.find(r => r.ok)).toMatchObject({ scenario: "synthetic-status-v1" });
+  expect(h.ports.sendOnce.mock.calls.map(c => c[0])).toEqual(["count", "generation"]);
+  expect((await createLiveBriefPreflight(h.ports).generate()).ok).toBe(false);
+});
+it("uses equivalent immutable count/generation input and no model tools for the status scenario", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const fetcher = vi.fn<typeof fetch>(async (_url, init) => { bodies.push(JSON.parse(String(init?.body))); return Response.json({}); });
+  const send = createResponsesTransport(fetcher, () => "Bearer fixture_only", "project-status");
+  await send("count", new AbortController().signal); await send("generation", new AbortController().signal);
+  expect(bodies[0]).toEqual({ model: bodies[1].model, instructions: bodies[1].instructions, input: bodies[1].input });
+  expect(bodies[1]).toMatchObject({ store: false, max_output_tokens: 1024, service_tier: "default", truncation: "disabled" });
+  expect(bodies[1]).not.toHaveProperty("tools"); expect(bodies[1]).not.toHaveProperty("previous_response_id");
+  const input = JSON.parse(String(bodies[0].input));
+  expect(input.mode).toContain("not live project state");
+  expect(input.sources.map((s: {id: string}) => s.id)).toEqual(["brief-v1", "approval-v1", "brief-v2", "handoff-v1", "deliverable-v2", "cut-v1"]);
+  expect(input.sources.find((s: {id: string}) => s.id === "cut-v1")).toMatchObject({ releasedToClient: false, basisBrief: "unknown" });
+  expect(input.unavailable).toContain("Private chat and other projects not read");
 });

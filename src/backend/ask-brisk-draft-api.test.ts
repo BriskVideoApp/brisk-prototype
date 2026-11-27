@@ -1,0 +1,353 @@
+// @vitest-environment node
+import { expect, it, vi } from "vitest";
+import type { TestSessionPort } from "./test-session";
+import { createAskBriskDraftApi } from "./ask-brisk-draft-api";
+import { applyBriefDraftSuggestion, draftBriefTool, parseBriefDraftResult, parseBriefDraftSuggestion } from "./ask-brisk-draft";
+import { scriptBriefContext } from "@/data/script-brief-context";
+import { createInitialBriefFields } from "@/data/brief";
+
+const origin = "https://ask-brisk.example.test";
+const config = { enabled: "true", url: "https://ujfxeoyfpobxvvhdxqnu.supabase.co", publishableKey: "sb_publishable_fixture",
+  deploymentMode: "public-synthetic-test", publicTestOrigin: origin };
+const budgetId = "10000000-0000-0000-0000-000000000001";
+const notes = "An informative TikTok explainer about a fictional energy project. Reuse our footage, no voiceover. Ask viewers to subscribe.";
+const draft = {
+  logline: "A short film about an energy project.", workingTitle: "Synthetic energy", description: "A short fictional explainer.",
+  purpose: "Explain energy use.", audience: "", videoType: "Explainer", platform: "TikTok",
+  feeling: "Informative", callToAction: "Subscribe", liveFootage: "Use existing", voiceover: "No",
+};
+
+const followUps = [
+  { field: "audience", question: "Who are you trying to reach with this explainer?" },
+  { field: "deadline", question: "Is this for a particular launch date?" },
+];
+const referenceImage = "data:image/jpeg;base64,/9j/2Q==";
+
+function harness(enabled = true, allowed = true, amount = 10_000_000_000, turn: object = {}) {
+  let remaining = amount;
+  const holds = new Map<string, number>();
+  const rpc = vi.fn(async (command: string, params: Record<string, unknown>): Promise<Awaited<ReturnType<TestSessionPort["rpc"]>>> => {
+    if (!allowed) return { data: null, error: { code: "42501" } };
+    const id = String(params.p_request_id);
+    const estimate = Number(params.p_estimate_nano_usd);
+    if (command === "reserve_ask_brisk_budget") {
+      if (estimate > remaining) return { data: null, error: null };
+      remaining -= estimate;
+      holds.set(id, estimate);
+    }
+    if (command === "settle_ask_brisk_budget") {
+      remaining += holds.get(id)! - estimate;
+      holds.delete(id);
+    }
+    return { data: { remaining_nano_usd: remaining }, error: null };
+  });
+  const fetcher = vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) => {
+    if (String(url).endsWith("/input_tokens")) return Response.json({ object: "response.input_tokens", input_tokens: 300 });
+    return Response.json({ status: "completed", model: "gpt-6.2-sol", service_tier: "default",
+      usage: { input_tokens: 300, output_tokens: 100, total_tokens: 400,
+        input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 } },
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ ...draft, followUps, ...turn }) }] }],
+    });
+  });
+  const getServerKey = vi.fn(() => "synthetic_brisk_key");
+  const api = createAskBriskDraftApi(config, { enabled, budgetId, getServerKey, fetcher,
+    makePort: (_url, _key, token) => ({ getUser: async () => token === "fixture" ? { id: "studio-fixture" } : null, rpc, onIdentityChange: () => () => {} }) });
+  return { api, fetcher, rpc, getServerKey };
+}
+
+function request(body: object, token = "fixture") {
+  return new Request(origin + "/api/test/ask-brisk/brief-draft", { method: "POST", body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token } });
+}
+
+it("uses the same model request and validated draft for the Brief screen and MCP", async () => {
+  const ui = harness();
+  const mcp = harness();
+  const fromUi = await (await ui.api(request({ notes }))).json();
+  const fromMcp = await (await mcp.api(request({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: draftBriefTool, arguments: { notes } } }), "mcp")).json();
+  expect(fromUi.data).toEqual(draft);
+  expect(fromUi.followUps).toEqual(followUps);
+  expect(fromUi.referenceAnalysed).toBe(false);
+  expect(fromMcp.result.structuredContent).toEqual(fromUi);
+  expect(fromUi.budget).toEqual({ model: "gpt-6.2-sol", estimatedNanoUsd: 1_760_000, remainingNanoUsd: 9_998_240_000 });
+  expect(ui.rpc).toHaveBeenCalledWith("reserve_ask_brisk_budget", {
+    p_budget_id: budgetId, p_request_id: expect.any(String), p_estimate_nano_usd: 12_089_000,
+  }, expect.any(AbortSignal));
+  expect(ui.fetcher.mock.calls[1][1]?.body).toEqual(mcp.fetcher.mock.calls[1][1]?.body);
+  const body = JSON.parse(String(ui.fetcher.mock.calls[1][1]?.body));
+  expect(body).toMatchObject({ input: notes, store: false, max_output_tokens: 1024 });
+  expect(body).not.toHaveProperty("tools");
+  expect(body.text.format.schema.required).toEqual(expect.arrayContaining(["videoType", "platform", "callToAction"]));
+  expect(body.text.format.schema.properties.platform.enum).toContain("TikTok");
+  const second = await (await ui.api(request({ notes }))).json();
+  expect(second.budget.remainingNanoUsd).toBe(9_996_480_000);
+});
+
+it("limits draft video types to the Studio list and keeps custom names with commas", async () => {
+  const h = harness();
+  const videoTypeOptions = ["Documentary", "People, Places"];
+  const response = await h.api(request({ notes, videoTypeOptions }));
+  const parsed = await response.json();
+  expect(parsed.data.videoType).toBe("");
+  const body = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
+  expect(body.text.format.schema.properties.videoType.description).toContain(JSON.stringify(videoTypeOptions));
+
+  const result = parseBriefDraftResult({ ...parsed, data: { ...parsed.data, videoType: "people, places, Documentary" } }, videoTypeOptions);
+  expect(result?.data.videoType).toBe("People, Places, Documentary");
+  expect(applyBriefDraftSuggestion(result!.data, undefined, undefined, videoTypeOptions).fields.videoType.value)
+    .toBe("People, Places, Documentary");
+});
+
+it("stops spending when the budget cannot cover another request, retaining a hold after an uncertain response", async () => {
+  const h = harness(true, true, 12_100_000);
+  h.fetcher.mockImplementationOnce(async () => Response.json({ object: "response.input_tokens", input_tokens: 300 }));
+  h.fetcher.mockRejectedValueOnce(new Error("network interrupted"));
+  expect((await h.api(request({ notes }))).status).toBe(503);
+  expect((await h.api(request({ notes }))).status).toBe(409);
+  expect(h.fetcher).toHaveBeenCalledTimes(2);
+  expect(h.rpc.mock.calls.some(call => call[0] === "settle_ask_brisk_budget")).toBe(false);
+});
+
+it("rejects disabled, unauthenticated, denied and invalid requests before any provider or key call", async () => {
+  const off = harness(false);
+  expect((await off.api(request({ notes }))).status).toBe(503);
+  const on = harness();
+  expect((await on.api(request({ notes }, "bad"))).status).toBe(401);
+  expect((await on.api(request({ notes, actorId: "not-the-caller" }))).status).toBe(422);
+  expect((await on.api(request({ notes, referenceImage: "https://example.test/private.jpg" }))).status).toBe(422);
+  const denied = harness(true, false);
+  expect((await denied.api(request({ notes }))).status).toBe(403);
+  for (const h of [off, on, denied]) {
+    expect(h.fetcher).not.toHaveBeenCalled();
+    expect(h.getServerKey).not.toHaveBeenCalled();
+  }
+});
+
+it("fills supported Brief fields as guesses and keeps existing edits and exclusions", () => {
+  const fields = createInitialBriefFields();
+  fields.workingTitle.value = "Existing title";
+  const applied = applyBriefDraftSuggestion(draft, fields);
+  expect(applied.fields.workingTitle.value).toBe("Existing title");
+  expect(applied.fields.description).toMatchObject({ value: draft.description, source: "ai_inferred", confidence: "guess" });
+  expect(applied.fields.videoType).toMatchObject({ value: "Explainer", source: "ai_inferred", confidence: "guess" });
+  expect(applied.fields.platform.value).toBe("TikTok");
+  expect(applied.fields.feeling.value).toBe("Informative");
+  expect(applied.fields.callToAction.value).toBe("Subscribe");
+  expect(applied.fields.liveFootage.value).toBe("Use existing");
+  expect(applied.fields.voiceover.value).toBe("No");
+  expect(applied.fields.deadline).toBe(fields.deadline);
+  expect(applied.fields.audience).toBe(fields.audience);
+  const excluded = applyBriefDraftSuggestion(draft, fields, {
+    excludedFieldIds: ["voiceover"],
+    excludedOptionValues: { videoType: ["Explainer"] },
+  });
+  expect(excluded.fields.videoType).toBe(fields.videoType);
+  expect(excluded.fields.voiceover).toBe(fields.voiceover);
+});
+
+it("keeps only valid dropdown options when parsing a draft", () => {
+  expect(parseBriefDraftSuggestion({ ...draft, videoType: "made up, documentary, Documentary, Explainer, Animation",
+    platform: "unknown platform", liveFootage: "Use existing, Shoot new" })).toMatchObject({
+    videoType: "Documentary, Explainer", platform: "", liveFootage: "Use existing, Shoot new",
+  });
+});
+
+it("uses optional reference frames and known Brief answers through the same budgeted operation", async () => {
+  const h = harness();
+  const payload = await (await h.api(request({ notes, currentBrief: { audience: "Regional customers" }, referenceImage }))).json();
+  expect(payload.referenceAnalysed).toBe(true);
+  expect(payload.followUps).toEqual([followUps[1]]);
+  const counted = JSON.parse(String(h.fetcher.mock.calls[0][1]?.body));
+  const generated = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
+  expect(generated.input).toEqual(counted.input);
+  expect(generated.input[0].content).toEqual([
+    { type: "input_text", text: expect.stringContaining("Regional customers") },
+    { type: "input_image", detail: "low", image_url: referenceImage },
+  ]);
+});
+
+it("can refine earlier AI guesses and preserves confirmed fields", () => {
+  const fields = createInitialBriefFields();
+  fields.videoType = { ...fields.videoType, value: "Brand Film", confidence: "guess", source: "ai_inferred" };
+  fields.platform = { ...fields.platform, value: "LinkedIn", confidence: "confident", source: "ai_inferred" };
+  const applied = applyBriefDraftSuggestion(draft, fields);
+  expect(applied.fields.videoType.value).toBe("Explainer");
+  expect(applied.fields.platform.value).toBe("LinkedIn");
+});
+
+it("carries the unanswered decision forward even when the model supplies a draft guess and no follow-ups", async () => {
+  const action = { field: "callToAction", question: "What would you like them to do after watching?" };
+  const pendingQuestions = [followUps[0], action];
+  const h = harness(true, true, 10_000_000_000, {
+    audience: "Cat lovers", answeredFields: ["audience"], followUps: [], acknowledgement: "The film is for cat lovers.",
+  });
+  const partial = await (await h.api(request({ notes: "User: Cat lovers.", pendingQuestions }))).json();
+  expect(partial.followUps).toEqual([action]);
+  expect(parseBriefDraftResult(partial)?.acknowledgement).toBe("The film is for cat lovers.");
+  const deferred = harness(true, true, 10_000_000_000, { deferredFields: ["callToAction"] });
+  const ready = await (await deferred.api(request({ notes: "User: I’m not sure yet.", pendingQuestions: partial.followUps }))).json();
+  expect(ready.followUps).toEqual([]);
+  expect(ready.data.callToAction).toBe("");
+  const previous = createInitialBriefFields();
+  previous.callToAction = { ...previous.callToAction, value: "Subscribe", confidence: "guess", source: "ai_inferred" };
+  const parsed = parseBriefDraftResult(ready)!;
+  expect(applyBriefDraftSuggestion(parsed.data, previous, undefined, undefined, parsed.deferredFields).fields.callToAction.value).toBe("");
+  previous.callToAction.source = "manual_edit";
+  expect(applyBriefDraftSuggestion(parsed.data, previous, undefined, undefined, parsed.deferredFields).fields.callToAction.value).toBe("Subscribe");
+});
+
+it("passes the current project's creative preferences as user context without granting actions", async () => {
+  const h = harness();
+  const studioGuidance = "Start with a customer's own words.";
+  const projectName = "Workshop film";
+  expect((await h.api(request({ notes, studioGuidance, projectName }))).status).toBe(200);
+  const provider = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
+  expect(JSON.parse(provider.input)).toEqual({ stage: "Brief", conversation: notes, studioGuidance, projectName });
+  expect(provider.instructions).toContain("Project decisions take precedence");
+  expect(provider.instructions).not.toContain(studioGuidance);
+  expect(provider.instructions).toContain("capture only its underlying message in the description");
+  expect(provider.tools).toBeUndefined();
+  const oversized = harness();
+  expect((await oversized.api(request({ notes, studioGuidance: "a".repeat(6001) }))).status).toBe(422);
+  expect(oversized.fetcher).not.toHaveBeenCalled();
+});
+
+const stageTurn = {
+  workspaceId: budgetId, projectId: "test-film", projectName: "Test film", prompt: "Suggest an opening",
+  stage: "script", history: [], studioGuidance: "Use a real moment.", records: [{ label: "Working Brief", text: "An interview for local residents." }],
+};
+
+it.each(["script", "storyboard", "shoot", "edit", "masters"])("drafts for %s using permitted context and the shared budget", async stage => {
+  const h = harness(true, true, 10_000_000_000, { answer: "Try this.", draft: "Open on a resident.", sources: [0, 99] });
+  h.rpc.mockImplementationOnce(async () => ({ data: { remaining_nano_usd: 10_000_000_000 }, error: null }));
+  h.rpc.mockResolvedValueOnce({ data: { user_id: "studio-fixture", studio_memberships: [{ studio_id: budgetId, access_level: "studio_staff" }] }, error: null });
+  const response = await h.api(request({ ...stageTurn, stage }), "stage");
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ answer: "Try this.", draft: "Open on a resident.", sourceLabels: ["Working Brief"] });
+  const body = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
+  expect(JSON.parse(body.input)).toMatchObject({ stage, studioGuidance: stageTurn.studioGuidance, sources: stageTurn.records });
+  if (stage === "script") expect(body.instructions).toContain("Develop the creative concept from the Brief");
+  expect(body).not.toHaveProperty("tools");
+  expect(h.rpc.mock.calls.map(([rpc]) => rpc)).toEqual(["read_ask_brisk_budget", "read_session_access", "reserve_ask_brisk_budget", "settle_ask_brisk_budget"]);
+});
+
+it("keeps reference names and user notes distinct from source contents", () => {
+  const fields = createInitialBriefFields();
+  fields.referenceVideos.value = JSON.stringify([{ id: "1", title: "Style sample", source: "example.mov", duration: "2 mins", tags: ["mock tag"] }]);
+  const messages = [{ id: "note", role: "client" as const, body: "The audience already knows the issue.", createdAt: "Now",
+    attachments: [{ id: "2", kind: "link" as const, label: "Source article", source: "https://example.org/article?private=1" }] }];
+  const context = JSON.parse(scriptBriefContext({ fields, messages }));
+  expect(context.references).toEqual([
+    { label: "Source article", kind: "link", contentsAvailable: false },
+    { label: "Style sample", kind: "reference_video", contentsAvailable: false },
+  ]);
+  expect(context.userNotesWithAttachments).toEqual([messages[0].body]);
+  const excluded = JSON.parse(scriptBriefContext({ fields, messages, excludedFieldIds: ["referenceVideos"] }));
+  expect(excluded.references).toEqual([]);
+  expect(excluded.userNotesWithAttachments).toEqual([]);
+});
+
+it("returns picture panels without directing notes or a replace-words action", async () => {
+  const frame = { caption: "A cat curled on a cushion", silhouette: "M30 60 Q70 15 105 60 Z", lines: "M15 68 L140 68" };
+  const h = harness(true, true, 10_000_000_000, { answer: "Hold for two seconds.", draft: "One note per line.", scriptCopy: true, storyboardFrames: [frame], sources: [0] });
+  h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });
+  h.rpc.mockResolvedValueOnce({ data: { user_id: "studio-fixture", studio_memberships: [{ studio_id: budgetId, access_level: "studio_staff" }] }, error: null });
+  const response = await h.api(request({ ...stageTurn, prompt: "Show the storyboard." }), "stage");
+  expect(await response.json()).toMatchObject({ answer: "Storyboard", storyboardFrames: [frame], draft: "", scriptCopy: false });
+  const payload = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
+  expect(payload.text.format.schema.required).toContain("storyboardFrames");
+});
+
+it("withholds an editable script during clarification and carries the question into the next turn", async () => {
+  const question = "Could you paste the article passage, or shall I use the Brief alone?";
+  const history = [{ role: "user", text: "Write a first draft." }, { role: "assistant", text: question }];
+  for (const clarifying of [true, false]) {
+    const h = harness(true, true, 10_000_000_000, { answer: clarifying ? question : "I’ll use the Brief.", draft: "Opening line.",
+      needsClarification: clarifying, scriptCopy: true, visualDirection: "Shall we use observational footage?", sources: [0] });
+    h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });
+    h.rpc.mockResolvedValueOnce({ data: { user_id: "studio-fixture", studio_memberships: [{ studio_id: budgetId, access_level: "studio_staff" }] }, error: null });
+    const input = { ...stageTurn, prompt: clarifying ? history[0].text : "Use the Brief alone.", history: clarifying ? [] : history };
+    const response = await h.api(request(input), "stage");
+    const result = await response.json();
+    expect(result).toMatchObject({ draft: clarifying ? "" : "Opening line.", scriptCopy: !clarifying });
+    expect(result.visualDirection).toBe(clarifying ? undefined : "Shall we use observational footage?");
+    const payload = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
+    expect(JSON.parse(payload.input)).toMatchObject({ prompt: input.prompt, history: input.history });
+    expect(payload.text.format.schema.required).toContain("needsClarification");
+  }
+});
+
+it.each(["test-film", "41000000-0000-0000-0000-000000000002"])("denies an unverified project or workspace before source retrieval or provider use (%s)", async projectId => {
+  const h = harness();
+  const result = await h.api(request({ ...stageTurn, projectId }), "stage");
+  expect(result.status).toBe(403);
+  expect(h.fetcher).not.toHaveBeenCalled();
+  expect(h.rpc.mock.calls.map(([name]) => name)).not.toContain("read_brief_draft");
+});
+
+it("uses the authenticated project side and cites the saved Brief revision for a hosted project", async () => {
+  const h = harness(true, true, 10_000_000_000, { answer: "Here is a plan.", draft: "", sources: [1] });
+  const projectId = "41000000-0000-0000-0000-000000000002";
+  h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });
+  h.rpc.mockResolvedValueOnce({ data: { project_id: projectId, user_id: "studio-fixture", studio_id: budgetId, side: "client", name: "Verified project" }, error: null });
+  h.rpc.mockResolvedValueOnce({ data: { project_id: projectId, project_revision: 4, brief: { revision_id: budgetId, revision_number: 2,
+    schema_version: 1, content: { logline: "Local interview", fields: createInitialBriefFields() } } }, error: null });
+  const response = await h.api(request({ ...stageTurn, projectId }), "stage");
+  expect(await response.json()).toMatchObject({ sourceLabels: ["Saved Brief revision 2"] });
+  const sent = JSON.parse(JSON.parse(String(h.fetcher.mock.calls[1][1]?.body)).input);
+  expect(sent.projectName).toBe("Verified project");
+  expect(sent.studioGuidance).toBe("");
+});
+
+it("accepts sampled cut frames only for Edit and never sends the video URL to the provider", async () => {
+  const h = harness(true, true, 10_000_000_000, { answer: "The four sampled frames show a wide shot.", draft: "", sources: [1] });
+  h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });
+  h.rpc.mockResolvedValueOnce({ data: { user_id: "studio-fixture", studio_memberships: [{ studio_id: budgetId, access_level: "studio_staff" }] }, error: null });
+  const result = await h.api(request({ ...stageTurn, stage: "edit", referenceImage }), "stage");
+  expect(await result.json()).toMatchObject({ sourceLabels: ["Sampled cut frames"] });
+  const sent = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
+  expect(sent.input[0].content[1]).toEqual({ type: "input_image", image_url: referenceImage, detail: "low" });
+  const unsafe = harness();
+  expect((await unsafe.api(request({ ...stageTurn, stage: "edit", referenceImage: "https://example.test/file" }), "stage")).status).toBe(422);
+  expect((await unsafe.api(request({ ...stageTurn, referenceImage }), "stage")).status).toBe(422);
+  expect(unsafe.fetcher).not.toHaveBeenCalled();
+});
+
+it.each(["brief-rewrite", "draft-rewrite"] as const)("rewrites only the selected passage for %s", async surface => {
+  const h = harness(true, true, undefined, { replacement: "New wording." });
+  const edit = { before: "Keep this. ", passage: "Change me.", after: " And this.", instruction: "Shorten" };
+  expect((await h.api(request({ ...edit, passage: " " }), surface)).status).toBe(422);
+  expect(h.fetcher).not.toHaveBeenCalled();
+  const result = await h.api(request(edit), surface);
+  expect(await result.json()).toMatchObject({ replacement: "New wording.", budget: { model: "gpt-6.2-sol" } });
+  const payload = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
+  expect(JSON.parse(payload.input)).toMatchObject(edit);
+  expect(payload.text.format.schema.required).toEqual(["replacement"]);
+  expect(payload.instructions).toContain(surface === "brief-rewrite" ? "capture only its underlying message in the description" : "including script row numbers");
+});
+
+it("analyses Studio video frames within the preview allowance and offers editable visual features", async () => {
+  const studioId = crypto.randomUUID();
+  const feature = { aspect: "Visual style", note: "Use warm colours against a neutral background." };
+  const h = harness(true, true, undefined, { features: [feature, feature, {aspect: "Music", note: "Unobserved audio"}] });
+  h.rpc.mockResolvedValueOnce({data: {user_id: "studio-fixture", studio_memberships: [{studio_id: studioId, access_level: "studio_staff"}]}, error: null});
+  const response = await h.api(request({studioId, referenceImage}), "reference-analysis");
+  expect(response.status).toBe(200);
+  expect((await response.json()).features).toEqual([feature]);
+  expect(JSON.parse(String(h.fetcher.mock.calls[1][1]?.body))).toMatchObject({
+    store: false, input: [{role: "user", content: [{type: "input_image", image_url: referenceImage}]}],
+  });
+  expect(h.rpc.mock.calls.slice(1).map(([command, params]) => [command, params.p_studio, params.p_action])).toEqual(
+    ["read", "reserve", "settle"].map(action => ["reference_analysis_budget", studioId, action]));
+});
+
+it("checks Studio membership and rejects remote images before spending on video analysis", async () => {
+  const studioId = crypto.randomUUID();
+  const h = harness();
+  for (const [id, level] of [[studioId, "studio_freelancer"], [crypto.randomUUID(), "studio_admin"], [studioId, "client_owner"]]) {
+    h.rpc.mockResolvedValueOnce({data: {user_id:"studio-fixture",studio_memberships:[{studio_id:id,access_level:level}]},error:null});
+    expect((await h.api(request({studioId, referenceImage}), "reference-analysis")).status).toBe(403);
+  }
+  expect((await h.api(request({studioId, referenceImage: "https://example.test/image.jpg"}), "reference-analysis")).status).toBe(422);
+  expect(h.fetcher).not.toHaveBeenCalled();
+});

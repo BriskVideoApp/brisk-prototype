@@ -58,7 +58,7 @@ The runner requires a local socket, starts a disposable container with no networ
 
 For a local runtime check, leave all connection settings unset. `/` and `/test-connection` should render; the test screen should say the connection is disabled. A GET to `/api/test/projects/00000000-0000-0000-0000-000000000001/brief` should return 503. This checks that the API stays closed without configuration; it does not test sign-in or saving. Inspect the browser for errors and relevant behaviour, not just an HTTP status.
 
-Production build checks (`npm run build`) require explicit approval and a separate verification copy with no running dev server. Do not overwrite a live server's `.next` output. A build check and a deployment are separate actions.
+Use a separate verification copy with no running dev server for production build checks (`npm run build`). The protected Studio preview release includes build verification under the standing approval in [AGENTS.md](AGENTS.md). Standalone production build checks require explicit approval.
 
 ## Connected test configuration, only when approved
 
@@ -70,4 +70,4 @@ Keep environment files, tokens, passwords, deployment state and browser profiles
 
 ## What is not connected yet
 
-The main product screens, billing, invitations/email delivery, Shade, Mux, original-file storage and AI services are not production implementations. The test HTTP API supports project creation and Brief load/save only. Save, sharing, Send and approval remain distinct actions. The new browser wiring is locally verified with synthetic replies; hosted migration, deployment and acceptance checks still require a separate reviewed approval.
+The main product screens, billing, invitations/email delivery, Shade, Mux, original-file storage and AI services are not production implementations. The test HTTP API supports project creation and Brief load/save only. Save, sharing, Send and approval remain distinct actions. The new browser wiring is locally verified with synthetic replies. See the [repository instructions](AGENTS.md) for the protected Studio preview release and hosted approval requirements.

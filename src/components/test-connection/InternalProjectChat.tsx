@@ -4,16 +4,16 @@ import { useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { Textarea } from "../../../Brisk DS/src/app/components/Textarea";
 import { TestSessionError } from "@/backend/test-session";
-import type { ConnectedProject, ConnectedWorkflow, InternalProjectChatMessage } from "@/backend/connected-test-workflow";
+import type { InternalProjectChatMessage } from "@/backend/connected-test-workflow";
 import { BriefAssistantPanel } from "./BriefAssistantPanel";
 
 type Attempt = { requestId: string; body: string };
 
-export function InternalProjectChat({ project, read, send, disabled }: {
-  project: ConnectedProject;
-  read: NonNullable<ConnectedWorkflow["readInternalChat"]>;
-  send: NonNullable<ConnectedWorkflow["sendInternalChat"]>;
+export function InternalProjectChat({ read, send, disabled, synthetic = false }: {
+  read: () => Promise<InternalProjectChatMessage[]>;
+  send: (requestId: string, body: string) => Promise<void>;
   disabled: boolean;
+  synthetic?: boolean;
 }) {
   const [messages, setMessages] = useState<InternalProjectChatMessage[] | null>(null);
   const [draft, setDraft] = useState("");
@@ -32,7 +32,7 @@ export function InternalProjectChat({ project, read, send, disabled }: {
     setMessages(null);
     setStatus("Loading messages.");
     try {
-      setMessages(await read(project));
+      setMessages(await read());
       setStatus("");
     } catch {
       setStatus("Messages could not be loaded. Check your access and refresh.");
@@ -50,7 +50,7 @@ export function InternalProjectChat({ project, read, send, disabled }: {
     setBusy(true);
     setStatus("Sending message.");
     try {
-      await send(project, attempt.requestId, attempt.body);
+      await send(attempt.requestId, attempt.body);
       setPending(null);
       setDraft("");
       setMessages(null);
@@ -68,7 +68,7 @@ export function InternalProjectChat({ project, read, send, disabled }: {
   }
 
   return <BriefAssistantPanel label="Studio project chat" title="Studio project chat"
-    description="Visible to Studio Admin and Staff in this test workspace. Use synthetic messages here.">
+    description={synthetic ? "Visible to Studio Admin and Staff in this test workspace. Use synthetic messages here." : "Visible to Studio Admin and Staff."}>
     <Button size="S" variant="secondary" disabled={blocked} onClick={() => void refresh()}>Refresh messages</Button>
     {!disabled && messages?.length === 0 ? <p className="paragraph-s">No messages yet.</p> : null}
     {!disabled && messages?.length ? <ul aria-label="Recent Studio messages">

@@ -1,8 +1,10 @@
 /** Server-only bounded workflow. Runtime binding lives in the disabled live Brief API.
  * All ports are trusted server dependencies; tests inject mocks only. */
+import { projectStatusTrial } from "./project-status-trial";
 import { createHash, createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import type { BriefSnapshot } from "./brief-draft-boundary";
 import { withTestRequestDeadline } from "./test-request-deadline";
+import { reportCountFailure, type CountFailureDiagnostic, type CountFailureStage } from "./live-brief-diagnostic";
 
 export const liveBriefPin = Object.freeze({
   projectId: "d31eaa64-c2e8-4002-bd9c-8d16ee1bb415", projectRevision: 13,
@@ -23,6 +25,13 @@ const body = JSON.stringify(request);
 const countBody = JSON.stringify({ model: request.model, instructions: request.instructions, input: request.input });
 export const liveBriefInputHash = createHash("sha256").update(countBody).digest("hex");
 export const liveBriefPayloadHash = createHash("sha256").update(body).digest("hex");
+
+const statusRequest = Object.freeze({ ...request, instructions: projectStatusTrial.instructions, input: projectStatusTrial.input });
+const statusBody = JSON.stringify(statusRequest);
+const statusCountBody = JSON.stringify({ model: statusRequest.model, instructions: statusRequest.instructions, input: statusRequest.input });
+export const statusTrialInputHash = createHash("sha256").update(statusCountBody).digest("hex");
+export const statusTrialPayloadHash = createHash("sha256").update(statusBody).digest("hex");
+export type LiveTrial = "brief" | "project-status";
 
 export type VerifiedProviderContract = Readonly<{
   model: "gpt-6-luna"; verifiedAt: string; expiresAt: string;
@@ -67,7 +76,9 @@ type VerifiedRead = { actorId: string; role: string; snapshot: BriefSnapshot };
 type Claim = { countStartedAt?: string; claimed: boolean; phase: "count" | "generation"; claimId?: string; actorId: string;
   payloadSha256: string; inputSha256: string; reservedNanoUsd: number };
 type Ports = {
+  trial?: LiveTrial;
   signal?: AbortSignal;
+  countDiagnostic?: (event: CountFailureDiagnostic) => void;
   contract: VerifiedProviderContract | null;
   deployment: null | Readonly<{ enabled: boolean; environment: string; origin: string; supabaseRef: string; branch: string }>;
   readVerifiedBrief(signal: AbortSignal): Promise<VerifiedRead>;
@@ -76,13 +87,13 @@ type Ports = {
   readCount(pin: Pin, signal: AbortSignal): Promise<SignedCountReceipt | null>;
   reserveGeneration(pin: Pin, signed: SignedCountReceipt, signal: AbortSignal): Promise<Claim>;
   receiptCodec: CountReceiptCodec;
-  sendOnce(phase: "count" | "generation", signal: AbortSignal): Promise<{ ok: boolean; json(): Promise<unknown> }>;
+  sendOnce(phase: "count" | "generation", signal: AbortSignal): Promise<{ ok: boolean; status?: number; json(): Promise<unknown> }>;
 };
 type FailureCode = "not_ready" | "evidence_changed" | "input_limit" | "allowance_unavailable" | "count_unavailable" | "unconfirmed";
 export type LiveBriefResult = { ok: false; code: FailureCode }
   | { ok: true; phase: "count"; inputTokens: number; payloadSha256: string; expiresAt: string }
   | { ok: true; phase: "status"; count: null | { inputTokens: number; payloadSha256: string; expiresAt: string }; generationAvailable: boolean; generationConsumed: boolean }
-  | { ok: true; phase: "generation"; text: string; source: { projectId: string; briefRevisionId: string; revision: 10; savedAt: null } };
+  | { ok: true; phase: "generation"; text: string; source: { projectId: string; briefRevisionId: string; revision: 10; savedAt: null }; scenario?: "synthetic-status-v1" };
 const object = (value: unknown): Record<string, unknown> | null => value && typeof value === "object" && !Array.isArray(value)
   ? value as Record<string, unknown> : null;
 const count = (value: unknown, maximum: number): value is number => Number.isSafeInteger(value) && Number(value) >= 1 && Number(value) <= maximum;
@@ -107,7 +118,7 @@ function matches(saved: VerifiedRead): boolean {
     && snapshot.projectId === pin.projectId && snapshot.projectRevision === pin.projectRevision
     && brief?.revisionId === pin.briefRevisionId && brief.revisionNumber === 10 && brief.content.logline === liveBriefPin.logline;
 }
-function validClaim(claim: Claim, phase: "count" | "generation", actorId: string): boolean {
+function validClaim(claim: Claim, phase: "count" | "generation", actorId: string, pin: Pin): boolean {
   return claim.claimed === true && claim.phase === phase && claim.actorId === actorId
     && claim.payloadSha256 === pin.payloadSha256 && claim.inputSha256 === pin.inputSha256
     && claim.reservedNanoUsd === (phase === "count" ? 0 : 640000);
@@ -116,7 +127,7 @@ function fresh(start: string): boolean {
   const time = Date.parse(start); const now = Date.now();
   return Number.isFinite(time) && time <= now + 5000 && now < time + 15 * 60 * 1000;
 }
-function validReceipt(signed: SignedCountReceipt, actorId: string, codec: CountReceiptCodec): boolean {
+function validReceipt(signed: SignedCountReceipt, actorId: string, codec: CountReceiptCodec, pin: Pin): boolean {
   const r = signed.receipt;
   return uuid(r.claimId) && fresh(r.countStartedAt) && r.actorId === actorId && r.projectId === pin.projectId && r.projectRevision === 13
     && r.briefRevisionId === pin.briefRevisionId && r.model === "gpt-6-luna"
@@ -127,11 +138,17 @@ function validReceipt(signed: SignedCountReceipt, actorId: string, codec: CountR
 /** Two explicit operations. A count success NEVER invokes generation. All
  * dependencies are trusted server ports; no browser integer authorises spend. */
 export function createLiveBriefPreflight(ports: Ports) {
+  const selectedPin: Pin = ports.trial === "project-status"
+    ? Object.freeze({ ...pin, payloadSha256: statusTrialPayloadHash, inputSha256: statusTrialInputHash }) : pin;
+  const requestPin = selectedPin;
   if (typeof window !== "undefined") throw new Error("Server-only preflight");
   const contract = ports.contract ? Object.freeze({ ...ports.contract }) : null;
   const deployment = ports.deployment ? Object.freeze({ ...ports.deployment }) : null;
   async function execute(phase: "count" | "generation" | "status"): Promise<LiveBriefResult> {
     if (!ready(contract, deployment)) return { ok: false, code: "not_ready" };
+    let stage: CountFailureStage = "preflight";
+    let upstreamStatus: number | undefined;
+    const startedAt = performance.now();
     try {
       return await withTestRequestDeadline<LiveBriefResult>(async deadlineSignal => {
         const signal = ports.signal ? AbortSignal.any([deadlineSignal, ports.signal]) : deadlineSignal;
@@ -139,35 +156,44 @@ export function createLiveBriefPreflight(ports: Ports) {
         const saved = await ports.readVerifiedBrief(signal); signal.throwIfAborted();
         if (!matches(saved)) return { ok: false, code: "evidence_changed" };
         if (phase === "count") {
-          const claim = await ports.reserveCount(pin, signal); signal.throwIfAborted();
-          if (!validClaim(claim, phase, saved.actorId) || !claim.claimId || !uuid(claim.claimId) || !claim.countStartedAt || !fresh(claim.countStartedAt)) return { ok: false, code: "allowance_unavailable" };
+          stage = "reservation";
+          const claim = await ports.reserveCount(requestPin, signal); signal.throwIfAborted();
+          if (!validClaim(claim, phase, saved.actorId, requestPin) || !claim.claimId || !uuid(claim.claimId) || !claim.countStartedAt || !fresh(claim.countStartedAt)) return { ok: false, code: "allowance_unavailable" };
           if (!ready(contract, deployment)) return { ok: false, code: "not_ready" };
-          const response = await ports.sendOnce("count", signal); signal.throwIfAborted();
+          stage = "transport";
+          const response = await ports.sendOnce("count", signal);
+          upstreamStatus = response.status; signal.throwIfAborted();
+          stage = "upstream_http";
           if (!response.ok) throw new Error("Count unavailable");
+          stage = "response_parse";
           const counted = object(await response.json()); signal.throwIfAborted();
+          stage = "response_validation";
           if (counted?.object !== "response.input_tokens" || !count(counted.input_tokens, 2147483647)) throw new Error("Invalid provider count");
-          const signed = ports.receiptCodec.sign({ ...pin, claimId: claim.claimId, countStartedAt: claim.countStartedAt, actorId: saved.actorId,
+          stage = "receipt_sign";
+          const signed = ports.receiptCodec.sign({ ...requestPin, claimId: claim.claimId, countStartedAt: claim.countStartedAt, actorId: saved.actorId,
             model: "gpt-6-luna", inputTokens: counted.input_tokens });
-          const recorded = await ports.recordCount(pin, signed, signal); signal.throwIfAborted();
+          stage = "receipt_record";
+          const recorded = await ports.recordCount(requestPin, signed, signal); signal.throwIfAborted();
           if (!recorded) throw new Error("Count receipt unconfirmed");
           if (counted.input_tokens > 1024) return { ok: false, code: "input_limit" };
+          stage = "final_read";
           const current = await ports.readVerifiedBrief(signal); signal.throwIfAborted();
           if (!matches(current) || current.actorId !== saved.actorId) return { ok: false, code: "evidence_changed" };
-          return { ok: true, phase, inputTokens: counted.input_tokens, payloadSha256: pin.payloadSha256,
+          return { ok: true, phase, inputTokens: counted.input_tokens, payloadSha256: requestPin.payloadSha256,
             expiresAt: new Date(Math.min(Date.parse(claim.countStartedAt) + 900000, Date.parse(contract!.expiresAt))).toISOString() };
         }
-        const signed = await ports.readCount(pin, signal); signal.throwIfAborted();
+        const signed = await ports.readCount(requestPin, signal); signal.throwIfAborted();
         if (phase === "status") {
-          const valid = signed && validReceipt(signed, saved.actorId, ports.receiptCodec);
-          return { ok: true, phase, count: valid ? { inputTokens: signed.receipt.inputTokens, payloadSha256: pin.payloadSha256,
+          const valid = signed && validReceipt(signed, saved.actorId, ports.receiptCodec, requestPin);
+          return { ok: true, phase, count: valid ? { inputTokens: signed.receipt.inputTokens, payloadSha256: requestPin.payloadSha256,
             expiresAt: new Date(Math.min(Date.parse(signed.receipt.countStartedAt) + 900000, Date.parse(contract!.expiresAt))).toISOString() } : null,
             generationAvailable: Boolean(valid && signed.generationAvailable === true && signed.generationConsumed !== true),
             generationConsumed: Boolean(valid && signed.generationConsumed === true) };
         }
-        if (!signed || !validReceipt(signed, saved.actorId, ports.receiptCodec)) return { ok: false, code: "count_unavailable" };
+        if (!signed || !validReceipt(signed, saved.actorId, ports.receiptCodec, requestPin)) return { ok: false, code: "count_unavailable" };
         if (!ready(contract, deployment)) return { ok: false, code: "not_ready" };
-        const claim = await ports.reserveGeneration(pin, signed, signal); signal.throwIfAborted();
-        if (!validClaim(claim, phase, saved.actorId)) return { ok: false, code: "allowance_unavailable" };
+        const claim = await ports.reserveGeneration(requestPin, signed, signal); signal.throwIfAborted();
+        if (!validClaim(claim, phase, saved.actorId, requestPin)) return { ok: false, code: "allowance_unavailable" };
         if (!ready(contract, deployment)) return { ok: false, code: "not_ready" };
         const response = await ports.sendOnce("generation", signal); signal.throwIfAborted();
         if (!response.ok) throw new Error("Provider result unavailable");
@@ -175,9 +201,12 @@ export function createLiveBriefPreflight(ports: Ports) {
         if (!text) throw new Error("Invalid provider result");
         const current = await ports.readVerifiedBrief(signal); signal.throwIfAborted();
         if (!matches(current) || current.actorId !== saved.actorId) return { ok: false, code: "evidence_changed" };
-        return { ok: true, phase, text, source: { projectId: pin.projectId, briefRevisionId: pin.briefRevisionId, revision: 10, savedAt: null } };
+        return { ok: true, phase, text, source: { projectId: pin.projectId, briefRevisionId: pin.briefRevisionId, revision: 10, savedAt: null }, ...(ports.trial === "project-status" ? { scenario: "synthetic-status-v1" as const } : {}) };
       });
-    } catch { return { ok: false, code: "unconfirmed" }; }
+    } catch {
+      if (phase === "count") reportCountFailure(stage, upstreamStatus, performance.now() - startedAt, ports.countDiagnostic);
+      return { ok: false, code: "unconfirmed" };
+    }
   }
   return Object.freeze({ count: () => execute("count"), generate: () => execute("generation"), status: () => execute("status") });
 }
@@ -204,21 +233,21 @@ function resultText(raw: unknown, inputBound: number): string | null {
 
 /** Fixed transport seam. The disabled API supplies its lazy server-only binding.
  * No environment lookup exists here; tests use fake fetch and fixture headers. */
-export function createResponsesTransport(fetcher: typeof fetch, getAuthorisation: () => string): Ports["sendOnce"] {
+export function createResponsesTransport(fetcher: typeof fetch, getAuthorisation: () => string, trial: LiveTrial = "brief"): Ports["sendOnce"] {
   if (typeof window !== "undefined") throw new Error("Server-only transport");
   return async (phase, signal) => {
     signal.throwIfAborted();
     const endpoint = phase === "count" ? "https://api.openai.com/v1/responses/input_tokens"
       : phase === "generation" ? "https://api.openai.com/v1/responses" : null;
     if (!endpoint) throw new Error("Fixed phase required");
-    const requestBody = phase === "count" ? countBody : body;
+    const requestBody = trial === "project-status" ? (phase === "count" ? statusCountBody : statusBody) : (phase === "count" ? countBody : body);
     const authorisation = getAuthorisation();
     if (!/^Bearer [A-Za-z0-9_-]+$/.test(authorisation)) throw new Error("Server credential unavailable");
     const response = await fetcher(endpoint, { method: "POST", body: requestBody, signal, redirect: "error", cache: "no-store",
       credentials: "omit", headers: { Authorization: authorisation, "Content-Type": "application/json", Accept: "application/json" } });
     signal.throwIfAborted();
     if (response.redirected) throw new Error("Unexpected provider redirect");
-    return { ok: response.ok, async json() {
+    return { ok: response.ok, status: response.status, async json() {
       const reader = response.body?.getReader();
       if (!reader) throw new Error("Provider body unavailable");
       const cancel = () => { void reader.cancel().catch(() => {}); };

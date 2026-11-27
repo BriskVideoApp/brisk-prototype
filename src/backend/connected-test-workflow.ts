@@ -1,6 +1,7 @@
 import type { BriefDraft } from "@/data/brief";
 import { prepareBriefSave, readBriefDraft, type BriefSnapshot } from "./brief-draft-boundary";
 import { internalCut, type InternalCutDraft, type InternalCutNote } from "./internal-cut-review";
+import { studioChatActions, studioCutActions, type InternalProjectChatMessage } from "./studio-review-actions";
 import { prepareProjectCreation } from "./project-creation-boundary";
 import { createTestSession, supabaseSessionPort, TestSessionError, type TestSdkClient, type TestSessionPort } from "./test-session";
 
@@ -14,6 +15,7 @@ export type TestConnectionConfig = {
   deploymentMode?: string; publicTestOrigin?: string;
   simulatedAi?: string;
   liveBriefAi?: string;
+  liveBriefTrial?: "brief" | "project-status";
   durableFakeAi?: string;
   internalChat?: string;
   internalReview?: string;
@@ -92,7 +94,7 @@ export function parseInitialSnapshot(value: unknown, projectId: string) {
     templateRevisionId: id(data.template_revision_id) };
 }
 
-export type InternalProjectChatMessage = { id: string; author: string; body: string; createdAt: string };
+export type { InternalProjectChatMessage } from "./studio-review-actions";
 
 export interface ConnectedWorkflow {
   openInternalCut?(project: ConnectedProject): Promise<{ url: string; expiresAt: string }>;
@@ -245,68 +247,20 @@ export function connectedWorkflow(client: TestSdkClient, onInvalidate: () => voi
       throw error;
     }
   }
-  function cutParameters(project: ConnectedProject) {
+  function cutActions(project: ConnectedProject) {
     const projectId = chatProject(project);
     if (projectId !== internalCut.projectId) throw new TestSessionError("42501");
-    return { p_project_id: projectId, p_cut_id: internalCut.id };
-  }
-  function checkCutReceipt(value: Record<string, unknown>, project: ConnectedProject) {
-    if (value.project_id !== project.id || value.cut_id !== internalCut.id) throw new Error("Invalid cut response");
+    return studioCutActions(studioProjectRpc, projectId, internalCut.id, internalCut.durationMs);
   }
   return {
     ...(internalReview ? {
-      async readInternalCut(project: ConnectedProject) {
-        const result = await studioProjectRpc("read_internal_cut_review", cutParameters(project));
-        checkCutReceipt(result, project);
-        if (!Array.isArray(result.notes) || result.notes.length > 50) throw new Error("Invalid review notes");
-        return result.notes.map(value => {
-          const note = object(value);
-          if (typeof note.author !== "string" || note.author.length > 320 || typeof note.body !== "string"
-            || !note.body.trim() || new TextEncoder().encode(note.body).length > 4000
-            || typeof note.time_ms !== "number" || !Number.isSafeInteger(note.time_ms)
-            || note.time_ms < 0 || note.time_ms > internalCut.durationMs) throw new Error("Invalid review note");
-          return { id: id(note.id), author: note.author, body: note.body, timeMs: note.time_ms };
-        });
-      },
-      async saveInternalCutNote(project: ConnectedProject, draft: InternalCutDraft) {
-        const body = draft.body.trim();
-        if (!body || body.includes("\u0000") || new TextEncoder().encode(body).length > 4000
-          || !Number.isSafeInteger(draft.timeMs) || draft.timeMs < 0 || draft.timeMs > internalCut.durationMs) throw new TestSessionError("22023");
-        const result = await studioProjectRpc("add_internal_cut_note", { ...cutParameters(project),
-          p_request_id: id(draft.requestId), p_body: body, p_time_ms: draft.timeMs });
-        checkCutReceipt(result, project);
-        id(result.note_id);
-      },
+      readInternalCut: (project: ConnectedProject) => cutActions(project).read(),
+      saveInternalCutNote: (project: ConnectedProject, draft: InternalCutDraft) => cutActions(project).save(draft),
     } : {}),
     ...(internalChat ? {
-      async readInternalChat(project: ConnectedProject) {
-        const projectId = chatProject(project);
-        const result = await studioProjectRpc("read_internal_project_chat", { p_project_id: projectId });
-        if (result.project_id !== projectId || !Array.isArray(result.messages) || result.messages.length > 50) {
-          throw new Error("Invalid chat response");
-        }
-        return result.messages.map(value => {
-          const message = object(value);
-          if (typeof message.author !== "string" || message.author.length > 320
-            || typeof message.body !== "string" || !message.body.trim() || new TextEncoder().encode(message.body).length > 4000
-            || typeof message.created_at !== "string" || !Number.isFinite(Date.parse(message.created_at))) {
-            throw new Error("Invalid chat message");
-          }
-          return { id: id(message.id), author: message.author, body: message.body, createdAt: message.created_at };
-        });
-      },
-      async sendInternalChat(project: ConnectedProject, requestId: string, body: string) {
-        const projectId = chatProject(project);
-        const text = body.trim();
-        if (!text || new TextEncoder().encode(text).length > 4000 || text.includes("\u0000")) {
-          throw new TestSessionError("22023");
-        }
-        const receipt = await studioProjectRpc("send_internal_project_message", {
-          p_project_id: projectId, p_request_id: id(requestId), p_body: text,
-        });
-        if (receipt.project_id !== projectId) throw new Error("Invalid chat receipt");
-        id(receipt.message_id);
-      },
+      readInternalChat: (project: ConnectedProject) => studioChatActions(studioProjectRpc, chatProject(project)).read(),
+      sendInternalChat: (project: ConnectedProject, requestId: string, body: string) =>
+        studioChatActions(studioProjectRpc, chatProject(project)).send(requestId, body),
     } : {}),
     async signIn(email, password) {
       return authenticate(() => passwordIdentity(email, password), enterStudio);

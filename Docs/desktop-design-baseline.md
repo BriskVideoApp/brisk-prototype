@@ -1,5 +1,45 @@
 # Approved desktop design baseline
 
+## Script starting choice · 27 November 2026
+
+Tom requested a centred starting choice like the Brief intake for an empty Script. Use the existing Brief landing heading and shared buttons. Write from scratch opens the Words editor at the first line. Draft with Brisk opens the project’s Script conversation to propose a first draft for review. Existing scripts open directly in the editor.
+
+
+## Custom audiences and tones · 27 November 2026
+
+In the Brief, Add audience and Add tone open the shared searchable picker. Pin a plus-icon Custom audience or Custom tone action beneath the presets. Selecting it focuses the custom entry field. Choosing the entered wording saves a chip. Tone supports up to three selections.
+
+
+## Assistant naming and conversation attribution · 27 November 2026
+
+Use **Brisk** for the assistant in Studio and Client navigation, chat headings and generated-work attribution. In a one-to-one conversation, distinguish turns with the existing left-aligned reply and tinted user bubble. Give each message an accessible speaker name. Keep the user’s message menu beside the text and use “Write a reply…” in Brief conversations. This updates the October assistant naming decision below.
+
+
+## Ask Brisk stage drafts and send control · 27 November 2026
+
+Use the same circular send arrow for the opening Brief prompt and Ask Brisk replies. Keep Add source on the left. Draft replies identify the project sources used and link to the relevant version when available. The filmmaker can edit the proposal in chat, copy it, or confirm replacing the Words column of the current Script version. Edit and Animation offer review feedback. Timeline editing is reserved for a later build.
+
+## Project Brief review and navigation · 26 November 2026
+
+Tom approved the two desktop mockups for the project Brief. Keep Back, the numbered tracker and primary Next in the footer below the questions. On Summary, centre the tracker on its own row directly above Back and the review actions. The Summary starts with the video title and a short description, followed by What we’re making, Creative direction and Still to decide. Group AI suggestions for confirmation and name unanswered questions. Use the existing Brisk typography, colour tokens and controls. Preserve the Studio and Client approval and send actions on Summary. This supersedes the previous project Brief footer composition.
+
+The project Brief Summary places named edit links beside the details they affect. Each link opens the original Brief step. That step offers Back to Summary as its primary footer action and keeps the numbered tracker available. Confirming a suggestion here keeps the source step open. Summary review follows the same return path.
+
+The project Brief chat keeps Add source and Continue inside the composer. Add source opens a compact menu aligned with the left edge of the button, above it when space is limited below. Each action has its own icon and clickable row. Paste a link focuses the URL field, and Upload a file opens the file picker. Follow-up questions use Continue. Once Ask Brisk says it has enough to draft, Draft Brief now appears below that reply as the purple primary button. The helper text remains above the chat. Attached images show a thumbnail beside the filename. Either opens the full image in the shared Brisk dialog, including from the sent message during the current session. Remove is a separate control in the composer.
+
+On 27 November Tom approved one temporary progress line in the Brief conversation and the Ask Brisk panel. Show which details Brisk is checking, or that it is checking a reference clip while processing its frames. Acknowledge the latest answer and carry unanswered questions forward. An explicitly deferred decision can stay open in the draft. Show Draft Brief now below the ready reply.
+
+The Studio AI Playbook supplies editable creative preferences for Studio Brief conversations. Its starter reflects the Studio’s production specialities. Ask Brisk offers a practical creative suggestion when the material supports one, asks one question at a time and keeps status questions separate from draft material. Client preview uses the starter guidance. Sources: Tom’s Filmmaker Playbook discussion and the [Ask Brisk roadmap ticket](https://app.notion.com/p/3ecabf184ca980f3ab15fa49f4cfd9f5).
+
+Footage sources and voiceover preferences use the same two-column choice cards. Footage supports multiple selections with checkboxes. Voiceover uses one radio selection and shows the sound options when Yes is selected.
+
+Purpose and audience use the same full-width picker with plain option labels, a custom option and an editable wording field. Purpose presets display their short names in the menu and their full wording in the field.
+
+The project Brief has Undo and Redo beside Share on every form step and Summary. Both restore answer values and suggestion status, and return to the affected step when necessary. Consecutive typing in one field is one edit. History lasts while the Brief is open, and a fresh edit clears Redo. Sending, approval and negotiated delivery agreements use their existing controls.
+
+During guided draft review, a step with multiple confirmable suggestions shows a secondary **Confirm all suggestions** button beside its heading. When all questions on the step are answered, confirmation advances through the existing guided flow.
+
+
 ## Brief always visible - approved 13 November 2026
 
 Tom deferred Make private. Keep the existing `BriefPage`, `ProjectStageHeader` and `StageShareControl` composition; remove the privacy-only overflow and badge. The Share panel still says Clients with project access and copies a link without changing access. Both Client roles can open the Brief even if earlier mock storage marked it private. No new primitive, CSS, icons or layout redesign. Internal notes, project access, separate Save/Send and exact approval remain protected. This supersedes the earlier default-visible/private-toggle decision. The separately approved mock Preview is now READY at `https://brisk-prototype-8dmii8nne-brisk1.vercel.app`, with backend disabled; hosted database rules remain unchanged. Tom approved this published always-visible Brief preview in the main build chat on 13 November 2026. This sign-off covers this change, not the remaining app or connected backend.
@@ -318,6 +358,10 @@ Source: Tom asked to simplify the wordy deadline overview. Reuse the same `Proje
 
 Desktop verification confirmed the compact overview, retained stage/timing/history content, own-proposal editor and Cancel, and Change date opening the current agreed calendar date. Evidence: [compact timing overview](../audits/brief-calendar-2026-11-04/compact-timing-overview.png). Visual sign-off remains Tom's.
 
+### Deliverables editor — 27 November 2026
+
+Tom’s approved desktop mockup places the Deliverables heading directly above a rounded table. Use sentence-case semibold column headings, a pale grey header and light cell dividers. Show “Main video” as the row name and “Set date” for an editable empty date. Give the captions control room to display “Baked in captions”. Place the secondary Add version action below the table and use the shared Brief footer for navigation.
+
 ### Calendar-first deadline selection in Deliverables - approved 4 November 2026
 
 Source: Tom approved removing the separate Deadline question and combining final delivery with Deliverables. This supersedes the separate Deadline step and the overview-first date entry described below. Reuse `BriefDeliverablesSection`, `BriskDatePicker` and the shared `ProjectDeadlineDialog`; no new primitive or backend.
@@ -409,6 +453,10 @@ Tom requested switching the current Brief between roles without restarting the s
 This is a prototype viewing affordance, not an access grant or a change to production permissions. Without the explicit preview scope, ordinary membership, invitation, paused-access and workspace checks remain. Navigating to another project does not transfer the scope. Reloading or changing/resetting the scenario clears the in-memory preview; click the role again to preview. All pages remains navigation-only. Reuse the existing Test mode controls and selected state without introducing another switcher.
 
 Verification: TypeScript and diff checks passed; the Fluff Ball Brief route returned HTTP 200. Source review covered explicit activation even when the same role is selected again, workspace/Client/project matching, existing invitation checks outside preview and absence of saved-access mutations. Browser interaction verification remains unavailable because this session exposes no browser-control tool. No automated tests, build, dependencies, backend, staging, commit or deployment was performed.
+
+### Brief question footer — 26 November 2026
+
+The Brief question footer pairs Back with primary Next and retains the numbered step tracker. The final question labels its action Review Brief. Intake uses its composer actions and the numbered tracker. Summary is where clients and Studio staff find the existing role-specific Send and Approve controls. The project header contains Share.
 
 ### Brief sharing and persistent decisions pilot - approved 3 November 2026
 
@@ -945,3 +993,23 @@ On 5 November 2026 Tom approved an always-visible quiet pencil immediately after
 ### Edit version release - approved 6 November 2026
 
 Tom approved the frontend audit correction for Edit and Animation. In the review footer, confirming **Send to Client** as Studio Admin or Studio Staff releases only the selected file version. Uploading, replacing a file, copying a link, sending to Studio and cancelling the confirmation grant no Client visibility. A replacement requires a new release. Both Client access levels can review and approve a released version on a permitted project. Reuse the existing Edit empty state before the first release. Desktop verification covered a private V2 alongside a released V1, a direct link to the private version and a replacement while a Client had the review open in another tab.
+
+### Synthetic live Brief test wiring - 20 November 2026
+
+Tom/Dot authorised a disabled, Studio-only count-then-generation entry for the fixed synthetic dogs Brief. `LiveBriefPanel` reuses the existing connected assistant section via extracted `BriefAssistantPanel`, the actual DS Button, and `AskBriskInsight`. The simulated panel's markup/appearance is preserved by the same composition. Three explicit controls are count, first-party availability read and generation; no automatic provider call or editor write. Existing role/source checks hide the entry for Clients/Freelancers. No CSS or DS primitive is added. DOM/interaction checks are local; desktop visual and hosted acceptance remain with Dot after reviewed publication.
+
+## Brief Description editing with AI, 27 November 2026
+
+In the connected Brief editor, Edit with Brisk opens the shared actions popover for the selection or the whole description. The original stays visible during review. Use this version applies a single undoable edit.
+
+Drafted answers appear directly in the project Brief. Next keeps the answers as written. Summary flags missing details and Approve Brief signs off the whole brief.
+
+Edit with Brisk groups the tone choices below a header with a quiet back arrow. The compact custom prompt contains its send button on both menu levels.
+
+Video type cards in the project Brief toggle on or off with a click, Enter or Space. A checkmark indicates a selected type. Up to two types may be selected.
+
+On 27 November 2026, Tom requested removing the “Optional” and “Still needed” labels throughout the Brief. Field requirements and Summary checks continue to apply.
+
+On 27 November 2026, Tom requested consistent selection marks on Footage and voiceover. Footage sources, filming follow-ups and voiceover preferences use the Brief Video type card styling and trailing checkmark. Footage sources allow multiple selections and voiceover allows one.
+
+On 27 November 2026, Tom approved showing the Brief purpose as an editable sentence with a pencil and its preset picker inside the editor. Audience selections use editable chips and a searchable Add audience picker that accepts custom wording.

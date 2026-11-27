@@ -1,0 +1,17 @@
+-- Only after Dot's successful count and exact receipt readback. No provider call here.
+begin;
+set local lock_timeout='5s';
+set local statement_timeout='15s';
+do $$ declare n integer; begin
+ update brisk_private.project_status_ai_allowance set generation_enabled=true
+ where id=1 and project_id='d31eaa64-c2e8-4002-bd9c-8d16ee1bb415' and expected_project_revision=13 and brief_revision_id='95ac11f1-5a34-4666-89de-c487ad74ba7c' and payload_sha256='39d4760adda672b2835148ee29b3019b554476186f4a5a44fbf9bf2215f38bce' and input_sha256='17bd792ee9eb49358034ce893f09c39bf6b2b6c367dd62fdb6baa4da6b0dddf3'
+ and disabled_at is null and count_enabled and not generation_enabled
+ and count_claim_id='__CLAIM_ID__' and counted_input_tokens=__INPUT_TOKENS__
+ and counted_input_tokens between 1 and 1024 and count_proof ~ '^[a-f0-9]{64}$'
+ and count_recorded_at is not null and count_started_at>clock_timestamp()-interval '15 minutes'
+ and contract_verified_at<=clock_timestamp() and expires_at>clock_timestamp()
+ and expires_at<=contract_verified_at+interval '1 hour' and generation_started_at is null;
+ get diagnostics n=row_count;
+ if n<>1 then raise exception 'Fresh verified count unavailable' using errcode='PT409'; end if;
+end $$;
+commit;

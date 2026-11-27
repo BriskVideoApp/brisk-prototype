@@ -3,11 +3,11 @@
 import { bearerSessionPort, createHttpTestApi } from "./http-test-api";
 import { testConnectionReady, testStudioId, type TestConnectionConfig } from "./connected-test-workflow";
 import { createCountReceiptCodec, createLiveBriefPreflight, createResponsesTransport, liveBriefPin,
-  type CountReceipt, type SignedCountReceipt, type VerifiedProviderContract } from "./live-brief-preflight";
+  type LiveTrial, type CountReceipt, type SignedCountReceipt, type VerifiedProviderContract } from "./live-brief-preflight";
 import type { BriefSnapshot } from "./brief-draft-boundary";
 import { hasEmptyBody } from "./test-empty-body";
 
-export type LiveBriefRuntime = { enabled: boolean; branch: string; contract: VerifiedProviderContract | null };
+export type LiveBriefRuntime = { trial?: LiveTrial; enabled: boolean; branch: string; contract: VerifiedProviderContract | null };
 const canonicalOrigin = "https://brisk-prototype-git-codex-unified-brisk-prototype-brisk1.vercel.app";
 const record = (v: unknown): Record<string, unknown> => {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Unconfirmed test result");
@@ -63,7 +63,8 @@ export function createLiveBriefApi(config: TestConnectionConfig, runtime: LiveBr
       if (reply.error) throw new Error("Unconfirmed allowance result");
       return reply.data;
     };
-    const workflow = createLiveBriefPreflight({ signal: request.signal, contract: runtime.contract,
+    const allowanceRpc = (name: string) => runtime.trial === "project-status" ? name.replace("brief_ai", "project_status_ai") : name;
+    const workflow = createLiveBriefPreflight({ trial: runtime.trial, signal: request.signal, contract: runtime.contract,
       deployment: { enabled: runtime.enabled, environment: config.runtimeEnvironment, origin: url.origin,
         supabaseRef: "ujfxeoyfpobxvvhdxqnu", branch: runtime.branch },
       async readVerifiedBrief(signal) {
@@ -84,17 +85,17 @@ export function createLiveBriefApi(config: TestConnectionConfig, runtime: LiveBr
         const envelope = await read.json() as { data: BriefSnapshot }; signal.throwIfAborted();
         return { actorId: user.id, role: string(member.access_level), snapshot: envelope.data };
       },
-      reserveCount: async (pin, signal) => claim(await rpc("reserve_brief_ai_count", parameters(pin), signal), "count"),
+      reserveCount: async (pin, signal) => claim(await rpc(allowanceRpc("reserve_brief_ai_count"), parameters(pin), signal), "count"),
       async recordCount(pin, signed, signal) {
-        const raw = record(await rpc("record_brief_ai_count", { ...parameters(pin), p_count_claim_id: signed.receipt.claimId,
+        const raw = record(await rpc(allowanceRpc("record_brief_ai_count"), { ...parameters(pin), p_count_claim_id: signed.receipt.claimId,
           p_input_tokens: signed.receipt.inputTokens, p_count_proof: signed.proof }, signal));
         return raw.recorded === true;
       },
-      readCount: async (pin, signal) => signedReceipt(await rpc("read_brief_ai_count", parameters(pin), signal)),
-      reserveGeneration: async (pin, signed, signal) => claim(await rpc("reserve_brief_ai_generation", {
+      readCount: async (pin, signal) => signedReceipt(await rpc(allowanceRpc("read_brief_ai_count"), parameters(pin), signal)),
+      reserveGeneration: async (pin, signed, signal) => claim(await rpc(allowanceRpc("reserve_brief_ai_generation"), {
         ...parameters(pin), p_count_claim_id: signed.receipt.claimId, p_count_proof: signed.proof }, signal), "generation"),
       receiptCodec: createCountReceiptCodec(dependencies.getServerKey),
-      sendOnce: createResponsesTransport(dependencies.fetcher ?? fetch, () => `Bearer ${dependencies.getServerKey()}`),
+      sendOnce: createResponsesTransport(dependencies.fetcher ?? fetch, () => `Bearer ${dependencies.getServerKey()}`, runtime.trial),
     });
     const result = await (action === "count" ? workflow.count() : action === "generation" ? workflow.generate() : workflow.status());
     return response(result.ok ? 200 : result.code === "input_limit" ? 422
@@ -105,8 +106,9 @@ export function createLiveBriefApi(config: TestConnectionConfig, runtime: LiveBr
 /** Reads only non-secret configuration. No validity/balance probe or key lookup. */
 export function liveBriefRuntime(): LiveBriefRuntime {
   const enabled = process.env.BRISK_TEST_LIVE_AI === "enabled";
-  const reviewed = process.env.BRISK_TEST_LIVE_AI_CONTRACT === "luna-count-v1";
-  return { enabled, branch: process.env.VERCEL_GIT_COMMIT_REF ?? "", contract: enabled && reviewed ? {
+  const contractName = process.env.BRISK_TEST_LIVE_AI_CONTRACT;
+  const reviewed = contractName === "luna-count-v1" || contractName === "luna-status-v1";
+  return { enabled, trial: contractName === "luna-status-v1" ? "project-status" : "brief", branch: process.env.VERCEL_GIT_COMMIT_REF ?? "", contract: enabled && reviewed ? {
     model: "gpt-6-luna", verifiedAt: process.env.BRISK_TEST_LIVE_AI_VERIFIED_AT ?? "",
     expiresAt: process.env.BRISK_TEST_LIVE_AI_EXPIRES_AT ?? "",
     inputNanoUsdPerToken: 125, outputNanoUsdPerToken: 500, countCostNanoUsd: 0,

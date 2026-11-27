@@ -120,7 +120,7 @@ export function AddClientDialog({
   showDuplicateOnOpen?: boolean;
 }) {
   const { clients, createClient } = useClients();
-  const [form, setForm] = useState<NewClientInput>({ name: initialName, website: "" });
+  const [form, setForm] = useState<NewClientInput>({ name: initialName });
   const [duplicate, setDuplicate] = useState<Client | null>(showDuplicateOnOpen ? findDuplicateClient({ name: initialName }, clients) : null);
 
   const [emailError, setEmailError] = useState(false);
@@ -148,7 +148,6 @@ export function AddClientDialog({
   return (
     <ClientModal
       title="Add Client"
-      description="Start with a name. Brisk creates the private Client portal automatically."
       onClose={onClose}
       footer={(
         <>
@@ -158,18 +157,7 @@ export function AddClientDialog({
       )}
     >
       <div className="client-form-grid">
-        <Input wrapperClassName="is-wide" label="Client name" labelSuffix="Required" autoFocus value={form.name} onChange={(event) => update("name", event.target.value)} />
-        <Input label="Website" labelSuffix="Optional" value={form.website ?? ""} placeholder="example.org" onChange={(event) => update("website", event.target.value)} />
-        <label className="client-field">
-          <span className="label-m-semibold">Logo <small className="label-xs">Optional</small></span>
-          <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (!file) return;
-            const reader = new FileReader();
-            reader.addEventListener("load", () => update("logoUrl", typeof reader.result === "string" ? reader.result : null));
-            reader.readAsDataURL(file);
-          }} />
-        </label>
+        <Input wrapperClassName="is-wide" label="Client name" required autoFocus value={form.name} onChange={(event) => update("name", event.target.value)} />
         <Input label="Primary contact name" labelSuffix="Optional" value={form.primaryContactName ?? ""} onChange={(event) => update("primaryContactName", event.target.value)} />
         <Input label="Primary contact email" error={emailError} hint={emailError ? "Enter a valid email address." : undefined} labelSuffix="Optional" type="email" value={form.primaryContactEmail ?? ""} onChange={(event) => update("primaryContactEmail", event.target.value)} />
       </div>

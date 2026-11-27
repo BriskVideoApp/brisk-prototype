@@ -249,3 +249,36 @@ source "$repo_root/scripts/test-brief-privacy-concurrency.sh"
 # Privacy is deferred; retain historical 008 evidence before checking the current rule.
 docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/migrations/202611130009_brief_always_visible.sql"
 docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/tests/brief_always_visible_test.sql"
+
+# 016 depends on the foundation only. The separate AI experiments stay out of this fixture.
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/migrations/202611230016_internal_project_chat.sql"
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/tests/internal_project_chat_test.sql"
+echo "Internal project chat acceptance passed"
+
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/migrations/202611230017_internal_cut_review.sql"
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/tests/internal_cut_review_test.sql"
+echo "Internal cut review acceptance passed"
+
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/migrations/202611250019_shade_project_folders.sql"
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/tests/shade_project_folders_test.sql"
+echo "Shade project folder binding acceptance passed"
+
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/migrations/20261125054827_google_studio_onboarding.sql"
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/tests/google_studio_onboarding_test.sql"
+echo "Google Studio onboarding acceptance passed"
+
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/migrations/20261126010642_studio_onboarding_owner_name.sql"
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/tests/studio_onboarding_owner_name_test.sql"
+echo "Studio onboarding owner name acceptance passed"
+
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/migrations/20261126013405_complete_studio_onboarding.sql"
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/tests/complete_studio_onboarding_test.sql"
+echo "Complete Studio onboarding acceptance passed"
+
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/migrations/20261126025751_ask_brisk_preview_budget.sql"
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/tests/brief_ai_draft_reservation_test.sql"
+echo "Ask Brisk draft reservation acceptance passed"
+
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/migrations/202611270001_studio_references.sql"
+docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/supabase/tests/studio_references_test.sql"
+echo "Shared Studio references acceptance passed"

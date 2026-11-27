@@ -9,8 +9,8 @@ type Count = { inputTokens: number; payloadSha256: string; expiresAt: string };
 type Answer = Extract<LiveBriefResult, { phase: "generation" }>;
 /** Two explicit transmissions only. Availability checks are first-party reads.
  * Durable server claims, not component state, enforce the cross-replica caps. */
-export function LiveBriefPanel({ project, run, disabled }: {
-  project: ConnectedProject; run: NonNullable<ConnectedWorkflow["liveBrief"]>; disabled: boolean;
+export function LiveBriefPanel({ project, run, disabled, trial = "brief" }: {
+  trial?: "brief" | "project-status"; project: ConnectedProject; run: NonNullable<ConnectedWorkflow["liveBrief"]>; disabled: boolean;
 }) {
   const [count, setCount] = useState<Count | null>(null);
   const [answer, setAnswer] = useState<Answer | null>(null);
@@ -55,7 +55,7 @@ export function LiveBriefPanel({ project, run, disabled }: {
     } finally { if (active.current === controller) { active.current = null; setBusy(false); } }
   }
   return <BriefAssistantPanel label="Live synthetic Brief test" title="Brisk · Single live test"
-    description="One fixed synthetic Brief, one free input count and one separate answer. No changes to your Brief. Maximum model spend: US$0.01.">
+    description={trial === "project-status" ? "A fixed synthetic scenario: approved Brief v1, saved unapproved v2 and an unreleased 30-second cut. These are evaluation fixtures, not this project’s current records. One free count and one answer, maximum US$0.01." : "One fixed synthetic Brief, one free input count and one separate answer. No changes to your Brief. Maximum model spend: US$0.01."}>
     <p className="paragraph-s">Provider abuse-monitoring retention may apply for up to 30 days, subject to exceptions. Responses are not stored by this app.</p>
     <Button size="S" variant="secondary" disabled={disabled || busy || countUsed} onClick={() => void invoke("count")}>Count fixed test input</Button>
     <Button size="S" variant="secondary" disabled={disabled || busy || generationUsed} onClick={() => void invoke("status")}>Check generation availability</Button>
@@ -63,9 +63,9 @@ export function LiveBriefPanel({ project, run, disabled }: {
     <Button size="S" variant="secondary" disabled={disabled || busy || generationUsed || !generationReady || !count || Date.parse(count.expiresAt) <= Date.now()}
       onClick={() => void invoke("generation")}>Generate one test answer</Button>
     {!disabled && message ? <p className="paragraph-s" role="status">{message}</p> : null}
-    {!disabled && answer ? <AskBriskInsight eyebrow="Brisk · Single live test" title="What is the saved Brief, and what should I review next?">
+    {!disabled && answer ? <AskBriskInsight eyebrow="Brisk · Single live test" title={trial === "project-status" ? "Where is this project up to, and what should I do next?" : "What is the saved Brief, and what should I review next?"}>
       <p className="paragraph-s">{answer.text}</p>
-      <p className="label-xs-semibold">Source: Saved Brief revision {answer.source.revision} ({answer.source.briefRevisionId}). Saved timestamp unavailable.</p>
+      <p className="label-xs-semibold">{answer.scenario === "synthetic-status-v1" ? "Sources: synthetic-status-v1 fixtures brief-v1, approval-v1, brief-v2, handoff-v1, deliverable-v2 and simulated cut-v1. This is not the hosted project’s current state. Brief save timestamps unavailable." : `Source: Saved Brief revision ${answer.source.revision} (${answer.source.briefRevisionId}). Saved timestamp unavailable.`}</p>
     </AskBriskInsight> : null}
   </BriefAssistantPanel>;
 }

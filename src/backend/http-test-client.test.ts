@@ -1,10 +1,14 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from "vitest";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { connectedHttpWorkflow, httpBrowserSessionPort } from "./http-test-client";
 import { createHttpTestApi } from "./http-test-api";
 import { testClientId, testStudioId } from "./connected-test-workflow";
 import { fixtureBrief, fixtureContext, fixtureProjectId, fixtureRevisionId, fixtureSnapshot, fixtureTemplateId } from "./connected-test-fixtures";
 import type { TestSdkClient } from "./test-session";
+
+afterEach(() => vi.useRealTimers());
 
 const origin = "https://synthetic-test.example.test";
 const config = { enabled: "true", url: "https://ujfxeoyfpobxvvhdxqnu.supabase.co", publishableKey: "sb_publishable_synthetic",
@@ -14,7 +18,7 @@ type Role = "studio" | "client" | "freelancer";
 
 /** Two independent browser sessions, the real HTTP handler and synthetic DB
  * replies. This proves transport/session behaviour, not hosted RLS or Auth. */
-function harness() {
+function harness(conflictCode = "40001") {
   let stored = fixtureBrief();
   let sequence = 2;
   const roles = new Map<string, Role>();
@@ -38,7 +42,7 @@ function harness() {
     if (receipts.has(key)) return { data: receipts.get(key), error: null };
     if (command === "save_brief_draft") {
       if (parameters.p_expected_project_revision !== stored.project_revision
-        || parameters.p_expected_brief_revision_id !== stored.brief.revision_id) return { data: null, error: { code: "40001" } };
+        || parameters.p_expected_brief_revision_id !== stored.brief.revision_id) return { data: null, error: { code: conflictCode } };
       stored = { ...stored, project_revision: stored.project_revision + 1, brief: { ...stored.brief,
         revision_id: `60000000-0000-0000-0000-${String(++sequence).padStart(12, "0")}`,
         revision_number: stored.brief.revision_number + 1,
@@ -83,7 +87,7 @@ function harness() {
       identity = "another-user"; changed("SIGNED_IN", { user: { id: identity } });
     }, revoke() { revoked.add(user); }, restore() { revoked.delete(user); } };
   }
-  return { browser, fetcher, writes, read: () => structuredClone(stored) };
+  return { api, browser, fetcher, writes, read: () => structuredClone(stored) };
 }
 
 describe("browser HTTP test workflow", () => {
@@ -106,8 +110,8 @@ describe("browser HTTP test workflow", () => {
     }
   });
 
-  it("lets two users reopen the same saved Brief and rejects an out-of-date save", async () => {
-    const h = harness(); const staff = h.browser("staff"); const client = h.browser("client", "client");
+  it.each(["40001", "PT409"])("lets two users reopen the same saved Brief and rejects an out-of-date save (%s)", async conflictCode => {
+    const h = harness(conflictCode); const staff = h.browser("staff"); const client = h.browser("client", "client");
     await staff.workflow.signIn("staff@example.test", "synthetic");
     const a = await staff.workflow.open(fixtureProjectId);
     const b = await client.workflow.signInProject("client@example.test", "synthetic", fixtureProjectId);
@@ -120,6 +124,54 @@ describe("browser HTTP test workflow", () => {
     expect(latest.brief.brief?.content.logline).toBe("Staff's saved work");
     await client.workflow.save(latest, clientDraft);
     expect((await staff.workflow.open(fixtureProjectId)).brief.brief?.content.logline).toBe(clientDraft.logline);
+  });
+
+  it("returns a PT409 conflict through loopback HTTP with the original draft preserved", async () => {
+    const h = harness("PT409");
+    // Real local HTTP transport and application handler, synthetic SQL port.
+    // This is not a PostgREST integration test and never contacts a provider.
+    const server = createServer((incoming, outgoing) => {
+      void (async () => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of incoming) chunks.push(Buffer.from(chunk));
+        const headers = new Headers();
+        for (const [key, value] of Object.entries(incoming.headers)) if (typeof value === "string") headers.set(key, value);
+        const request = new Request(origin + incoming.url, { method: incoming.method, headers,
+          ...(incoming.method === "GET" ? {} : { body: Buffer.concat(chunks).toString() }) });
+        const reply = await h.api(request, fixtureProjectId);
+        outgoing.writeHead(reply.status, Object.fromEntries(reply.headers));
+        outgoing.end(await reply.text());
+      })().catch(() => { outgoing.writeHead(500); outgoing.end(); });
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Missing loopback listener");
+      const statuses: number[] = [];
+      h.fetcher.mockImplementation(async (input, init) => {
+        const url = new URL(String(input));
+        if (url.origin !== origin) throw new Error("Unexpected synthetic origin");
+        const reply = await fetch(`http://127.0.0.1:${address.port}${url.pathname}`, { ...init,
+          signal: AbortSignal.any([AbortSignal.timeout(3000), ...(init?.signal ? [init.signal] : [])]) });
+        if (init?.method === "PUT") statuses.push(reply.status);
+        return reply;
+      });
+      const a = h.browser("staff-a"), b = h.browser("staff-b");
+      await a.workflow.signIn("staff-a@example.test", "synthetic");
+      await b.workflow.signIn("staff-b@example.test", "synthetic");
+      const baseA = await a.workflow.open(fixtureProjectId), baseB = await b.workflow.open(fixtureProjectId);
+      const draftA = { ...baseA.brief.brief!.content, logline: "Loopback winner" };
+      const draftB = { ...baseB.brief.brief!.content, logline: "Loopback unsaved" };
+      await a.workflow.save(baseA, draftA);
+      await expect(b.workflow.save(baseB, draftB)).rejects.toMatchObject({ code: "40001" });
+      expect(statuses).toEqual([200, 409]);
+      expect(h.writes).toHaveLength(1);
+      expect(draftB.logline).toBe("Loopback unsaved");
+      expect((await b.workflow.open(fixtureProjectId)).brief.brief?.content.logline).toBe("Loopback winner");
+    } finally {
+      const closed = once(server, "close"); server.close(); server.closeAllConnections(); await closed;
+    }
   });
 
   it.each(["POST", "PUT"])("retries %s with exactly the same body/key after a lost response, with one write", async method => {
@@ -137,7 +189,58 @@ describe("browser HTTP test workflow", () => {
     draft.logline = "Changed after request";
     await (method === "POST" ? b.workflow.retryCreate() : b.workflow.retrySave());
     const calls = h.fetcher.mock.calls.filter(([, init]) => init?.method === method);
-    expect(calls).toHaveLength(2); expect(calls[0]).toEqual(calls[1]); expect(h.writes).toHaveLength(1);
+    expect(calls).toHaveLength(2); // Cancellation signals are per attempt; URL and wire payload must be identical.
+    expect(calls.map(([url, init]) => { const { signal: _signal, ...wire } = init!; return [url, wire]; })[0])
+      .toEqual(calls.map(([url, init]) => { const { signal: _signal, ...wire } = init!; return [url, wire]; })[1]); expect(h.writes).toHaveLength(1);
+  });
+
+  it.each(["headers", "body"])("times out stalled response %s and retries the original save only", async stalled => {
+    const h = harness(); const b = h.browser("staff");
+    await b.workflow.signIn("staff@example.test", "synthetic");
+    const project = await b.workflow.open(fixtureProjectId);
+    const original = h.fetcher.getMockImplementation()!;
+    let release!: (response: Response) => void;
+    let lost: Response | undefined;
+    h.fetcher.mockImplementationOnce(async (input, init) => {
+      lost = await original(input, init);
+      if (stalled === "headers") return new Promise<Response>(resolve => { release = resolve; });
+      return new Response(new ReadableStream({ start() {} }), { status: 200 });
+    });
+    vi.useFakeTimers();
+    const draft = structuredClone(project.brief.brief!.content); draft.logline = "Preserved timeout draft";
+    const checked = expect(b.workflow.save(project, draft)).rejects.toMatchObject({ code: "NETWORK" });
+    await vi.advanceTimersByTimeAsync(30_001); await checked;
+    const put = h.fetcher.mock.calls.find(([, init]) => init?.method === "PUT")!;
+    expect(put[1]?.signal?.aborted).toBe(true);
+    expect(h.writes).toHaveLength(1);
+    draft.logline = "Must not replace the original retry";
+    await b.workflow.retrySave();
+    const puts = h.fetcher.mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(puts).toHaveLength(2);
+    expect(puts[1][1]?.body).toBe(puts[0][1]?.body);
+    expect(puts[1][1]?.headers).toEqual(puts[0][1]?.headers);
+    expect(h.writes).toHaveLength(1);
+    if (stalled === "headers") { release(lost!); await Promise.resolve(); }
+    expect(h.read().brief.content.logline).toBe("Preserved timeout draft");
+    b.workflow.dispose();
+  });
+
+  it("does not submit a late save when token lookup outlives the request deadline", async () => {
+    const h = harness(); const b = h.browser("staff");
+    await b.workflow.signIn("staff@example.test", "synthetic");
+    const project = await b.workflow.open(fixtureProjectId);
+    type SessionReply = Awaited<ReturnType<TestSdkClient["auth"]["getSession"]>>;
+    let resolve!: (value: SessionReply) => void;
+    vi.mocked(b.client.auth.getSession).mockReturnValueOnce(new Promise<SessionReply>(done => { resolve = done; }));
+    vi.useFakeTimers();
+    const checked = expect(b.workflow.save(project, project.brief.brief!.content)).rejects.toMatchObject({ code: "NETWORK" });
+    await vi.advanceTimersByTimeAsync(30_001); await checked;
+    resolve({ data: { session: { user: { id: "staff" }, access_token: "staff" } }, error: null } as SessionReply);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.fetcher.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(0);
+    expect(h.writes).toHaveLength(0);
+    await b.workflow.retrySave(); expect(h.writes).toHaveLength(1);
+    b.workflow.dispose();
   });
 
   it("preserves an uncertain save through post-write authority failure and explicit revalidation", async () => {
@@ -156,7 +259,9 @@ describe("browser HTTP test workflow", () => {
     expect(h.fetcher).toHaveBeenCalledTimes(count);
     await b.workflow.revalidateAccess(); await b.workflow.retrySave();
     expect(h.writes).toHaveLength(1);
-    const calls = h.fetcher.mock.calls.filter(([, init]) => init?.method === "PUT"); expect(calls[0]).toEqual(calls[1]);
+    const calls = h.fetcher.mock.calls.filter(([, init]) => init?.method === "PUT"); // Cancellation signals are per attempt; URL and wire payload must be identical.
+    expect(calls.map(([url, init]) => { const { signal: _signal, ...wire } = init!; return [url, wire]; })[0])
+      .toEqual(calls.map(([url, init]) => { const { signal: _signal, ...wire } = init!; return [url, wire]; })[1]);
   });
 
   it("keeps the original save after malformed HTTP success, with no SDK fallback", async () => {

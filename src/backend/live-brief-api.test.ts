@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { statusTrialInputHash, statusTrialPayloadHash, type LiveTrial } from "./live-brief-preflight";
 import { afterEach, expect, it, vi } from "vitest";
 import { IncomingMessage } from "node:http";
 import { Socket } from "node:net";
@@ -18,12 +19,14 @@ const nonce = "00000000-0000-0000-0000-000000000002";
 const config = { enabled: "true", deploymentMode: "public-synthetic-test", publicTestOrigin: origin, runtimeEnvironment: "preview",
   liveBriefAi: "enabled", url: "https://ujfxeoyfpobxvvhdxqnu.supabase.co", publishableKey: "sb_publishable_fixture" };
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.useRealTimers(); });
-function fixture(role = "studio_admin") {
+function fixture(role = "studio_admin", trial: LiveTrial = "brief") {
+  const payloadHash = trial === "project-status" ? statusTrialPayloadHash : liveBriefPayloadHash;
+  const inputHash = trial === "project-status" ? statusTrialInputHash : liveBriefInputHash;
   const contract: VerifiedProviderContract = { model: "gpt-6-luna", verifiedAt: new Date(Date.now()-1000).toISOString(),
     expiresAt: new Date(Date.now()+3600000).toISOString(), inputNanoUsdPerToken: 125, outputNanoUsdPerToken: 500, countCostNanoUsd: 0,
     outputCapIncludesReasoning: true, allModelUsageCovered: true, equivalentCountInputVerified: true,
     requestParametersSupported: true, storeFalseSupported: true, abuseMonitoringDays: 30 };
-  const runtime = { enabled: true, branch: "codex/backend-foundation", contract: contract as VerifiedProviderContract | null };
+  const runtime = { trial, enabled: true, branch: "codex/backend-foundation", contract: contract as VerifiedProviderContract | null };
   const stored = { ...fixtureBrief(), project_id: liveBriefPin.projectId, project_revision: 13 };
   stored.brief = { ...stored.brief, revision_id: liveBriefPin.briefRevisionId, revision_number: 10,
     content: { ...stored.brief.content, logline: liveBriefPin.logline } };
@@ -33,6 +36,10 @@ function fixture(role = "studio_admin") {
   const port: TestSessionPort = { getUser: async () => ({ id: actorId }), onIdentityChange: () => () => {},
     async rpc(name, args) {
       calls.push({ name, args });
+      if (trial === "project-status" && /^(reserve|record|read)_.*_ai_/.test(name)) {
+        if (!name.includes("project_status_ai")) throw new Error("Wrong allowance family");
+        name = name.replace("project_status_ai", "brief_ai");
+      }
       if (name === "read_session_access") return { error: null, data: { user_id: actorId, studio_memberships: [{ studio_id: testStudioId, access_level: role }] } };
       if (name === "read_project_access") return { error: null, data: { user_id: actorId, project_id: liveBriefPin.projectId,
         studio_id: testStudioId, client_company_id: testClientId, side: role.startsWith("client") ? "client" : role === "studio_freelancer" ? "freelancer" : "studio" } };
@@ -43,13 +50,13 @@ function fixture(role = "studio_admin") {
       if (name === "reserve_brief_ai_count") {
         const claimed = !state.countStarted; if (claimed) state.countStarted = new Date().toISOString();
         return { error: null, data: { claimed, phase: "count", actor_id: actorId, claim_id: nonce, count_started_at: state.countStarted,
-          payload_sha256: liveBriefPayloadHash, input_sha256: liveBriefInputHash, reserved_nano_usd: 0 } };
+          payload_sha256: payloadHash, input_sha256: inputHash, reserved_nano_usd: 0 } };
       }
       if (name === "record_brief_ai_count") {
         const recorded = state.receipt === null;
         if (recorded) state.receipt = { claim_id: nonce, count_started_at: state.countStarted, actor_id: actorId, project_id: liveBriefPin.projectId,
-          project_revision: 13, brief_revision_id: liveBriefPin.briefRevisionId, model: "gpt-6-luna", payload_sha256: liveBriefPayloadHash,
-          input_sha256: liveBriefInputHash, input_tokens: args.p_input_tokens, proof: args.p_count_proof };
+          project_revision: 13, brief_revision_id: liveBriefPin.briefRevisionId, model: "gpt-6-luna", payload_sha256: payloadHash,
+          input_sha256: inputHash, input_tokens: args.p_input_tokens, proof: args.p_count_proof };
         return { error: null, data: { recorded } };
       }
       if (name === "read_brief_ai_count") return { error: null, data: state.receipt && { ...state.receipt,
@@ -57,8 +64,8 @@ function fixture(role = "studio_admin") {
       if (name === "reserve_brief_ai_generation") {
         const claimed = state.generationEnabled && !state.generationStarted && !!state.receipt;
         if (claimed) state.generationStarted = true;
-        return { error: null, data: { claimed, phase: "generation", actor_id: actorId, payload_sha256: liveBriefPayloadHash,
-          input_sha256: liveBriefInputHash, reserved_nano_usd: 640000 } };
+        return { error: null, data: { claimed, phase: "generation", actor_id: actorId, payload_sha256: payloadHash,
+          input_sha256: inputHash, reserved_nano_usd: 640000 } };
       }
       throw new Error("Unexpected fixture RPC");
     } };
@@ -87,6 +94,13 @@ it("keeps the actual Next route disabled without configuration and without netwo
   vi.stubEnv("BRISK_TEST_LIVE_AI", "disabled"); const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher);
   const h = fixture(); const response = await POST(h.request("count"), { params: Promise.resolve({ projectId: liveBriefPin.projectId, action: "count" }) });
   expect(response.status).toBe(503); expect(fetcher).not.toHaveBeenCalled(); expect(liveBriefRuntime().contract).toBeNull();
+});
+it.each(["count", "generation", "status"])("an old disabled QA tab cannot authorise %s after activation", async action => {
+  const h = fixture();
+  const request = h.request(action); request.headers.delete("authorization");
+  const response = await h.api()(request, liveBriefPin.projectId, action);
+  expect(response.status).toBe(401);
+  expect(h.makePort).not.toHaveBeenCalled(); expect(h.getServerKey).not.toHaveBeenCalled(); expect(h.fetcher).not.toHaveBeenCalled();
 });
 it.each(["client_owner", "client_user", "studio_freelancer"])("does not resolve the key or claim/transmit for %s", async role => {
   const h = fixture(role); expect((await h.invoke("count")).ok).toBe(false);
@@ -151,14 +165,15 @@ it("accepts the real Next empty-POST adapter without any caller parameters", asy
   const request = NextRequestAdapter.fromNodeNextRequest(new NodeNextRequest(incoming), new AbortController().signal);
   expect(request.body).not.toBeNull(); expect((await h.api()(request, liveBriefPin.projectId, "count")).status).toBe(200);
 });
-it("routes only the four new names through the existing caller-scoped SDK, with no retries", async () => {
+it("routes both fixed trial RPC families through the existing caller-scoped SDK, with no retries", async () => {
   const fetcher = vi.fn<typeof fetch>(async () => Response.json({ claimed: false })); const port = bearerSessionPort(config, "synthetic-token", fetcher);
-  for (const name of ["reserve_brief_ai_count", "record_brief_ai_count", "read_brief_ai_count", "reserve_brief_ai_generation"]) {
+  for (const name of ["reserve_brief_ai_count", "record_brief_ai_count", "read_brief_ai_count", "reserve_brief_ai_generation",
+    "reserve_project_status_ai_count", "record_project_status_ai_count", "read_project_status_ai_count", "reserve_project_status_ai_generation"]) {
     await port.rpc(name, {}, new AbortController().signal);
     expect(String(fetcher.mock.lastCall![0])).toBe(`${config.url}/rest/v1/rpc/${name}`);
   }
-  expect(fetcher).toHaveBeenCalledTimes(4);
-  expect(() => port.rpc("not_an_allowed_command", {})).toThrow(); expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(fetcher).toHaveBeenCalledTimes(8);
+  expect(() => port.rpc("not_an_allowed_command", {})).toThrow(); expect(fetcher).toHaveBeenCalledTimes(8);
 });
 it("uses the signed-in browser workflow with empty POSTs, explicit status and no model parameters", async () => {
   const h = fixture(); const client = { schema: () => ({ rpc: (name: string, args: Record<string, unknown>) => h.port.rpc(name, args) }),
@@ -209,4 +224,22 @@ it("withholds an answer if the saved source changes while generation is in fligh
   const response = await h.invoke("generation"); expect(response.ok).toBe(false);
   expect((await response.json()).code).toBe("evidence_changed");
   expect(h.state.generationStarted).toBe(true); expect(h.fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("routes synthetic status attempts only to the new allowance and labels the response", async () => {
+  const h = fixture("studio_admin", "project-status");
+  expect((await h.invoke("count")).status).toBe(200);
+  expect(h.fetcher).toHaveBeenCalledOnce();
+  expect((await h.invoke("generation")).status).toBe(409);
+  h.state.generationEnabled = true;
+  const result = await h.invoke("generation"); expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ scenario: "synthetic-status-v1" });
+  expect(h.calls.filter(c => c.name.includes("_ai_")).every(c => c.name.includes("project_status_ai"))).toBe(true);
+  expect(h.fetcher).toHaveBeenCalledTimes(2);
+  expect((await h.invoke("generation")).status).toBe(409);
+});
+it("recognises only the explicitly selected status contract and leaves it disabled by default", () => {
+  vi.stubEnv("BRISK_TEST_LIVE_AI_CONTRACT", "luna-status-v1");
+  vi.stubEnv("BRISK_TEST_LIVE_AI", "disabled");
+  expect(liveBriefRuntime()).toMatchObject({ enabled: false, trial: "project-status", contract: null });
 });

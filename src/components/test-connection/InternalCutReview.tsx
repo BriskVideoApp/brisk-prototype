@@ -4,18 +4,18 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { Textarea } from "../../../Brisk DS/src/app/components/Textarea";
 import { TestSessionError } from "@/backend/test-session";
-import { internalCut, type InternalCutDraft, type InternalCutNote } from "@/backend/internal-cut-review";
-import type { ConnectedProject, ConnectedWorkflow } from "@/backend/connected-test-workflow";
+import type { InternalCutDraft, InternalCutNote } from "@/backend/internal-cut-review";
 import { BriefAssistantPanel } from "./BriefAssistantPanel";
 
-const timecode = (ms: number) => `0:${(ms / 1000).toFixed(3).padStart(6, "0")}`;
+const timecode = (ms: number) => `${Math.floor(ms / 60000)}:${((ms % 60000) / 1000).toFixed(3).padStart(6, "0")}`;
 
-export function InternalCutReview({ project, open, read, save, disabled }: {
-  project: ConnectedProject;
-  open: NonNullable<ConnectedWorkflow["openInternalCut"]>;
-  read: NonNullable<ConnectedWorkflow["readInternalCut"]>;
-  save: NonNullable<ConnectedWorkflow["saveInternalCutNote"]>;
+export function InternalCutReview({ open, read, save, disabled, durationMs, synthetic = false }: {
+  open: () => Promise<{ url: string; expiresAt: string }>;
+  read: () => Promise<InternalCutNote[]>;
+  save: (draft: InternalCutDraft) => Promise<void>;
   disabled: boolean;
+  durationMs: number;
+  synthetic?: boolean;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const busyRef = useRef(false);
@@ -40,7 +40,7 @@ export function InternalCutReview({ project, open, read, save, disabled }: {
   function currentPosition() {
     const player = video.current;
     if (!player || player.readyState < 1 || !Number.isFinite(player.currentTime)) return null;
-    return Math.min(internalCut.durationMs, Math.max(0, Math.round(player.currentTime * 1000)));
+    return Math.min(durationMs, Math.max(0, Math.round(player.currentTime * 1000)));
   }
 
   async function run(action: () => Promise<void>) {
@@ -54,8 +54,8 @@ export function InternalCutReview({ project, open, read, save, disabled }: {
     await run(async () => {
       setPlayback(null); setPosition(null); setNotes([]);
       try {
-        const source = await open(project);
-        const saved = await read(project);
+        const source = await open();
+        const saved = await read();
         if (Date.parse(source.expiresAt) <= Date.now()) throw new Error("Playback lease expired");
         setPlayback(source); setNotes(saved);
       } catch { setStatus("The Studio cut could not be opened. Check access and try again."); }
@@ -69,7 +69,7 @@ export function InternalCutReview({ project, open, read, save, disabled }: {
       || (!pending && (timeMs === null || !text.trim() || new TextEncoder().encode(text.trim()).length > 4000))) return;
     const draft = pending ?? { requestId: crypto.randomUUID(), timeMs: timeMs!, body: text.trim() };
     await run(async () => {
-      try { await save(project, draft); }
+      try { await save(draft); }
       catch (error) {
         const rejected = error instanceof TestSessionError && ["22023", "PT409"].includes(error.code);
         if (error instanceof TestSessionError && ["ACCESS_UNVERIFIED", "SESSION_CHANGED", "42501"].includes(error.code)) {
@@ -80,15 +80,15 @@ export function InternalCutReview({ project, open, read, save, disabled }: {
         return;
       }
       setText(""); setPending(null);
-      try { setNotes(await read(project)); setStatus("Studio note saved."); }
+      try { setNotes(await read()); setStatus("Studio note saved."); }
       catch { setNotes([]); setStatus("Note saved. Reopen the cut to load the latest notes."); }
     });
   }
 
-  return <BriefAssistantPanel label="Studio cut review" title="Studio cut review" description="One synthetic cut. Notes are visible to Studio Admin and Staff.">
+  return <BriefAssistantPanel label="Studio cut review" title="Studio cut review" description={synthetic ? "One synthetic cut. Notes are visible to Studio Admin and Staff." : "Notes are visible to Studio Admin and Staff."}>
     <Button size="S" variant="secondary" disabled={blocked} onClick={() => void openCut()}>{playback ? "Reopen cut" : "Open cut"}</Button>
     {playback && !disabled ? <>
-      <video ref={video} className="max-w-full" src={playback.url} controls playsInline preload="metadata" aria-label="Synthetic Studio cut"
+      <video ref={video} className="max-w-full" src={playback.url} controls playsInline preload="metadata" aria-label={synthetic ? "Synthetic Studio cut" : "Studio cut"}
         onLoadedMetadata={() => setPosition(currentPosition())} onTimeUpdate={() => setPosition(currentPosition())}
         onError={() => { setPlayback(null); setPosition(null); setNotes([]); setStatus("Playback could not load. Reopen the cut to try again."); }} />
       {notes.length ? <ul aria-label="Studio review notes">{notes.map(note => <li key={note.id}>

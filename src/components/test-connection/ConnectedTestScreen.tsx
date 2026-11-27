@@ -5,6 +5,7 @@ import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { Input } from "../../../Brisk DS/src/app/components/Input";
 import { Textarea } from "../../../Brisk DS/src/app/components/Textarea";
 import { StudioEntryCard } from "../studio-onboard/StudioEntryCard";
+import { StudioPasswordForm } from "../studio-onboard/StudioPasswordForm";
 import { BriefDeliverablesTable, isDeliverableRow } from "../brief/BriefPage";
 import { createTestClient, TestSessionError } from "@/backend/test-session";
 import { connectedHttpWorkflow } from "@/backend/http-test-client";
@@ -30,14 +31,15 @@ export function ConnectedTestScreen({ config, createWorkflow }: { config: TestCo
     if (!client) throw new Error("The test connection is unavailable.");
     return connectedHttpWorkflow(client, invalidate, config, () => location.origin);
   }), [config, createWorkflow]);
-  return <ConnectedTestWorkspace createWorkflow={ready ? factory : undefined} durableFakeAi={config.durableFakeAi === "enabled"} />;
+  return <ConnectedTestWorkspace createWorkflow={ready ? factory : undefined} durableFakeAi={config.durableFakeAi === "enabled"} liveBriefTrial={config.liveBriefTrial} />;
 }
 
 /** View shared with the local fixture runner. The live route always passes
  * through ConnectedTestScreen and the SDK's repeated sign-in gate. */
-export function ConnectedTestWorkspace({ createWorkflow, durableFakeAi = false, onLeaveGoogleSession }: {
+export function ConnectedTestWorkspace({ createWorkflow, durableFakeAi = false, liveBriefTrial = "brief", onLeaveGoogleSession }: {
   createWorkflow?: Factory;
   durableFakeAi?: boolean;
+  liveBriefTrial?: "brief" | "project-status";
   onLeaveGoogleSession?: () => void;
 }) {
   const [workflow, setWorkflow] = useState<ConnectedWorkflow | null>(null);
@@ -160,12 +162,9 @@ export function ConnectedTestWorkspace({ createWorkflow, durableFakeAi = false, 
     </StudioEntryCard> : !context && !project ? <StudioEntryCard key="sign-in" labelledBy="test-sign-in">
       <div className="studio-sign-in-intro"><div><h1 className="headings-m-bold" id="test-sign-in">Sign in to the test workspace</h1>
         <p className="paragraph-s">This is a publicly reachable test site. Use an existing synthetic account and synthetic content only.</p></div></div>
-      <form className="studio-email-sign-in" onSubmit={signIn}>
-        <Input label="Email" name="email" type="email" autoComplete="username" required disabled={busy} />
-        <Input label="Password" ref={passwordRef} type="password" autoComplete="current-password" required disabled={busy} />
+      <StudioPasswordForm busy={busy} onSubmit={signIn} passwordRef={passwordRef}>
         <Input label="Project ID (Client or assigned Freelancer)" name="sharedProjectId" hint="For an existing project Client or assigned Freelancer. Studio Admin/Staff leave this blank." disabled={busy} />
-        <Button size="M" type="submit" disabled={busy}>Sign in</Button>
-      </form>
+      </StudioPasswordForm>
       {message ? <p role="status" className="paragraph-s">{message}</p> : null}
     </StudioEntryCard> : !project && context ? <StudioEntryCard key="create" labelledBy="test-create">
       <div className="studio-sign-in-intro"><div><h1 className="headings-m-bold" id="test-create">Start a test project</h1>
@@ -218,7 +217,7 @@ export function ConnectedTestWorkspace({ createWorkflow, durableFakeAi = false, 
             project={project} ask={workflow.askSimulatedBrief} disabled={locked || dirty} durable={durableFakeAi} /> : null}
         {project.side === "studio" && project.id === "d31eaa64-c2e8-4002-bd9c-8d16ee1bb415" && workflow.liveBrief ?
           <LiveBriefPanel key={`live:${project.id}:${project.brief.projectRevision}:${project.brief.brief?.revisionId}`}
-            project={project} run={workflow.liveBrief} disabled={locked || dirty} /> : null}
+            project={project} run={workflow.liveBrief} disabled={locked || dirty} trial={liveBriefTrial} /> : null}
         {project.collaboration ? <section className="brief-section-panel" aria-labelledby="brief-working-actions">
           <h2 className="headings-s-bold" id="brief-working-actions">Send and approval</h2>
           <p className="paragraph-s">Save changes before sending or approving. Send hands responsibility to the other side; it does not make another draft.</p>
@@ -228,9 +227,12 @@ export function ConnectedTestWorkspace({ createWorkflow, durableFakeAi = false, 
           {pending === "action" ? <Button size="S" disabled={busy} onClick={() => void run(() => workflow.retryAction(), showProject, "action")}>Retry original Brief action</Button> : null}
         </section> : null}
         {project.side === "studio" && workflow.readInternalChat && workflow.sendInternalChat ?
-          <InternalProjectChat key={project.id} project={project} read={workflow.readInternalChat} send={workflow.sendInternalChat} disabled={locked} /> : null}
+          <InternalProjectChat key={project.id} synthetic disabled={locked}
+            read={() => workflow.readInternalChat!(project)} send={(requestId, body) => workflow.sendInternalChat!(project, requestId, body)} /> : null}
         {project.side === "studio" && project.id === internalCut.projectId && workflow.openInternalCut && workflow.readInternalCut && workflow.saveInternalCutNote ?
-          <InternalCutReview key={project.id} project={project} open={workflow.openInternalCut} read={workflow.readInternalCut} save={workflow.saveInternalCutNote} disabled={locked} /> : null}
+          <InternalCutReview key={project.id} synthetic durationMs={internalCut.durationMs} disabled={locked}
+            open={() => workflow.openInternalCut!(project)} read={() => workflow.readInternalCut!(project)}
+            save={draft => workflow.saveInternalCutNote!(project, draft)} /> : null}
         {message ? <p role="status" className="paragraph-s">{message}</p> : null}
       </div></div>
       <footer className="brief-step-footer"><div className="brief-step-footer-inner">

@@ -54,7 +54,7 @@ export function supabaseSessionPort(client: TestSdkClient): TestSessionPort {
     },
     rpc(command, parameters, signal) {
       const call = client.schema("brisk_test_api").rpc(command, parameters);
-      if (["send_internal_project_message", "read_internal_project_chat", "read_internal_cut_review", "add_internal_cut_note"].includes(command)) {
+      if (["send_internal_project_message", "read_internal_project_chat", "read_internal_cut_review", "add_internal_cut_note", "read_internal_review_pilot"].includes(command)) {
         call.retry(false);
         if (signal) call.abortSignal(signal);
       }
