@@ -1,3 +1,5 @@
+import type { BriefFollowUp } from "@/backend/ask-brisk-draft";
+
 export type BriefStepId =
   | "basics"
   | "videoType"
@@ -20,6 +22,42 @@ export const briefAudienceOptions = [
   "Investors",
   "Community",
   "General public",
+] as const;
+
+export const briefToneOptions = [
+  "Cinematic / Epic",
+  "Corporate / Professional",
+  "Emotional / Moving",
+  "Energetic",
+  "Funny",
+  "Informative",
+  "Inspirational",
+  "Playful",
+  "Powerful",
+  "Urgent",
+  "Something else",
+] as const;
+
+export const deliverablePlatformGroups = [
+  {
+    label: "Professional & internal",
+    options: ["Your website", "Training/Internal", "Event"],
+  },
+  {
+    label: "Social video",
+    options: [
+      "Facebook",
+      "YouTube (Main)",
+      "Instagram (Reels)",
+      "LinkedIn",
+      "X (Twitter)",
+      "TikTok",
+    ],
+  },
+  {
+    label: "Broadcasting & custom",
+    options: ["TV Commercials", "Custom/Other"],
+  },
 ] as const;
 
 export type BriefFieldId =
@@ -66,9 +104,10 @@ export type ChatMessage = {
   body: string;
   createdAt: string;
   attachments?: InputAttachment[];
+  pendingQuestions?: BriefFollowUp[];
   questionIndex?: number;
   questionTotal?: number;
-  tone?: "intro" | "question" | "drafting";
+  tone?: "intro" | "question" | "drafting" | "draft-ready";
 };
 
 export type InputAttachment = {
@@ -77,6 +116,49 @@ export type InputAttachment = {
   label: string;
   source: string;
 };
+
+export type ReferenceVideoCard = {
+  id: string;
+  title: string;
+  source: string;
+  duration: string;
+  tags: string[];
+};
+
+export function parseReferenceVideos(value: string): ReferenceVideoCard[] {
+  if (!value.trim()) {
+    return [];
+  }
+
+  try {
+    const parsedValue: unknown = JSON.parse(value);
+
+    if (!Array.isArray(parsedValue)) {
+      return [];
+    }
+
+    return parsedValue.filter(isReferenceVideoCard);
+  } catch {
+    return [];
+  }
+}
+
+function isReferenceVideoCard(value: unknown): value is ReferenceVideoCard {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  const maybeVideo = value as Partial<ReferenceVideoCard>;
+
+  return (
+    typeof maybeVideo.id === "string" &&
+    typeof maybeVideo.title === "string" &&
+    typeof maybeVideo.source === "string" &&
+    typeof maybeVideo.duration === "string" &&
+    Array.isArray(maybeVideo.tags) &&
+    maybeVideo.tags.every((tag) => typeof tag === "string")
+  );
+}
 
 export type Logline = {
   text: string;
@@ -345,7 +427,7 @@ export const initialBriefFields: BriefFields = {
     value: "",
     confidence: "missing",
     source: "missing",
-    required: true,
+    required: false,
   },
   brandKit: {
     id: "brandKit",

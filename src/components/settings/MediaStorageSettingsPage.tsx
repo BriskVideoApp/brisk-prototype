@@ -30,10 +30,8 @@ export function MediaStorageSettingsPage() {
   return (
     <main className="media-storage-settings-page">
       <div className="studio-setup-settings-panel">
-        <SettingsSummaryRow title="Where files are saved" headingAs="h2" action={<Button size="S" variant="secondary" onClick={() => { setDraftProvider(option.provider); setSaved(false); }}>Change storage</Button>}>
-          <strong className="label-m-semibold">{option.label}</strong>
+        <SettingsSummaryRow title={<strong className="label-m-semibold">{option.label}</strong>} headingAs="h2" action={<Button size="S" variant="secondary" onClick={() => { setDraftProvider(option.provider); setSaved(false); }}>Change storage</Button>}>
           <p className="paragraph-s">{storageOptionDescription(option.provider)}</p>
-          <p className="paragraph-s">Applies to new uploads. Existing files stay where they are.</p>
         </SettingsSummaryRow>
       </div>
       {saved ? <p className="paragraph-s" role="status">Storage default saved for new uploads.</p> : null}

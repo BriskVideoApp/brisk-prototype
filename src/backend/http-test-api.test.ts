@@ -110,6 +110,13 @@ describe("thin isolated HTTP boundary", () => {
     const r=await h.api(request("PUT",saveBody()),fixtureProjectId);expect(r.status).toBe(status);
     expect((await r.json()).error).toMatchObject({code,retry,outcome:"rejected"});expect(h.operation).toHaveBeenCalledOnce();
   });
+  it("maps PT409 Brief rejection to the existing conflict envelope without retry", async () => {
+    const h = harness(); h.operation.mockResolvedValue({ data: null, error: { code: "PT409" } });
+    const result = await h.api(request("PUT", saveBody()), fixtureProjectId);
+    expect(result.status).toBe(409);
+    expect((await result.json()).error).toMatchObject({ code: "40001", outcome: "rejected", retry: "reconcile" });
+    expect(h.operation).toHaveBeenCalledOnce();
+  });
   it.each(["transport","malformed-receipt"])("keeps %s mutation outcome uncertain",async mode=>{
     const h=harness();h.operation.mockImplementation(async()=>{if(mode==="transport") throw new Error("sensitive upstream detail");return {data:{},error:null};});
     const r=await h.api(request("PUT",saveBody()),fixtureProjectId);expect(r.status).toBe(503);

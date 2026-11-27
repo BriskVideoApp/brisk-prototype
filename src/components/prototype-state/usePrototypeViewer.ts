@@ -83,7 +83,9 @@ export function usePrototypeViewer(): PrototypeViewer | null {
       ?? clientUsers[0];
     const client = state.clients.find((candidate) => candidate.id === clientId && candidate.workspaceId === workspaceId);
     const previewContact = testPreviewProjectId ? client?.contacts.find((contact) => contact.id === client.primaryContactId) ?? client?.contacts[0] : undefined;
-    const identity = user ?? previewContact;
+    const identity = user ?? previewContact ?? (testPreviewProjectId && client
+      ? { id: `preview:${client.id}`, name: client.name, email: "" }
+      : undefined);
     return identity ? { role: selectedRole, id: identity.id, name: identity.name, email: identity.email, workspaceId, clientId, personId: null, chatUserId: identity.email === "jess@loom.com" ? "user-jess" : identity.id, testPreviewProjectId } : null;
   }, [namingContextKey, activeScenario?.accessRole, activeScenario?.clientId, activeScenario?.participantName, pathname, selectedRole, projectRolePreview, state.clients, state.invitations, state.projects, state.session.activeClientId, state.session.activeUserId, state.session.activeWorkspaceId, state.users]);
 }

@@ -1,3 +1,4 @@
+import "@/components/studio-references/references.css";
 import type { Metadata } from "next";
 import "./plus-jakarta-sans.css";
 import { Suspense } from "react";
@@ -45,6 +46,8 @@ import "@/components/navigation/hybrid-navigation.css";
 import { PrototypeRoleProvider } from "@/components/navigation/PrototypeRoleContext";
 import { PrototypeScenarioProvider } from "@/components/prototype-scenarios/PrototypeScenarioContext";
 import { PrototypeStateProvider } from "@/components/prototype-state/PrototypeStateContext";
+import { askBriskBriefDraftEnabled } from "@/backend/ask-brisk-draft-api";
+import { fullStudioOnboardingEnabled, studioPreviewConnection } from "@/backend/google-studio-preview-config";
 import { ProjectCompletionProvider } from "@/components/project/ProjectCompletionContext";
 import { ProjectFilesProvider } from "@/components/project/ProjectFilesContext";
 import { ProjectStageStatusProvider } from "@/components/project/ProjectStageStatusContext";
@@ -86,7 +89,8 @@ export default function RootLayout({
       </head>
       <body suppressHydrationWarning>
         <PrototypeScenarioProvider>
-          <PrototypeStateProvider>
+          <PrototypeStateProvider previewSessionConfig={fullStudioOnboardingEnabled() && askBriskBriefDraftEnabled()
+            ? studioPreviewConnection() : undefined}>
           <PrototypeRoleProvider>
             <NotificationInboxProvider>
               <StudioSettingsProvider>

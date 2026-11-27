@@ -2494,7 +2494,7 @@ function VoiceToneDialog({
           <div className="brand-voice-ai-help">
             <Button size="S" variant="secondary" onClick={suggestWithAi}>
               <DsIcon name="sparkle" size={14} />
-              {hasAiDraft ? "Refresh with Brisk AI" : "Suggest with Brisk AI"}
+              {hasAiDraft ? "Refresh with Brisk" : "Suggest with Brisk"}
             </Button>
             <p className="label-xs">
               {hasSources

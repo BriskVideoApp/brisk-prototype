@@ -1,8 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTestClient, createTestSession, type TestSessionPort } from "./test-session";
 import { prepareBriefSave, readBriefDraft } from "./brief-draft-boundary";
 import { prepareProjectCreation } from "./project-creation-boundary";
 import { createInitialBriefFields } from "@/data/brief";
+
+afterEach(() => vi.useRealTimers());
 
 const studio = "50000000-0000-0000-0000-000000000001";
 const project = "50000000-0000-0000-0000-000000000002";
@@ -21,7 +23,7 @@ function harness() {
   };
   const clear = vi.fn();
   const session = createTestSession(port, clear);
-  return { session, operation, clear,
+  return { session, operation, clear, port,
     identity(next: string | null) { id = next; listener(next); },
     memberships(next: unknown[]) { memberships = next; },
   };
@@ -48,6 +50,24 @@ describe("isolated test session transport", () => {
     h.clear.mockClear(); h.memberships([]);
     await expect(scope.readCreationContext()).rejects.toMatchObject({ code: "42501" });
     expect(h.operation).not.toHaveBeenCalled(); expect(h.clear).toHaveBeenCalledOnce();
+  });
+
+  it.each(["identity", "membership"])("times out stalled %s verification without sending a mutation", async stalled => {
+    const h = harness(); const scope = await h.session.openStudio(studio);
+    let release!: () => void;
+    if (stalled === "identity") vi.spyOn(h.port, "getUser").mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ id: user }); }));
+    else vi.spyOn(h.port, "rpc").mockImplementationOnce(() => new Promise(resolve => {
+      release = () => resolve({ data: { user_id: user, studio_memberships: [{ studio_id: studio, access_level: "studio_admin" }] }, error: null });
+    }));
+    vi.useFakeTimers();
+    const checked = expect(scope.briefRpc("save_brief_draft", { p_project_id: project })).rejects.toMatchObject({ code: "ACCESS_UNVERIFIED" });
+    await vi.advanceTimersByTimeAsync(30_001); await checked;
+    release(); await vi.advanceTimersByTimeAsync(1);
+    expect(h.operation).not.toHaveBeenCalled();
+    await expect(scope.briefRpc("save_brief_draft", { p_project_id: project })).rejects.toMatchObject({ code: "ACCESS_UNVERIFIED" });
+    await scope.revalidate();
+    await scope.briefRpc("save_brief_draft", { p_project_id: project });
+    expect(h.operation).toHaveBeenCalledOnce(); h.session.dispose();
   });
 
   it("drops a late response after account switching", async () => {
@@ -85,9 +105,9 @@ describe("isolated test session transport", () => {
     expect(h.operation.mock.calls[0]).toEqual(h.operation.mock.calls[1]);
   });
 
-  it("preserves stale-save rejection without rebasing or another write", async () => {
+  it.each(["40001", "PT409"])("preserves stale-save rejection %s without rebasing or another write", async code => {
     const h = harness(); const scope = await h.session.openStudio(studio);
-    h.operation.mockResolvedValue({ data: null, error: { code: "40001" } });
+    h.operation.mockResolvedValue({ data: null, error: { code } });
     const save = prepareBriefSave({ projectId: project, expectedProjectRevision: 2, expectedBriefRevisionId: null,
       idempotencyKey: "partial-brief-0001", content: { logline: "Partial", fields: createInitialBriefFields() } });
     await expect(save.execute(scope.briefRpc)).rejects.toMatchObject({ code: "40001" });

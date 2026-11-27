@@ -1,0 +1,39 @@
+.reference-library, .reference-notes, .reference-entry { display: grid; gap: var(--brisk-space-m); min-width: 0; }
+.reference-library { margin-block: var(--brisk-space-l); }
+.reference-library button { justify-self: start; }
+.reference-tools, .reference-aspects, .reference-actions, .reference-moment { display: flex; flex-wrap: wrap; align-items: end; gap: var(--brisk-space-s); }
+.reference-entry { align-items: start; padding-block: var(--brisk-space-s); border-top: 1px solid var(--brisk-border-secondary); }
+.reference-entry.has-row-menu { grid-template-columns: minmax(0, 1fr) auto; }
+.reference-entry summary { display: flex; align-items: center; gap: var(--brisk-space-s); padding-block: var(--brisk-space-s); overflow-wrap: anywhere; cursor: pointer; list-style: none; }
+.reference-entry summary::-webkit-details-marker { display: none; }
+.reference-entry summary .ds-icon { flex-shrink: 0; color: var(--brisk-text-secondary); }
+.reference-entry details[open] > summary .ds-icon { transform: rotate(90deg); }
+.reference-entry details { min-width: 0; }
+.reference-empty .reference-toolbar-actions { margin-inline-start: 0; justify-content: center; }
+.reference-toolbar-actions [role="alert"] { flex-basis: 100%; order: 1; }
+.reference-tools:empty { display: none; }
+.reference-notes { margin-block: var(--brisk-space-m); overflow-wrap: anywhere; white-space: pre-line; }
+.reference-aspects { margin-block: var(--brisk-space-s); }
+.reference-player { width: 100%; max-width: 42rem; aspect-ratio: 16 / 9; border: 0; }
+.reference-toolbar-actions { display: flex; flex-wrap: wrap; gap: var(--brisk-space-s); margin-inline-start: auto; }
+.reference-notes a { color: var(--brisk-brand-primary); text-decoration: underline; }
+
+.reference-review-heading, .reference-review-answer { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--brisk-space-m); }
+.reference-review-heading h3, .reference-review-answer > div { min-width: 0; overflow-wrap: anywhere; }
+.reference-review-edit { display: flex; align-items: center; height: 1lh; }
+.reference-review-group, .reference-moment-fields { display: grid; gap: var(--brisk-space-s); min-width: 0; }
+.reference-review-group > button, .reference-moment-fields > button { justify-self: start; }
+.reference-review-answer p { white-space: pre-line; margin-top: var(--brisk-space-xs); }
+.reference-review-time { color: var(--brisk-text-secondary); }
+.reference-review-features { border-top: 1px solid var(--brisk-border-secondary); padding-top: var(--brisk-space-l); margin-bottom: var(--brisk-space-s); }
+
+.reference-entry details { container-type: inline-size; }
+.reference-media, .reference-note-panel { display: grid; align-content: start; gap: var(--brisk-space-s); min-width: 0; }
+.reference-note-panel { gap: var(--brisk-space-m); }
+.reference-note-panel header { display: flex; align-items: center; justify-content: space-between; }
+.reference-note-panel ul { list-style: disc; padding-inline-start: var(--brisk-space-l); }
+.reference-note-panel .brief-reference-tag { margin-bottom: var(--brisk-space-xs); }
+@container (min-width: 40rem) {
+  .reference-notes { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; gap: var(--brisk-space-xl); }
+  .reference-player { max-width: 100%; }
+}

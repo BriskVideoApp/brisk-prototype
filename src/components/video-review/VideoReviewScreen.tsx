@@ -1,5 +1,7 @@
 "use client";
 
+import { captureVideoContactSheet } from "@/lib/video-poster";
+import { useAskBriskStageSource } from "@/components/ai/BriskAiContext";
 import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/ConfirmationDialog";
 
 import Link from "next/link";
@@ -260,6 +262,14 @@ export function VideoReviewScreen({
   const roleVisibleVersionComments = canChooseCommentVisibility
     ? versionComments
     : versionComments.filter((comment) => comment.visibility === "external");
+  useAskBriskStageSource(project.id, "edit", () => loadedReviewKey === reviewStorageKey && selectedReviewVersion ? {
+    captureFrames: selectedReviewVersion.sourceUrl?.startsWith("blob:") ? () => captureVideoContactSheet(selectedReviewVersion.sourceUrl!) : undefined,
+    label: `Cut ${selectedReviewVersion.label} · review notes`, versionQuery: `?version=${encodeURIComponent(selectedReviewVersion.label)}`, text: JSON.stringify({
+      filename: selectedReviewVersion.fileName, durationSeconds: selectedReviewVersion.durationSeconds,
+      comments: roleVisibleVersionComments.filter(comment => selectedRole === "Studio Staff" || comment.visibility === "external")
+        .map(({ timecodeSeconds, body, id }) => ({ timecodeSeconds, body, resolved: resolvedIds.has(id) })),
+    }),
+  } : null);
   const visibleActiveFilter = !canChooseCommentVisibility
     && (activeFilter === "internal" || activeFilter === "external")
       ? "unresolved"

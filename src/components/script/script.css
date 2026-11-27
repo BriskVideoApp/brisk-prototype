@@ -526,6 +526,13 @@
   margin-right: var(--script-comments-overview-width);
 }
 
+.script-start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--brisk-space-m);
+}
+
 .script-editor-column {
   min-width: 0;
 }

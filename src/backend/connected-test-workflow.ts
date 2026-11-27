@@ -1,5 +1,6 @@
 import type { BriefDraft } from "@/data/brief";
 import { prepareBriefSave, readBriefDraft, type BriefSnapshot } from "./brief-draft-boundary";
+import { internalCut, type InternalCutDraft, type InternalCutNote } from "./internal-cut-review";
 import { prepareProjectCreation } from "./project-creation-boundary";
 import { createTestSession, supabaseSessionPort, TestSessionError, type TestSdkClient, type TestSessionPort } from "./test-session";
 
@@ -11,6 +12,12 @@ const testTemplateId = "e2f866ec-ac23-40c6-a851-1a9535b33791";
 export type TestConnectionConfig = {
   enabled?: string; url?: string; publishableKey?: string;
   deploymentMode?: string; publicTestOrigin?: string;
+  simulatedAi?: string;
+  liveBriefAi?: string;
+  durableFakeAi?: string;
+  internalChat?: string;
+  internalReview?: string;
+  runtimeEnvironment?: string;
 };
 export function testConnectionReady(config: TestConnectionConfig, origin: string) {
   try {
@@ -85,8 +92,18 @@ export function parseInitialSnapshot(value: unknown, projectId: string) {
     templateRevisionId: id(data.template_revision_id) };
 }
 
+export type InternalProjectChatMessage = { id: string; author: string; body: string; createdAt: string };
+
 export interface ConnectedWorkflow {
+  openInternalCut?(project: ConnectedProject): Promise<{ url: string; expiresAt: string }>;
+  readInternalCut?(project: ConnectedProject): Promise<InternalCutNote[]>;
+  saveInternalCutNote?(project: ConnectedProject, draft: InternalCutDraft): Promise<void>;
+  readInternalChat?(project: ConnectedProject): Promise<InternalProjectChatMessage[]>;
+  sendInternalChat?(project: ConnectedProject, requestId: string, body: string): Promise<void>;
+  liveBrief?(project: ConnectedProject, action: "status" | "count" | "generation", signal: AbortSignal): Promise<import("./live-brief-preflight").LiveBriefResult>;
+  askSimulatedBrief?(project: ConnectedProject, signal: AbortSignal): Promise<import("./offline-brief-pilot").OfflineBriefAnswer>;
   signIn(email: string, password: string): Promise<CreationContext>;
+  resumeStudioSession?(): Promise<CreationContext>;
   signInProject(email: string, password: string, projectId: string): Promise<ConnectedProject>;
   act(project: ConnectedProject, action: "share" | "send" | "approve"): Promise<ConnectedProject>;
   retryAction(): Promise<ConnectedProject>;
@@ -102,7 +119,8 @@ export interface ConnectedWorkflow {
 }
 
 export function connectedWorkflow(client: TestSdkClient, onInvalidate: () => void, allowed: () => boolean,
-  makePort: (client: TestSdkClient, userId: string) => TestSessionPort = supabaseSessionPort): ConnectedWorkflow {
+  makePort: (client: TestSdkClient, userId: string) => TestSessionPort = supabaseSessionPort,
+  internalChat = false, internalReview = false): ConnectedWorkflow {
   let session: ReturnType<typeof createTestSession> | null = null;
   let scope: Awaited<ReturnType<ReturnType<typeof createTestSession>["openStudio"]>> | null = null;
   let projectScope: Awaited<ReturnType<ReturnType<typeof createTestSession>["openProject"]>> | null = null;
@@ -111,7 +129,8 @@ export function connectedWorkflow(client: TestSdkClient, onInvalidate: () => voi
   let createAttempt: ReturnType<typeof prepareProjectCreation> | null = null;
   let saveAttempt: ReturnType<typeof prepareBriefSave> | null = null;
   let savedProjectId: string | null = null;
-  function clear() { generation++; scope = null; projectScope = null; actionAttempt = null; createAttempt = null; saveAttempt = null; savedProjectId = null; onInvalidate(); }
+  let studioAccessUnverified = false;
+  function clear() { generation++; scope = null; projectScope = null; actionAttempt = null; createAttempt = null; saveAttempt = null; savedProjectId = null; studioAccessUnverified = false; onInvalidate(); }
   function current() { if (!scope) throw new TestSessionError("SESSION_CHANGED"); return scope; }
   function working() { const active = projectScope ?? scope; if (!active) throw new TestSessionError("SESSION_CHANGED"); return active; }
   function check(version: number) { if (version !== generation) throw new TestSessionError("SESSION_CHANGED"); }
@@ -182,13 +201,22 @@ export function connectedWorkflow(client: TestSdkClient, onInvalidate: () => voi
     if (fresh.brief.revisionId !== receipt.revisionId) throw new TestSessionError("40001");
     return fresh;
   }
-  async function authenticate<T>(email: string, password: string, enter: (active: ReturnType<typeof createTestSession>, version: number) => Promise<T>) {
+  async function authenticate<T>(identify: () => Promise<string>, enter: (active: ReturnType<typeof createTestSession>, version: number) => Promise<T>) {
     if (!allowed()) throw new Error("Approved public-test sign-in is not available.");
     session?.dispose(); session = null; clear(); const version = generation;
-    const { data, error } = await client.auth.signInWithPassword({ email, password }); check(version);
-    if (error || !data?.user) throw new Error("Test sign-in failed. Check your details and try again.");
-    session = createTestSession(makePort(client, data.user.id), () => { if (scope || projectScope) clear(); }, data.user.id);
+    const userId = await identify().catch((error: unknown) => { check(version); throw error; });
+    check(version);
+    session = createTestSession(makePort(client, userId), () => { if (scope || projectScope) clear(); }, userId);
     return enter(session, version);
+  }
+  async function passwordIdentity(email: string, password: string) {
+    const { data, error } = await client.auth.signInWithPassword({ email, password });
+    if (error || !data?.user) throw new Error("Test sign-in failed. Check your details and try again.");
+    return data.user.id;
+  }
+  async function enterStudio(active: ReturnType<typeof createTestSession>, version: number) {
+    const opened = await active.openStudio(testStudioId); check(version); scope = opened;
+    return loadContext();
   }
   async function retryAction() {
     if (!actionAttempt) throw new Error("No Brief action to retry.");
@@ -199,16 +227,100 @@ export function connectedWorkflow(client: TestSdkClient, onInvalidate: () => voi
     });
     const project = await confirmRead(() => open(attempt.projectId)); actionAttempt = null; return project;
   }
+  function chatProject(project: ConnectedProject) {
+    if (!allowed() || project.side !== "studio") throw new TestSessionError("42501");
+    return id(project.id);
+  }
+  async function studioProjectRpc(command: "read_internal_project_chat" | "send_internal_project_message" | "read_internal_cut_review" | "add_internal_cut_note", parameters: Record<string, string | number>) {
+    const active = current();
+    const version = generation;
+    if (studioAccessUnverified) await active.revalidate();
+    try {
+      const result = await active.workflowRpc(command, parameters);
+      check(version);
+      studioAccessUnverified = false;
+      return object(result);
+    } catch (error) {
+      if (version === generation && error instanceof TestSessionError && error.code === "ACCESS_UNVERIFIED") studioAccessUnverified = true;
+      throw error;
+    }
+  }
+  function cutParameters(project: ConnectedProject) {
+    const projectId = chatProject(project);
+    if (projectId !== internalCut.projectId) throw new TestSessionError("42501");
+    return { p_project_id: projectId, p_cut_id: internalCut.id };
+  }
+  function checkCutReceipt(value: Record<string, unknown>, project: ConnectedProject) {
+    if (value.project_id !== project.id || value.cut_id !== internalCut.id) throw new Error("Invalid cut response");
+  }
   return {
+    ...(internalReview ? {
+      async readInternalCut(project: ConnectedProject) {
+        const result = await studioProjectRpc("read_internal_cut_review", cutParameters(project));
+        checkCutReceipt(result, project);
+        if (!Array.isArray(result.notes) || result.notes.length > 50) throw new Error("Invalid review notes");
+        return result.notes.map(value => {
+          const note = object(value);
+          if (typeof note.author !== "string" || note.author.length > 320 || typeof note.body !== "string"
+            || !note.body.trim() || new TextEncoder().encode(note.body).length > 4000
+            || typeof note.time_ms !== "number" || !Number.isSafeInteger(note.time_ms)
+            || note.time_ms < 0 || note.time_ms > internalCut.durationMs) throw new Error("Invalid review note");
+          return { id: id(note.id), author: note.author, body: note.body, timeMs: note.time_ms };
+        });
+      },
+      async saveInternalCutNote(project: ConnectedProject, draft: InternalCutDraft) {
+        const body = draft.body.trim();
+        if (!body || body.includes("\u0000") || new TextEncoder().encode(body).length > 4000
+          || !Number.isSafeInteger(draft.timeMs) || draft.timeMs < 0 || draft.timeMs > internalCut.durationMs) throw new TestSessionError("22023");
+        const result = await studioProjectRpc("add_internal_cut_note", { ...cutParameters(project),
+          p_request_id: id(draft.requestId), p_body: body, p_time_ms: draft.timeMs });
+        checkCutReceipt(result, project);
+        id(result.note_id);
+      },
+    } : {}),
+    ...(internalChat ? {
+      async readInternalChat(project: ConnectedProject) {
+        const projectId = chatProject(project);
+        const result = await studioProjectRpc("read_internal_project_chat", { p_project_id: projectId });
+        if (result.project_id !== projectId || !Array.isArray(result.messages) || result.messages.length > 50) {
+          throw new Error("Invalid chat response");
+        }
+        return result.messages.map(value => {
+          const message = object(value);
+          if (typeof message.author !== "string" || message.author.length > 320
+            || typeof message.body !== "string" || !message.body.trim() || new TextEncoder().encode(message.body).length > 4000
+            || typeof message.created_at !== "string" || !Number.isFinite(Date.parse(message.created_at))) {
+            throw new Error("Invalid chat message");
+          }
+          return { id: id(message.id), author: message.author, body: message.body, createdAt: message.created_at };
+        });
+      },
+      async sendInternalChat(project: ConnectedProject, requestId: string, body: string) {
+        const projectId = chatProject(project);
+        const text = body.trim();
+        if (!text || new TextEncoder().encode(text).length > 4000 || text.includes("\u0000")) {
+          throw new TestSessionError("22023");
+        }
+        const receipt = await studioProjectRpc("send_internal_project_message", {
+          p_project_id: projectId, p_request_id: id(requestId), p_body: text,
+        });
+        if (receipt.project_id !== projectId) throw new Error("Invalid chat receipt");
+        id(receipt.message_id);
+      },
+    } : {}),
     async signIn(email, password) {
-      return authenticate(email, password, async (active, version) => {
-        const opened = await active.openStudio(testStudioId); check(version); scope = opened;
-        return loadContext();
-      });
+      return authenticate(() => passwordIdentity(email, password), enterStudio);
+    },
+    async resumeStudioSession() {
+      return authenticate(async () => {
+        const user = await supabaseSessionPort(client).getUser();
+        if (!user) throw new TestSessionError("42501");
+        return user.id;
+      }, enterStudio);
     },
     async signInProject(email, password, projectId) {
       id(projectId);
-      return authenticate(email, password, async (active, version) => {
+      return authenticate(() => passwordIdentity(email, password), async (active, version) => {
         const opened = await active.openProject(testStudioId, testClientId, projectId); check(version); projectScope = opened;
         return open(projectId);
       });

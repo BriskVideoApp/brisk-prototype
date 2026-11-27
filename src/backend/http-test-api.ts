@@ -1,17 +1,18 @@
 /** Server transport for the isolated synthetic slice. No browser session storage,
  * service-role key, arbitrary RPC forwarding or automatic mutation retry. */
 import { createClient } from "@supabase/supabase-js";
+import { resolveBriskTestOrigin } from "./google-studio-preview-config";
 import type { BriefDraft } from "@/data/brief";
 import { prepareBriefSave, readBriefDraft } from "./brief-draft-boundary";
 import { prepareProjectCreation } from "./project-creation-boundary";
 import { testClientId, testConnectionReady, testStudioId, type TestConnectionConfig } from "./connected-test-workflow";
 import { createTestSession, TestSessionError, type TestSessionPort } from "./test-session";
 
-const rpcNames = new Set(["read_session_access", "read_project_access", "create_project_from_template", "read_brief_draft", "save_brief_draft"]);
-const mutations = new Set(["create_project_from_template", "save_brief_draft"]);
+const rpcNames = new Set(["read_session_access", "read_project_access", "create_project_from_template", "read_brief_draft", "save_brief_draft", "reserve_fake_brief_ai_attempt", "reserve_brief_ai_count", "record_brief_ai_count", "read_brief_ai_count", "reserve_brief_ai_generation"]);
+const mutations = new Set(["create_project_from_template", "save_brief_draft", "reserve_fake_brief_ai_attempt"]);
 const maxBodyBytes = 128 * 1024;
 type Outcome = "not_submitted" | "rejected" | "unknown";
-class HttpError extends Error {
+export class HttpError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
 }
 function record(value: unknown): Record<string, unknown> {
@@ -39,12 +40,12 @@ function content(value: unknown): BriefDraft {
   // The shared command boundary validates every field/value and excluded deadline.
   return draft as BriefDraft;
 }
-async function body(request: Request) {
+export async function readTestJsonBody(request: Pick<Request, "headers" | "body">, limit = maxBodyBytes) {
   if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
     throw new HttpError(415, "JSON_REQUIRED");
   }
   const length = request.headers.get("content-length");
-  if (length !== null && (!/^\d+$/.test(length) || Number(length) > maxBodyBytes)) throw new HttpError(413, "BODY_TOO_LARGE");
+  if (length !== null && (!/^\d+$/.test(length) || Number(length) > limit)) throw new HttpError(413, "BODY_TOO_LARGE");
   const reader = request.body?.getReader();
   if (!reader) throw new HttpError(400, "INVALID_REQUEST");
   const chunks: Uint8Array[] = []; let size = 0;
@@ -52,7 +53,7 @@ async function body(request: Request) {
     for (;;) {
       const { done, value } = await reader.read(); if (done) break;
       size += value.byteLength;
-      if (size > maxBodyBytes) { await reader.cancel(); throw new HttpError(413, "BODY_TOO_LARGE"); }
+      if (size > limit) { await reader.cancel(); throw new HttpError(413, "BODY_TOO_LARGE"); }
       chunks.push(value);
     }
     const bytes = new Uint8Array(size); let offset = 0;
@@ -73,14 +74,20 @@ function response(status: number, value: unknown) {
  * bearer token reaches PostgREST so RLS/SQL use the caller, not an admin identity. */
 export function bearerSessionPort(config: TestConnectionConfig, token: string, fetcher: typeof fetch = fetch): TestSessionPort {
   if (!testConnectionReady(config, config.publicTestOrigin ?? "")) throw new HttpError(503, "TEST_UNAVAILABLE");
-  const client = createClient(config.url!, config.publishableKey!, {
+  const permittedRpc = (name: string) => rpcNames.has(name) || name === "check_internal_cut_playback";
+  return createScopedBearerSessionPort(config.url!, config.publishableKey!, token, permittedRpc, fetcher);
+}
+
+export function createScopedBearerSessionPort(url: string, publishableKey: string, token: string,
+  permittedRpc: (name: string) => boolean, fetcher: typeof fetch = fetch): TestSessionPort {
+  const client = createClient(url, publishableKey, {
     db: { schema: "brisk_test_api", retry: false },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { headers: { Authorization: `Bearer ${token}` }, fetch: (input, init) => {
-      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-      const rpc = url.pathname.startsWith("/rest/v1/rpc/") ? url.pathname.slice("/rest/v1/rpc/".length) : null;
-      if (url.origin !== config.url || (url.pathname !== "/auth/v1/user" && !rpcNames.has(rpc ?? ""))) {
-        throw new Error("Unsupported test destination");
+      const destination = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      const rpc = destination.pathname.startsWith("/rest/v1/rpc/") ? destination.pathname.slice("/rest/v1/rpc/".length) : null;
+      if (destination.origin !== url || (destination.pathname !== "/auth/v1/user" && !permittedRpc(rpc ?? ""))) {
+        throw new Error("Unsupported session destination");
       }
       return fetcher(input, { ...init, redirect: "error", cache: "no-store" });
     } },
@@ -95,9 +102,10 @@ export function bearerSessionPort(config: TestConnectionConfig, token: string, f
       }
       return data.user ? { id: data.user.id } : null;
     },
-    rpc(command, parameters) {
-      if (!rpcNames.has(command)) throw new TestSessionError("42501");
-      return client.schema("brisk_test_api").rpc(command, parameters).retry(false);
+    rpc(command, parameters, signal) {
+      if (!permittedRpc(command)) throw new TestSessionError("42501");
+      const call = client.schema("brisk_test_api").rpc(command, parameters).retry(false);
+      return signal ? call.abortSignal(signal) : call;
     },
     // Immutable bearer token and fresh client per request: no persistent session
     // or background subscription. Every operation still performs live checks.
@@ -124,7 +132,7 @@ export function createHttpTestApi(config: TestConnectionConfig,
       const write = request.method !== "GET";
       const key = request.headers.get("idempotency-key") ?? "";
       if (write && (key.length < 16 || key.length > 200 || /[^\x21-\x7e]/.test(key))) throw new HttpError(400, "INVALID_IDEMPOTENCY_KEY");
-      const input = write ? await body(request) : null;
+      const input = write ? await readTestJsonBody(request) : null;
       // All untrusted input is validated before a mutation can be submitted.
       let preparedCreate: ReturnType<typeof prepareProjectCreation> | undefined;
       let preparedSave: ReturnType<typeof prepareBriefSave> | undefined;
@@ -203,5 +211,7 @@ export function createHttpTestApi(config: TestConnectionConfig,
 export function httpTestEnvironment(): TestConnectionConfig {
   return { enabled: process.env.NEXT_PUBLIC_BRISK_TEST_ENABLED, url: process.env.NEXT_PUBLIC_SUPABASE_URL,
     publishableKey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
-    deploymentMode: process.env.BRISK_TEST_DEPLOYMENT_MODE, publicTestOrigin: process.env.BRISK_TEST_PUBLIC_ORIGIN };
+    deploymentMode: process.env.BRISK_TEST_DEPLOYMENT_MODE, publicTestOrigin: resolveBriskTestOrigin(),
+    simulatedAi: process.env.BRISK_TEST_SIMULATED_AI,
+    durableFakeAi: process.env.BRISK_TEST_DURABLE_AI_FAKE, runtimeEnvironment: process.env.VERCEL_ENV };
 }

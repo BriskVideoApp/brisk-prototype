@@ -44,6 +44,12 @@ import {
   type StudioBriefTemplate,
 } from "@/data/prototype-state";
 import type { StudioBranding, StudioDetails } from "@/data/studio-settings";
+import type { TestSdkClient } from "@/backend/test-session";
+import { testConnectionReady, type TestConnectionConfig } from "@/backend/connected-test-workflow";
+import { withTestRequestDeadline } from "@/backend/test-request-deadline";
+import { createGoogleStudioClient, hasStoredStudioSession, signOutStudioClient, studioBrowserSessionKey } from "@/backend/google-studio-sign-in";
+import { requestStudioOnboarding } from "@/backend/first-studio-client";
+import { studioPrototypeDraft } from "@/backend/studio-onboarding";
 
 type CreateProjectInput = {
   clientId: string;
@@ -55,6 +61,12 @@ type CreateProjectInput = {
 type PrototypeStateContextValue = {
   state: PrototypeState;
   hasHydrated: boolean;
+  studioPreviewAccess: "mock" | "needs-entry" | "ready";
+  openOnboardedStudio: (studioId: string, draft: StudioReviewDraft, firstClient: { id: string; name: string } | null, client?: TestSdkClient) => void;
+  withReferenceClient: <T>(run: (client: TestSdkClient) => Promise<T>) => Promise<T>;
+  referenceCommand: (studio: string | null, action: string, data?: Record<string, unknown>) => Promise<unknown>;
+  getOnboardedBearer: () => Promise<string | null>;
+  signOutOnboardedStudio: () => Promise<boolean>;
   commitStudioSetup: (draft: StudioReviewDraft) => void;
   createClient: (input: NewClientInput) => ScopedClient;
   createProject: (input: CreateProjectInput) => ScopedProject | null;
@@ -79,17 +91,48 @@ type PrototypeStateContextValue = {
 
 const PrototypeStateContext = createContext<PrototypeStateContextValue | null>(null);
 
-export function PrototypeStateProvider({ children }: { children: ReactNode }) {
+export function PrototypeStateProvider({ children, previewSessionConfig }: {
+  children: ReactNode;
+  previewSessionConfig?: TestConnectionConfig;
+}) {
   const { activeScenario, hasLoadedScenario } = usePrototypeScenario();
   const pathname = usePathname();
   const [state, setState] = useState<PrototypeState>(() => pathname === "/studio-onboard"
     ? createOnboardingEmptyFixture()
     : createPopulatedStudioFixture());
   const [hasHydrated, setHasHydrated] = useState(false);
+  const [studioPreviewAccess, setStudioPreviewAccess] = useState<PrototypeStateContextValue["studioPreviewAccess"]>("mock");
+  const [checkingPreviewSession, setCheckingPreviewSession] = useState(
+    Boolean(previewSessionConfig && pathname !== "/studio-onboard"),
+  );
   const stateRef = useRef(state);
   const fixtureKeyRef = useRef<string | null>(null);
+  const onboardedScenarioRef = useRef<{ id: string | null } | null>(null);
+  const onboardedClientRef = useRef<TestSdkClient | null>(null);
+  const releaseOnboardedClient = useCallback(() => {
+    const client = onboardedClientRef.current;
+    onboardedClientRef.current = null;
+    if (client) void client.auth.dispose();
+  }, []);
+  useEffect(() => releaseOnboardedClient, [releaseOnboardedClient]);
+  useEffect(() => {
+    if (pathname === "/studio-onboard") releaseOnboardedClient();
+  }, [pathname, releaseOnboardedClient]);
+  useEffect(() => {
+    if (!previewSessionConfig || !testConnectionReady(previewSessionConfig, location.origin)) return;
+    function syncAccount(event: StorageEvent) {
+      if (event.storageArea !== localStorage || (event.key !== null && event.key !== studioBrowserSessionKey)) return;
+      // A token refresh keeps the same account. Re-enter only for an account change or sign-out.
+      const previousUser = event.oldValue && JSON.parse(event.oldValue).user?.id;
+      const nextUser = event.newValue && JSON.parse(event.newValue).user?.id;
+      if (event.key === null || previousUser !== nextUser) window.location.replace("/studio-onboard");
+    }
+    window.addEventListener("storage", syncAccount);
+    return () => window.removeEventListener("storage", syncAccount);
+  }, [previewSessionConfig]);
   const lastPersistedStateRef = useRef<PrototypeState | null>(null);
   const persistState = useCallback((nextState: PrototypeState) => {
+    if (onboardedScenarioRef.current) return;
     const fixtureKey = fixtureKeyRef.current;
     if (!fixtureKey || !fixtureKey.endsWith(`:${nextState.fixtureKind}`)) return;
     // A committed update is already saved before its persistence effect runs.
@@ -106,7 +149,13 @@ export function PrototypeStateProvider({ children }: { children: ReactNode }) {
   }, [persistState]);
 
   useEffect(() => {
-    if (!hasLoadedScenario) return;
+    if (!hasLoadedScenario || checkingPreviewSession) return;
+    if (onboardedScenarioRef.current) {
+      if (onboardedScenarioRef.current.id === (activeScenario?.id ?? null)) return;
+      onboardedScenarioRef.current = null;
+      fixtureKeyRef.current = null;
+      releaseOnboardedClient();
+    }
     const storedState = readStoredState();
     const fixtureKind = activeScenario?.id === "studio-owner-new"
       || (!activeScenario && (pathname === "/studio-onboard" || storedState?.fixtureKind === "onboarding-empty"))
@@ -123,16 +172,114 @@ export function PrototypeStateProvider({ children }: { children: ReactNode }) {
     stateRef.current = nextState;
     setState(nextState);
     setHasHydrated(true);
-  }, [activeScenario, hasLoadedScenario, pathname]);
+  }, [activeScenario, checkingPreviewSession, hasLoadedScenario, pathname, releaseOnboardedClient]);
 
   useEffect(() => {
-    if (!hasLoadedScenario) return;
+    if (!hasLoadedScenario || checkingPreviewSession) return;
     persistState(state);
-  }, [activeScenario, hasLoadedScenario, persistState, state]);
+  }, [activeScenario, checkingPreviewSession, hasLoadedScenario, persistState, state]);
 
   const commitStudioSetup = useCallback((draft: StudioReviewDraft) => {
     commitState((current) => commitStudioSetupState(current, draft));
   }, [commitState]);
+
+  const openOnboardedStudio = useCallback((studioId: string, draft: StudioReviewDraft, firstClient: { id: string; name: string } | null, client?: TestSdkClient) => {
+    if (client && onboardedClientRef.current !== client) {
+      releaseOnboardedClient();
+      onboardedClientRef.current = client;
+    }
+    onboardedScenarioRef.current = { id: activeScenario?.id ?? null };
+    commitState(current => {
+      let next = current;
+      if (current.session.activeWorkspaceId !== studioId) {
+        const empty = createOnboardingEmptyFixture();
+        next = {
+          ...empty,
+          session: { ...empty.session, activeWorkspaceId: studioId },
+          workspaces: empty.workspaces.map(workspace => ({ ...workspace, id: studioId })),
+          users: empty.users.map(user => ({ ...user, workspaceId: studioId })),
+        };
+      }
+      if (!next.studioBriefTemplates.some(template => template.workspaceId === studioId)) {
+        next = commitStudioSetupState(next, draft);
+      }
+      if (firstClient && !next.clients.some(client => client.id === firstClient.id)) {
+        next = addClientToPrototypeState(next, { name: firstClient.name }, firstClient.id).state;
+      }
+      return completeOnboardingState(next);
+    });
+    if (client) setStudioPreviewAccess("ready");
+    setHasHydrated(true);
+  }, [activeScenario?.id, commitState, releaseOnboardedClient]);
+
+  useEffect(() => {
+    if (!checkingPreviewSession || !hasLoadedScenario) return;
+    if (pathname === "/studio-onboard" || !previewSessionConfig || !testConnectionReady(previewSessionConfig, location.origin)) {
+      setCheckingPreviewSession(false);
+      return;
+    }
+    setStudioPreviewAccess("needs-entry");
+    if (!hasStoredStudioSession(sessionStorage, localStorage)) {
+      setCheckingPreviewSession(false);
+      return;
+    }
+    const client = createGoogleStudioClient(previewSessionConfig, location.origin, sessionStorage, localStorage, true);
+    if (!client) {
+      setCheckingPreviewSession(false);
+      return;
+    }
+    let cancelled = false;
+    void requestStudioOnboarding(client).then(setup => {
+      if (cancelled || !setup?.finished || !setup.profile) return;
+      openOnboardedStudio(setup.studio.studioId, studioPrototypeDraft(setup, setup.profile), setup.firstClient, client);
+    }).catch(() => {
+      // Keep a saved session available for retry after a temporary read failure.
+    }).finally(() => {
+      if (onboardedClientRef.current !== client) void client.auth.dispose();
+      if (!cancelled) setCheckingPreviewSession(false);
+    });
+    return () => { cancelled = true; };
+  }, [checkingPreviewSession, hasLoadedScenario, openOnboardedStudio, pathname, previewSessionConfig]);
+
+  const withReferenceClient = useCallback(async <T,>(run: (client: TestSdkClient) => Promise<T>) => {
+    const retained = onboardedClientRef.current;
+    const client = retained ?? (previewSessionConfig && hasStoredStudioSession(sessionStorage, localStorage)
+      ? createGoogleStudioClient(previewSessionConfig, location.origin, sessionStorage, localStorage, true) : null);
+    if (!client) throw new Error("Sign in with a Studio Admin or Staff account to open shared references.");
+    try { return await run(client); }
+    finally { if (!retained) await client.auth.dispose(); }
+  }, [previewSessionConfig]);
+
+  const referenceCommand = useCallback((studio: string | null, action: string, data: Record<string, unknown> = {}) =>
+    withReferenceClient(async client => {
+      const result = await withTestRequestDeadline(signal => client.schema("brisk_test_api")
+        .rpc("reference_library", { p_studio: studio, p_action: action, p_data: data }).retry(false).abortSignal(signal));
+      if (result.error) {
+        if (result.error.code === "40001") throw new Error("A teammate changed this reference. Close the editor and refresh before saving.");
+        if (result.error.code === "23505") throw new Error("This link is already in the Studio library.");
+        if (result.error.code === "42501") throw new Error("Studio Admin or Staff access is required.");
+        throw new Error("Shared references are unavailable. Try again after refreshing.");
+      }
+      return result.data;
+    }), [withReferenceClient]);
+
+  const getOnboardedBearer = useCallback(async () => {
+    const client = onboardedClientRef.current;
+    if (!client) return null;
+    const { data, error } = await client.auth.getSession();
+    return client === onboardedClientRef.current && !error ? data.session?.access_token ?? null : null;
+  }, []);
+  const signOutOnboardedStudio = useCallback(async () => {
+    const client = onboardedClientRef.current ?? (previewSessionConfig && hasStoredStudioSession(sessionStorage, localStorage)
+      ? createGoogleStudioClient(previewSessionConfig, location.origin, sessionStorage, localStorage, true) : null);
+    if (!client) return false;
+    onboardedClientRef.current = null;
+    await signOutStudioClient(client, previewSessionConfig ? localStorage : undefined).catch(() => {});
+    setStudioPreviewAccess("needs-entry");
+    onboardedScenarioRef.current = null;
+    fixtureKeyRef.current = null;
+    return true;
+  }, [previewSessionConfig]);
 
   const createClient = useCallback((input: NewClientInput) => {
     const result = addClientToPrototypeState(stateRef.current, input);
@@ -233,6 +380,12 @@ export function PrototypeStateProvider({ children }: { children: ReactNode }) {
   const value = useMemo<PrototypeStateContextValue>(() => ({
     state,
     hasHydrated,
+    studioPreviewAccess,
+    openOnboardedStudio,
+    withReferenceClient,
+    referenceCommand,
+    getOnboardedBearer,
+    signOutOnboardedStudio,
     commitStudioSetup,
     createClient,
     createProject,
@@ -269,7 +422,7 @@ export function PrototypeStateProvider({ children }: { children: ReactNode }) {
     updateWorkspaceBranding: (branding) => commitState((current) => updateWorkspaceBrandingState(current, branding)),
     updateWorkspaceDetails: (details) => commitState((current) => updateWorkspaceDetailsState(current, details)),
     replaceWorkspaceClients,
-  }), [commitState, commitStudioSetup, createClient, createClientVideo, createProject, hasHydrated, inviteClient, inviteClientTeammate, replaceWorkspaceClients, setClientMemberProjects, state]);
+  }), [withReferenceClient, referenceCommand, commitState, commitStudioSetup, createClient, createClientVideo, createProject, getOnboardedBearer, hasHydrated, inviteClient, inviteClientTeammate, openOnboardedStudio, replaceWorkspaceClients, setClientMemberProjects, signOutOnboardedStudio, state, studioPreviewAccess]);
 
   return <PrototypeStateContext.Provider value={value}>{children}</PrototypeStateContext.Provider>;
 }

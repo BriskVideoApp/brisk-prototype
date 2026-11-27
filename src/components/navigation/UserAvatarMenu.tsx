@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { CommentAvatar } from "@/components/comments/CommentPrimitives";
 import {
@@ -15,6 +15,7 @@ import { prototypeAccessLevelLabels } from "@/data/prototype-permissions";
 import { DsIcon } from "@/components/video-review/DsIcon";
 import { chatUsers, chatWorkspace } from "@/data/chat";
 import { usePrototypeViewer } from "@/components/prototype-state/usePrototypeViewer";
+import { usePrototypeState } from "@/components/prototype-state/PrototypeStateContext";
 import { prototypeCustomerPersonId, prototypeStudioPersonId } from "@/data/people";
 
 type UserAvatarMenuProps = {
@@ -31,6 +32,8 @@ const prototypeUserIdByRole: Record<PrototypeRole, string> = {
 
 export function UserAvatarMenu({ placement, collapsed = false, onNavigate }: UserAvatarMenuProps) {
   const pathname = usePathname();
+  const router = useRouter();
+  const { signOutOnboardedStudio } = usePrototypeState();
   const { selectedRole, selectedAccessLevel, canManageStudio: canManageStudioSettings } = usePrototypeRole();
   const viewer = usePrototypeViewer();
   const { people } = usePeople();
@@ -253,7 +256,12 @@ export function UserAvatarMenu({ placement, collapsed = false, onNavigate }: Use
             <button
               className="app-user-menu-sign-out"
               type="button"
-              onClick={() => setIsOpen(false)}
+              onClick={() => {
+                setIsOpen(false);
+                void signOutOnboardedStudio().then(signedOut => {
+                  if (signedOut) router.replace("/studio-onboard");
+                });
+              }}
             >
               <DsIcon name="sign-out" size={18} />
               <span className="label-s-semibold">Sign out</span>

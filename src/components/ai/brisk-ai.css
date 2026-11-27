@@ -535,6 +535,35 @@ body:has(.shoot-plan-entry-choice) .brisk-ai-launcher::after {
   padding: var(--brisk-space-m) var(--brisk-space-none);
 }
 
+.brisk-ai-storyboard {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: var(--brisk-space-m);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.brisk-storyboard-picture {
+  display: grid;
+  gap: var(--brisk-space-xs);
+  margin: 0;
+}
+
+.script-row-visuals .brisk-storyboard-picture {
+  max-width: 16rem;
+}
+
+.brisk-storyboard-picture canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--brisk-border-secondary);
+  border-radius: var(--brisk-radius-s);
+  background: var(--brisk-bg-block-primary);
+  color: var(--brisk-text-primary);
+}
+
 .brisk-ai-draft-output {
   display: grid;
   background: var(--brisk-bg-block-secondary);
@@ -543,15 +572,48 @@ body:has(.shoot-plan-entry-choice) .brisk-ai-launcher::after {
   padding: var(--brisk-space-m);
 }
 
-.brisk-ai-draft-output textarea {
+.brisk-ai-draft-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.brisk-inline-draft {
+  display: grid;
+  min-width: 0;
+  position: relative;
+}
+
+.brisk-inline-draft > span {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.brisk-inline-draft > span,
+.brisk-inline-draft textarea {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+.brisk-inline-draft textarea {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  min-height: calc(var(--brisk-space-3xl) * 3);
-  border: 1px solid var(--brisk-border-primary);
-  border-radius: var(--brisk-radius-s);
-  background: var(--brisk-bg-block-primary);
-  color: var(--brisk-text-primary);
-  padding: var(--brisk-space-m);
-  resize: vertical;
+  height: 100%;
+  overflow: hidden;
+  border: 0;
+  resize: none;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.brisk-inline-draft textarea:focus-visible {
+  outline: 1px solid var(--brisk-border-focus);
+  outline-offset: var(--brisk-space-xxs);
 }
 
 .brisk-ai-response-actions {
@@ -1740,3 +1802,7 @@ button.ask-brisk-inline-action {
   flex-wrap: wrap;
   gap: var(--brisk-space-s);
 }
+
+.ask-brisk-send .ds-icon { transform: rotate(-90deg); }
+.brisk-ai-message.is-assistant > .paragraph-s,
+.brisk-ai-draft-output > .paragraph-s { white-space: pre-wrap; }

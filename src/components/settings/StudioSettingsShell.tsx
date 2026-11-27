@@ -1,5 +1,6 @@
 "use client";
 
+import { IconButton } from "../../../Brisk DS/src/app/components/IconButton";
 import { useConfirmation } from "../../../Brisk DS/src/app/components/ConfirmationDialog";
 
 import Link from "next/link";
@@ -24,7 +25,9 @@ import { DsIcon, type DsIconName } from "@/components/video-review/DsIcon";
 export type StudioSettingsSectionId =
   | "overview"
   | "production"
+  | "video-references"
   | "ai-playbook"
+  | "connections"
   | "integrations"
   | "storage"
   | "notifications"
@@ -39,7 +42,7 @@ type StudioSettingsNavigationItem = {
   description: string;
 };
 
-export const studioSettingsNavigation = [
+const studioSettingsSections = [
   {
     id: "overview",
     label: "Studio setup",
@@ -55,11 +58,25 @@ export const studioSettingsNavigation = [
     description: "Set turnaround times and the default project team.",
   },
   {
+    id: "video-references",
+    label: "Video References",
+    href: "/settings/studio/video-references",
+    icon: "film-strip",
+    description: "Save videos your Studio can use as references in project briefs.",
+  },
+  {
     id: "ai-playbook",
     label: "AI Playbook",
     href: "/settings/studio/ai-playbook",
     icon: "sparkle",
     description: "Start with a standard filmmaker, then tailor it to your Studio.",
+  },
+  {
+    id: "connections",
+    label: "Connections",
+    href: "/settings/studio/connections",
+    icon: "link",
+    description: "Prototype only. Connection states are simulated. No real accounts or data are connected.",
   },
   {
     id: "integrations",
@@ -98,12 +115,14 @@ export const studioSettingsNavigation = [
   },
 ] as const satisfies readonly StudioSettingsNavigationItem[];
 
+export const studioSettingsNavigation = studioSettingsSections.filter(item => item.id !== "integrations");
+
 type StudioWorkspaceSectionId = "people" | "clients";
 
-function StudioSettingsSidebar({ activeHref }: { activeHref: string }) {
+function StudioSettingsSidebar({ activeHref, sections }: { activeHref: string; sections: typeof studioSettingsNavigation }) {
   return (
     <nav className="studio-settings-navigation" aria-label="Studio Settings">
-      {studioSettingsNavigation.map((item) => (
+      {sections.map((item) => (
         <Link
           className={`studio-settings-navigation-link label-s-semibold ${item.href === activeHref ? "is-active" : ""}`}
           href={item.href}
@@ -165,7 +184,8 @@ function StudioSettingsFrame({ children, sectionId }: { children: ReactNode; sec
   const { hasUnsavedChanges, setHasUnsavedChanges } = useStudioSettingsUnsavedChanges();
   const allowNavigationRef = useRef(false);
   const restoringHistoryRef = useRef(false);
-  const activeSection = studioSettingsNavigation.find((item) => item.id === sectionId) ?? studioSettingsNavigation[0];
+  const activeSection = studioSettingsSections.find((item) => item.id === sectionId) ?? studioSettingsNavigation[0];
+  const navigationHref = sectionId === "integrations" ? "/settings/studio/connections" : activeSection.href;
   const title = activeSection.label;
 
   const confirmNavigation = useCallback(async () => {
@@ -248,7 +268,8 @@ function StudioSettingsFrame({ children, sectionId }: { children: ReactNode; sec
     );
   }
 
-  if (!canManageStudioSettings) {
+  const sections = studioSettingsNavigation.filter(item => canManageStudioSettings || item.id === "video-references");
+  if (!canManageStudioSettings && sectionId !== "video-references") {
     return (
       <main className="studio-settings-permission-state">
         <span className="studio-settings-permission-icon"><DsIcon name="lock" size={28} /></span>
@@ -260,14 +281,32 @@ function StudioSettingsFrame({ children, sectionId }: { children: ReactNode; sec
     );
   }
 
+  const compactPicker = sectionId === "ai-playbook" || sectionId === "video-references";
+  const sectionPicker = <BriskSelect
+          mode={compactPicker ? "action" : "select"}
+          actionTrigger={props => <IconButton {...props} size="S" aria-label="Choose Studio Settings section"><DsIcon name="caret-down" size={16} /></IconButton>}
+          ariaLabel="Choose Studio Settings section"
+          clearable={false}
+          options={sections.map((item) => ({ value: item.href, label: item.label, icon: item.icon }))}
+          placeholder="Choose section"
+          searchable={false}
+          value={navigationHref}
+          onChange={async (href) => {
+            if (!href || href === pathname || !(await confirmNavigation())) return;
+            router.push(href);
+          }}
+        />;
+
   return (
     <div className="studio-settings-shell">
       {confirmationDialog}
       <header className="studio-settings-header">
         <div className={`studio-settings-header-inner ${sectionId === "overview" ? "has-preview-action" : ""}`}>
           <div className="studio-settings-header-copy">
-            <h1 className="headings-m-bold">{title}</h1>
-            {sectionId !== "overview" ? <p className="paragraph-s">{activeSection.description}</p> : null}
+            <div className="studio-settings-title-row"><h1 className="headings-m-bold">{title}</h1>
+              {compactPicker && sections.length > 1 && <div className="studio-playbook-section-menu">{sectionPicker}</div>}
+            </div>
+            {sectionId !== "overview" && sectionId !== "ai-playbook" ? <p className="paragraph-s">{activeSection.description}</p> : null}
           </div>
           {sectionId === "overview" ? (
             <Link className="client-secondary-button label-s-semibold" href="/settings/studio/portal-preview">
@@ -277,24 +316,13 @@ function StudioSettingsFrame({ children, sectionId }: { children: ReactNode; sec
         </div>
       </header>
 
-      <div className="studio-settings-mobile-navigation">
+      {!compactPicker && <div className="studio-settings-mobile-navigation">
         <span className="label-xs-semibold">Settings section</span>
-        <BriskSelect
-          ariaLabel="Choose Studio Settings section"
-          clearable={false}
-          options={studioSettingsNavigation.map((item) => ({ value: item.href, label: item.label, icon: item.icon }))}
-          placeholder="Choose section"
-          searchable={false}
-          value={activeSection.href}
-          onChange={async (href) => {
-            if (!href || href === pathname || !(await confirmNavigation())) return;
-            router.push(href);
-          }}
-        />
-      </div>
+        {sectionPicker}
+      </div>}
 
       <div className="studio-settings-layout">
-        <StudioSettingsSidebar activeHref={activeSection.href} />
+        <StudioSettingsSidebar sections={sections} activeHref={navigationHref} />
         <div className="studio-settings-main">{children}</div>
       </div>
     </div>

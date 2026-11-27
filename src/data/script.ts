@@ -1,3 +1,4 @@
+import type { StoryboardSketch } from "./brisk-ai";
 import type { CommentVisibility, Reaction, User } from "@/components/video-review/types";
 import type { DsIconName } from "@/components/video-review/DsIcon";
 import type { TranscriptTextRange } from "@/data/transcripts";
@@ -27,6 +28,7 @@ export type ScriptMediaItem = {
 };
 
 export type ScriptRow = {
+  sketches?: StoryboardSketch[];
   id: string;
   words: string;
   visuals: string;

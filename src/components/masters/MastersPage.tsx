@@ -1,5 +1,6 @@
 "use client";
 
+import { useAskBriskStageSource } from "@/components/ai/BriskAiContext";
 import { captureVideoPoster } from "@/lib/video-poster";
 
 import { BriskSelect, type BriskSelectOption } from "@/components/form/BriskSelect";
@@ -203,6 +204,15 @@ export function MastersPage({ project, initiallyEmpty = false, isolateLegacyDeli
   const pendingExpandedScrollIdRef = useRef<string | null>(null);
 
   const isFilmmaker = role !== "Customer" && canActOnProject(viewer, project, state, "edit", "masters");
+  useAskBriskStageSource(project.id, "masters", () => loadedDeliverablesKey === deliverablesStorageKey ? {
+    label: "Masters · current deliverables", text: JSON.stringify(deliverables.map(item => {
+      const version = item.versions.find(entry => entry.id === item.currentVersionId) ?? item.versions.at(-1);
+      return { name: item.name, status: item.status, platform: item.platform, format: item.format, captions: item.captions,
+        targetDuration: item.duration, captionFilePresent: Boolean(item.srt), currentVersion: version && {
+          number: version.number, filename: version.filename, durationSeconds: version.durationSeconds, resolution: version.resolution, codec: version.codec,
+        } };
+    })),
+  } : null);
   const expandedDeliverable = deliverables.find((deliverable) => deliverable.id === expandedDeliverableId);
   const expandedVersion = expandedDeliverable ? getPresentedVersion(expandedDeliverable, selectedVersionByDeliverable) : undefined;
   const reviewScopeKey = expandedDeliverable && expandedVersion ? `${expandedDeliverable.id}:${expandedVersion.id}` : "masters";

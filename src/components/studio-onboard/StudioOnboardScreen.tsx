@@ -8,6 +8,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { Input } from "../../../Brisk DS/src/app/components/Input";
 import { StudioEntryCard } from "./StudioEntryCard";
+import { StudioOwnerNameStep } from "./StudioOwnerNameStep";
 import {
   StudioAiFollowUp,
 } from "@/components/studio-onboard/StudioAiFollowUp";
@@ -31,6 +32,18 @@ import {
 } from "@/data/studio-onboard";
 
 type StudioSignInMethod = "google" | "magic-link";
+type GoogleSignIn = {
+  busy: boolean;
+  signedIn: boolean;
+  message: string;
+  onStart: () => void;
+  onSignOut: () => void;
+  email?: {
+    requested: boolean;
+    request: (email: string) => void;
+    reset: () => void;
+  };
+};
 type StudioOnboardStageId = "studio-setup" | "first-client";
 
 type StudioOnboardStage = {
@@ -72,7 +85,7 @@ function progressForHistoryStep(step: OnboardingHistoryStep): Partial<PrototypeO
   };
 }
 
-export function StudioOnboardScreen() {
+export function StudioOnboardScreen({ googleSignIn }: { googleSignIn?: GoogleSignIn } = {}) {
   const { applyOnboardingSetup, studio, updateDetails, updateBranding } = useStudioSettings();
   const { canManageStudio } = usePrototypeRole();
   const { updatePersonIdentity } = usePeople();
@@ -91,11 +104,13 @@ export function StudioOnboardScreen() {
   const [magicLinkSent, setMagicLinkSent] = useState(false);
   const [showSetupSavedToast, setShowSetupSavedToast] = useState(false);
   const [historyStep, setHistoryStep] = useState<OnboardingHistoryStep>("sign-in");
+  const googleSignInRequired = Boolean(googleSignIn && !googleSignIn.signedIn);
+  const showSignIn = view === "sign-in" || googleSignInRequired || (googleSignIn && historyStep === "sign-in");
   const updateProgressRef = useRef(updateOnboardingProgress);
   updateProgressRef.current = updateOnboardingProgress;
 
   useEffect(() => {
-    if (!hasHydrated) return;
+    if (!hasHydrated || googleSignInRequired) return;
     setOwnerNameDraft(state.onboarding.ownerName ?? "");
     const restoreStep = () => {
       const requestedStep = new URLSearchParams(window.location.search).get(onboardingStepQuery);
@@ -127,7 +142,7 @@ export function StudioOnboardScreen() {
     restoreStep();
     window.addEventListener("popstate", restoreStep);
     return () => window.removeEventListener("popstate", restoreStep);
-  }, [applyOnboardingSetup, hasHydrated, state.onboarding.reviewDraft, state.onboarding.studioSetupCommitted]);
+  }, [applyOnboardingSetup, googleSignInRequired, hasHydrated, state.onboarding.reviewDraft, state.onboarding.studioSetupCommitted]);
 
   function advanceToStep(step: OnboardingHistoryStep) {
     const url = new URL(window.location.href);
@@ -328,16 +343,17 @@ export function StudioOnboardScreen() {
   }
 
   return (
-    <div className={`studio-onboard-shell${view === "sign-in" ? " is-sign-in" : ""}`}>
+    <div className={`studio-onboard-shell${showSignIn ? " is-sign-in" : ""}`}>
       <StudioOnboardHeader />
-      {view !== "sign-in" ? (
+      {!showSignIn ? (
         <StudioOnboardProgress
           activeStageId={getActiveOnboardingStage(state.onboarding)}
           onStageSelect={revisitOnboardingStage}
         />
       ) : null}
-      {view === "sign-in" ? (
+      {showSignIn ? (
         <StudioSignIn
+          googleSignIn={googleSignIn}
           magicLinkSent={magicLinkSent}
           workEmail={workEmail}
           onContinue={() => enterStudioSetup(signInMethod ?? "magic-link")}
@@ -346,27 +362,8 @@ export function StudioOnboardScreen() {
           onSignIn={enterStudioSetup}
         />
       ) : historyStep === "your-name" ? (
-        <main className="studio-onboard-flow">
-          <section className="studio-onboard-stage" aria-labelledby="studio-owner-name-heading">
-            <div className="studio-ai-question-centre">
-              <h1 className="headings-m-bold" id="studio-owner-name-heading">What&apos;s your name?</h1>
-              <form className="studio-ai-question" onSubmit={saveOwnerName}>
-                <Input
-                  label="Your name"
-                  autoComplete="name"
-                  value={ownerNameDraft}
-                  onChange={(event) => setOwnerNameDraft(event.target.value)}
-                />
-                <footer className="studio-follow-up-footer">
-                  <div className="studio-follow-up-actions">
-                    <Button size="S" variant="secondary" className="studio-follow-up-back" type="button" onClick={() => window.history.back()}>Back</Button>
-                    <Button size="M" variant="primary" className="studio-follow-up-continue" type="submit" disabled={!ownerNameDraft.trim()}>Continue</Button>
-                  </div>
-                </footer>
-              </form>
-            </div>
-          </section>
-        </main>
+        <StudioOwnerNameStep name={ownerNameDraft} onNameChange={setOwnerNameDraft} onSubmit={saveOwnerName}
+          onBack={() => window.history.back()} canContinue={Boolean(ownerNameDraft.trim())} />
       ) : historyStep === "studio-review" && reviewDraft ? (
         <StudioProfileReview draft={reviewDraft} onChange={updateProfileDraft}
           onBack={() => window.history.back()} onContinue={confirmStudioProfile}
@@ -408,7 +405,20 @@ export function StudioOnboardScreen() {
   );
 }
 
-function StudioOnboardHeader() {
+export function StudioOpeningScreen() {
+  return <div className="studio-onboard-shell is-sign-in">
+    <StudioOnboardHeader />
+    <StudioEntryCard labelledBy="studio-opening-heading">
+      <div className="studio-sign-in-intro" role="status">
+        <div>
+          <h1 className="headings-m-bold" id="studio-opening-heading">Opening Brisk…</h1>
+        </div>
+      </div>
+    </StudioEntryCard>
+  </div>;
+}
+
+export function StudioOnboardHeader() {
   return (
     <header className="studio-onboard-header">
       <div className="studio-onboard-brand" aria-label="Brisk">
@@ -420,6 +430,7 @@ function StudioOnboardHeader() {
 }
 
 function StudioSignIn({
+  googleSignIn,
   magicLinkSent,
   workEmail,
   onContinue,
@@ -427,6 +438,7 @@ function StudioSignIn({
   onEmailSubmit,
   onSignIn,
 }: {
+  googleSignIn?: GoogleSignIn;
   magicLinkSent: boolean;
   workEmail: string;
   onContinue: () => void;
@@ -435,19 +447,24 @@ function StudioSignIn({
   onSignIn: (method: StudioSignInMethod) => void;
 }) {
   const [workEmailIsValid, setWorkEmailIsValid] = useState(false);
+  const emailSignIn = googleSignIn?.email;
+  const showMagicLink = emailSignIn?.requested || (!googleSignIn && magicLinkSent);
 
   return (
-    <StudioEntryCard labelledBy={magicLinkSent ? "studio-magic-link-heading" : "studio-sign-in-heading"}>
-        {magicLinkSent ? (
+    <StudioEntryCard labelledBy={showMagicLink ? "studio-magic-link-heading" : "studio-sign-in-heading"}>
+        {showMagicLink ? (
           <div className="studio-magic-link-state" role="status">
             <div>
               <h1 className="headings-m-bold" id="studio-magic-link-heading">Check your inbox</h1>
-              <p className="paragraph-s">
+              {emailSignIn ? <p className="paragraph-s">
+                If this email can access Brisk, you’ll receive a sign-in link. Open it in this browser.
+              </p> : <p className="paragraph-s">
                 We sent a sign-in link to <strong>{workEmail}</strong>.
-              </p>
+              </p>}
             </div>
-            <Button size="M" type="button" variant="primary" onClick={onContinue} className="studio-full-width-button">
-              Open sign-in link
+            <Button size="M" type="button" variant={emailSignIn ? "secondary" : "primary"}
+              onClick={emailSignIn?.reset ?? onContinue} className="studio-full-width-button">
+              {emailSignIn ? "Back to sign-in" : "Open sign-in link"}
             </Button>
           </div>
         ) : (
@@ -457,38 +474,55 @@ function StudioSignIn({
                 <h1 className="headings-m-bold" id="studio-sign-in-heading">
                   Start your Brisk studio
                 </h1>
-                <p className="paragraph-s">
-                  Create your workspace, add your first Client and start a real video in under 10 minutes.
-                </p>
               </div>
             </div>
 
-            <div className="studio-sign-in-options">
+            {googleSignIn?.signedIn ? (
+              <div className="studio-sign-in-options">
+                <p role="status" className="paragraph-s">You’re signed in with Google. You can preview Studio setup now.</p>
+                <Button size="M" className="studio-full-width-button" disabled={googleSignIn.busy} onClick={() => onSignIn("google")}>
+                  Continue to Studio setup
+                </Button>
+                <Button size="M" variant="secondary" className="studio-full-width-button" disabled={googleSignIn.busy} onClick={googleSignIn.onSignOut}>
+                  Sign out
+                </Button>
+              </div>
+            ) : <div className="studio-sign-in-options">
               <Button
                 size="M"
                 type="button"
                 variant={workEmailIsValid ? "secondary" : "primary"}
-                onClick={() => onSignIn("google")}
+                disabled={googleSignIn?.busy}
+                onClick={googleSignIn?.onStart ?? (() => onSignIn("google"))}
                 className="studio-full-width-button studio-google-button"
               >
-                <Image src="/assets/logos/google.svg" alt="" width={20} height={20} />
+                {!emailSignIn ? <Image src="/assets/logos/google.svg" alt="" width={20} height={20} /> : null}
                 Continue with Google
               </Button>
-            </div>
+            </div>}
+            {googleSignIn?.message ? <p role="status" className="paragraph-s">{googleSignIn.message}</p> : null}
 
+            {(!googleSignIn || (emailSignIn && !googleSignIn.signedIn)) && <>
             <div className="studio-sign-in-divider" aria-hidden="true">
               <span />
               <strong className="label-xs-semibold">or</strong>
               <span />
             </div>
 
-            <form className="studio-email-sign-in" onSubmit={onEmailSubmit}>
+            <form className="studio-email-sign-in" onSubmit={event => {
+              if (emailSignIn) {
+                event.preventDefault();
+                if (workEmailIsValid && !googleSignIn?.busy) emailSignIn.request(workEmail);
+              } else onEmailSubmit(event);
+            }}>
               <Input
                 id="studio-work-email"
                 name="email"
                 autoComplete="email"
                 label="Work email"
                 type="email"
+                required={Boolean(emailSignIn)}
+                disabled={googleSignIn?.busy}
                 placeholder="you@yourstudio.com"
                 value={workEmail}
                 onChange={(event) => {
@@ -500,18 +534,20 @@ function StudioSignIn({
                 size="M"
                 type="submit"
                 variant={workEmailIsValid ? "primary" : "secondary"}
+                disabled={googleSignIn?.busy}
                 className="studio-full-width-button"
               >
                 Email me a sign-in link
               </Button>
             </form>
+            </>}
           </>
         )}
     </StudioEntryCard>
   );
 }
 
-function StudioAiSetupShell({
+export function StudioAiSetupShell({
   answer,
   followUpAnswers,
   followUpStepId,
@@ -588,8 +624,6 @@ function StudioFirstClientHandoff() {
   } = usePrototypeState();
   const onboardingClient = state.clients.find((client) => client.workspaceId === state.session.activeWorkspaceId
     && client.id === state.onboarding.clientId) ?? null;
-  const [clientName, setClientName] = useState(onboardingClient?.name ?? "");
-  const [showSkipConfirmation, setShowSkipConfirmation] = useState(false);
   const dashboardDestinationRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -605,17 +639,23 @@ function StudioFirstClientHandoff() {
     router.replace(destination);
   }, [completeOnboarding, hasHydrated, onboardingClient, router, state.onboarding.step, state.session.activeWorkspaceId]);
 
-  function addFirstClient() {
-    if (!clientName.trim()) return;
-    createClient({ name: clientName.trim() });
-  }
-
   function skipClientSetup() {
     completeOnboarding();
     router.push("/active-videos");
   }
 
   if (!hasHydrated || onboardingClient) return null;
+  return <StudioFirstClientStep onAdd={name => createClient({ name })} onSkip={skipClientSetup} />;
+}
+
+export function StudioFirstClientStep({ onAdd, onSkip, busy = false, message }: {
+  onAdd: (name: string) => void;
+  onSkip: () => void;
+  busy?: boolean;
+  message?: string;
+}) {
+  const [clientName, setClientName] = useState("");
+  const [showSkipConfirmation, setShowSkipConfirmation] = useState(false);
 
   return (
     <section className="studio-first-project studio-first-client-step" aria-labelledby="studio-first-client-heading">
@@ -627,14 +667,20 @@ function StudioFirstClientHandoff() {
         <Input
           label="Client name"
           value={clientName}
+          disabled={busy}
           onChange={(event) => setClientName(event.target.value)}
         />
+        {message ? <p role="alert" className="paragraph-s studio-review-validation">{message}</p> : null}
         {showSkipConfirmation ? (
-          <ConfirmationDialog title="Skip adding a Client?" description="You can add your first Client from the Studio dashboard whenever you are ready." cancelLabel="Back" confirmLabel="Skip for now" onCancel={() => setShowSkipConfirmation(false)} onConfirm={skipClientSetup} />
+          <ConfirmationDialog title="Skip adding a Client?" description="You can add your first Client from the Studio dashboard whenever you are ready." cancelLabel="Back" confirmLabel="Skip for now" onCancel={() => setShowSkipConfirmation(false)} onConfirm={() => {
+            if (busy) return;
+            setShowSkipConfirmation(false);
+            onSkip();
+          }} />
         ) : (
           <div className="studio-onboarding-step-actions">
-            <Button size="M" variant="secondary" onClick={() => setShowSkipConfirmation(true)}>I don&apos;t have a Client yet</Button>
-            <Button size="M" variant="primary" disabled={!clientName.trim()} onClick={addFirstClient}>Add a Client</Button>
+            <Button size="M" variant="secondary" disabled={busy} onClick={() => setShowSkipConfirmation(true)}>I don&apos;t have a Client yet</Button>
+            <Button size="M" variant="primary" disabled={busy || !clientName.trim()} onClick={() => onAdd(clientName.trim())}>Add a Client</Button>
           </div>
         )}
       </div>
@@ -670,12 +716,12 @@ function StudioAnalysisHandoff({
   );
 }
 
-function StudioOnboardProgress({
+export function StudioOnboardProgress({
   activeStageId,
   onStageSelect,
 }: {
   activeStageId: StudioOnboardStageId;
-  onStageSelect: (stageId: StudioOnboardStageId) => void;
+  onStageSelect?: (stageId: StudioOnboardStageId) => void;
 }) {
   const activeStageIndex = studioOnboardStages.findIndex((stage) => stage.id === activeStageId);
 
@@ -687,7 +733,7 @@ function StudioOnboardProgress({
 
           return (
             <li className={state} key={stage.id} aria-current={state === "active" ? "step" : undefined}>
-              {state === "complete" ? (
+              {state === "complete" && onStageSelect ? (
                 <button
                   className="studio-progress-stage-action"
                   type="button"

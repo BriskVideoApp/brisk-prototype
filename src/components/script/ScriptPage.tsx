@@ -1,5 +1,6 @@
 "use client";
 
+import { useAskBriskStageSource } from "@/components/ai/BriskAiContext";
 import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/ConfirmationDialog";
 
 
@@ -33,7 +34,8 @@ import type {
   ScriptAiPanelPreset,
   ScriptAiRowDraft,
 } from "@/components/script-ai/ScriptAiPanel";
-import { useBriskAi } from "@/components/ai/BriskAiContext";
+import { insertScriptVisuals } from "@/data/script-visuals";
+import { useBriskAi, type BriskAiResponseDraft } from "@/components/ai/BriskAiContext";
 import {
   FloatingCommentShell,
   getFloatingCommentPosition,
@@ -109,6 +111,7 @@ type ScriptVersionMeta = {
 };
 
 type StoredScriptDraft = {
+  started?: boolean;
   versions: ScriptVersion[];
   versionMetaById: Record<string, ScriptVersionMeta>;
   selectedVersionId: string;
@@ -206,7 +209,7 @@ export function ScriptPage({
   const { openAssistant, registerResponseDraftHandler } = useBriskAi();
   const { selectedRole } = usePrototypeRole();
   const viewer = usePrototypeViewer();
-  const { state: prototypeState } = usePrototypeState();
+  const { state: prototypeState, studioPreviewAccess } = usePrototypeState();
   const currentUserId = viewer?.chatUserId ?? "user-tom";
   const legacyDraftStorageKey = `brisk-script-draft-v1:${prototypeState.session.activeWorkspaceId}:${project.id}`;
   const draftStorageKey = isolateLegacyDraft
@@ -277,6 +280,7 @@ export function ScriptPage({
   const [toastMessage, setToastMessage] = useState(initialToastMessage);
   const [saveState, setSaveState] = useState<"Saved" | "Saving...">("Saved");
   const [lastSavedAt, setLastSavedAt] = useState(initialSavedAt);
+  const [started, setStarted] = useState(false);
   const [loadedDraftKey, setLoadedDraftKey] = useState<string | null>(null);
   const [isAiPanelOpen, setIsAiPanelOpen] = useState(false);
   const [isAiPanelMinimised, setIsAiPanelMinimised] = useState(false);
@@ -301,7 +305,7 @@ export function ScriptPage({
   const visualInputRefs = useRef(new Map<string, HTMLTextAreaElement>());
   const scriptTitleInputRef = useRef<HTMLInputElement | null>(null);
   const isCancellingScriptTitleRenameRef = useRef(false);
-  const applyAiDraftRef = useRef<(draft: string) => boolean>(() => false);
+  const applyAiDraftRef = useRef<(response: BriskAiResponseDraft) => boolean>(() => false);
   const selectedRows = rows.filter((row) => selectionState.selectedRowIds.has(row.id));
   const visibleRows = rows.filter((row) => !row.deletedMeta);
   const hasVisuals = visibleRows.some((row) => row.visuals.trim() || row.media.length > 0);
@@ -342,6 +346,17 @@ export function ScriptPage({
   const visibleOpenComments = openCommentRowId ? commentsByRow.get(openCommentRowId) ?? [] : [];
   const shouldShowAi = activeSubtabId === "transcripts" || !isCustomer || showAiToCustomer;
   const selectedVersion = versions.find((version) => version.id === selectedVersionId) ?? versions[versions.length - 1] ?? latestVersion;
+  useAskBriskStageSource(project.id, "script", () => loadedDraftKey === draftStorageKey && !previewVersionId ? {
+    scriptRowIds: visibleRows.map(row => row.id),
+    hasScriptWords: totalWords > 0,
+    label: `Script ${selectedVersion.label}`, versionQuery: `?version=${encodeURIComponent(selectedVersion.id)}`, text: JSON.stringify({
+      transcripts: activeSubtabId === "transcripts" && !isCustomer ? projectTranscriptClips.map(clip => ({
+        clip: clip.mediaAssetId, excerpts: clip.paragraphs.map(({ text, speakerName, startTimeSeconds }) => ({ text, speakerName, startTimeSeconds })),
+      })) : undefined,
+      selection: aiSelectionContext.selectedText,
+      rows: visibleRows.map(({ id, words, visuals, durationSeconds }) => ({ id, words, visuals, durationSeconds })),
+    }),
+  } : null);
   const previewVersion = previewVersionId ? versions.find((version) => version.id === previewVersionId) ?? null : null;
   const revealSearchRow = (rowId: string) => {
     setActiveSubtabId("script");
@@ -354,13 +369,18 @@ export function ScriptPage({
   }, [highlightedRowId, activeSubtabId]);
   const searchedRow = searchParams.get("searchRow");
   const searchedVersion = searchParams.get("version");
+  const returningToStockPicker = searchParams.get("picker") === "stock";
   useEffect(() => {
     if (!searchedRow || loadedDraftKey !== draftStorageKey) return;
     if (searchedVersion && searchedVersion !== selectedVersion.id && versions.some((version) => version.id === searchedVersion)) previewVersionForReadOnly(searchedVersion);
     revealSearchRow(searchedRow);
+    if (returningToStockPicker && !isScriptApproved && !isPreviewingVersion) {
+      setVisualsOverride(true);
+      setOpenMediaMenuRowId(searchedRow);
+    }
     // A search link opens an existing version as a read-only preview, without restoring it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchedRow, searchedVersion, loadedDraftKey, draftStorageKey]);
+  }, [searchedRow, searchedVersion, returningToStockPicker, loadedDraftKey, draftStorageKey]);
   const scriptSearchEntries = visibleRows.map((row, index) => ({
     id: `script:${project.id}:${row.id}`, source: `script:${project.id}`, kind: "Scripts" as const,
     title: `Row ${index + 1}`, text: `${row.words} ${row.visuals}`, meta: `${project.clientName} · ${project.name} · ${(previewVersion ?? selectedVersion).label}`,
@@ -430,6 +450,7 @@ export function ScriptPage({
           };
         }
       }
+      setStarted(restored?.started === true);
       if (restored) {
         const restoredVersions = cloneVersions(restored.versions);
         const restoredVersion = restoredVersions.find((version) => version.id === restored.selectedVersionId)
@@ -452,11 +473,11 @@ export function ScriptPage({
   useEffect(() => {
     if (loadedDraftKey !== draftStorageKey) return;
     try {
-      window.localStorage.setItem(draftStorageKey, JSON.stringify({ versions, versionMetaById, selectedVersionId, comments, lastSavedAt }));
+      window.localStorage.setItem(draftStorageKey, JSON.stringify({ started, versions, versionMetaById, selectedVersionId, comments, lastSavedAt }));
     } catch {
       setSaveState("Saving...");
     }
-  }, [comments, draftStorageKey, lastSavedAt, loadedDraftKey, selectedVersionId, versionMetaById, versions]);
+  }, [comments, draftStorageKey, lastSavedAt, loadedDraftKey, selectedVersionId, started, versionMetaById, versions]);
   useEffect(() => {
     if (loadedDraftKey !== draftStorageKey || scriptStageStatus.state !== "done") return;
     const hasVersionContent = versions.some((version) => version.rows.some((row) =>
@@ -535,6 +556,7 @@ export function ScriptPage({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.target instanceof Element && event.target.closest(".ask-brisk-panel, [data-brisk-popover]")) return;
       const isUndo = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z" && !event.shiftKey;
       const isRedo =
         ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z" && event.shiftKey) ||
@@ -1623,7 +1645,7 @@ export function ScriptPage({
       }),
     );
     setFloatingToolbar((currentToolbar) => ({ ...currentToolbar, visible: false }));
-    setToastMessage("Selection replaced by ChopChop AI.");
+    setToastMessage("Selection replaced by Brisk.");
   };
 
   const createScriptDocumentFromAi = (draftRows: ScriptAiRowDraft[]) => {
@@ -1642,12 +1664,12 @@ export function ScriptPage({
       [nextVersion.id]: { ...defaultVersionMeta },
     }));
     addDocHistoryEntry({
-      title: `Tom created ${nextLabel} with ChopChop AI`,
+      title: `Tom created ${nextLabel} with Brisk`,
       detail: "Generated a fresh script version from the brief.",
       actor: "Tom",
       time: "Just now",
     });
-    activateVersion(nextVersion, nextRows, `${nextLabel} created from ChopChop AI`);
+    activateVersion(nextVersion, nextRows, `${nextLabel} created from Brisk`);
   };
 
   const replaceActiveRowVisuals = (visuals: string) => {
@@ -1674,7 +1696,7 @@ export function ScriptPage({
 
       return [...currentRows.slice(0, insertIndex), ...aiRows, ...currentRows.slice(insertIndex)];
     });
-    setToastMessage("ChopChop AI rows inserted.");
+    setToastMessage("Brisk rows inserted.");
   };
 
   const replaceWordsColumnWithAiDraft = (draft: string) => {
@@ -1718,8 +1740,8 @@ export function ScriptPage({
           deletedMeta: undefined,
           textMarks: undefined,
           change: {
-            added: "Added by Brisk AI just now",
-            author: "Brisk AI",
+            added: "Added by Brisk just now",
+            author: "Brisk",
           },
         };
       },
@@ -1731,14 +1753,29 @@ export function ScriptPage({
     setSelectionState({ lastRowId: null, selectedRowIds: new Set<string>() });
     setActiveCommentAnchor(overallCommentAnchor);
     setFloatingToolbar((currentToolbar) => ({ ...currentToolbar, visible: false }));
+    setStarted(true);
     setToastMessage("Script added to the Words column.");
     return true;
   };
 
-  applyAiDraftRef.current = replaceWordsColumnWithAiDraft;
+  applyAiDraftRef.current = ({ draft, visuals }) => {
+    if (!visuals?.length) return replaceWordsColumnWithAiDraft(draft);
+    if (!guardEditable()) return false;
+    const nextRows = insertScriptVisuals(rows, visuals);
+    if (!nextRows) {
+      setToastMessage("These visuals no longer match the script rows. Ask Brisk for an updated visual pass.");
+      return false;
+    }
+    pushRows(nextRows);
+    setActiveSubtabId("script");
+    setVisualsOverride(true);
+    setHasEditedThisSession(true);
+    setToastMessage("Visuals added to the script.");
+    return true;
+  };
 
   useEffect(() => registerResponseDraftHandler((response) => (
-    response.stage === "script" ? applyAiDraftRef.current(response.draft) : false
+    response.stage === "script" ? applyAiDraftRef.current(response) : false
   )), [registerResponseDraftHandler]);
 
   const focusCommentComposer = () => {
@@ -2147,6 +2184,14 @@ export function ScriptPage({
     </div>
   );
 
+  const isNewScript = activeSubtabId === "script" && !started && !isScriptApproved && !isPreviewingVersion
+    && versions.length === 1 && !selectedVersion.approvedSnapshot && !comments.length
+    && !hasScriptContent && rows.every(row => row.id === emptyScriptRowId && !row.deletedMeta && !row.source)
+    && canActOnProject(viewer, project, prototypeState, "edit", "script");
+  const showStart = isNewScript && loadedDraftKey === draftStorageKey;
+  const showDocument = activeSubtabId === "script" && !isNewScript;
+  const canDraft = studioPreviewAccess === "ready" || project.id === "loom-launch-film";
+
   return (
     <main className={`script-shell script-density-${density} ${isCustomer ? "customer" : "studio"} ${activeSubtabId === "transcripts" ? "transcripts-active" : "script-ai-entry-active"} ${isCommentsOverviewOpen ? "comments-overview-open" : ""}`}>
       <ProjectStageHeader
@@ -2157,13 +2202,27 @@ export function ScriptPage({
         actions={activeSubtabId === "script" ? <StageShareControl {...scriptShareProps} allowProjectScope initialLinkOpens="stageOnly" /> : undefined}
       />
 
-      {activeSubtabId === "script" ? renderDocumentHeader() : null}
+      {showDocument ? renderDocumentHeader() : null}
 
       <section
         className={`script-body ${isCommentsOverviewOpen ? "comments-overview-open" : ""}`}
         ref={scriptBodyRef}
       >
-        {activeSubtabId === "script" ? (
+        {showStart ? (
+          <div className="brief-landing-centre" aria-labelledby="script-start-heading">
+            <h1 id="script-start-heading">How would you like to start your script?</h1>
+            <div className="script-start-actions">
+              <Button type="button" variant="secondary" onClick={() => {
+                setStarted(true);
+                focusRowWords(emptyScriptRowId);
+              }}><DsIcon name="pencil-simple" size={16} />Write from scratch</Button>
+              <Button type="button" variant="primary" disabled={!canDraft} onClick={() => {
+                openAssistant({ scriptDraftProjectId: project.id, prompt: "Help me write the first draft of this script from the Brief." });
+              }}><DsIcon name="star-four" size={16} />Draft with Brisk</Button>
+            </div>
+            {!canDraft ? <p className="brief-landing-guidance paragraph-s">Brisk drafting is available in the connected Studio preview.</p> : null}
+          </div>
+        ) : showDocument ? (
           <>
         <div className="script-editor-column">
           {previewVersion ? (
@@ -2305,7 +2364,7 @@ export function ScriptPage({
         ) : null}
       </section>
 
-      {activeSubtabId === "script" ? <footer className={`script-word-footer word-${wordState}`}>
+      {showDocument ? <footer className={`script-word-footer word-${wordState}`}>
         <div className="script-word-footer-inner">
           <div className="script-word-footer-status">
             <div className="script-word-footer-copy">
@@ -2322,7 +2381,7 @@ export function ScriptPage({
         </div>
       </footer> : null}
 
-      {activeSubtabId === "script" ? <FloatingSelectionToolbar
+      {showDocument ? <FloatingSelectionToolbar
         state={floatingToolbar}
         actions={[
           {

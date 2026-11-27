@@ -255,11 +255,11 @@ export function ScriptAiPanel({
         className="script-ai-panel minimised"
         ref={panelRef}
         style={{ left: position.x, top: position.y }}
-        aria-label="ChopChop AI minimised"
+        aria-label="Brisk minimised"
       >
         <button className="script-ai-minimised-main label-xs-semibold" type="button" onClick={() => onMinimise(false)}>
           <DsIcon name="chopchop-ai" size={16} />
-          ChopChop AI
+          Brisk
         </button>
         <SourcesControl
           isOpen={isSourcesPopoverOpen}
@@ -278,10 +278,10 @@ export function ScriptAiPanel({
       className="script-ai-panel chat-first"
       ref={panelRef}
       style={{ left: position.x, top: position.y }}
-      aria-label="ChopChop AI panel"
+      aria-label="Brisk panel"
     >
       <header className="script-ai-header" onMouseDown={startDrag}>
-        <h2 className="heading-3xs">ChopChop AI</h2>
+        <h2 className="heading-3xs">Brisk</h2>
         <div className="script-ai-actions">
           <button className="script-quiet-icon" type="button" aria-label="Minimise AI" onClick={() => onMinimise(true)}>
             -
@@ -293,9 +293,9 @@ export function ScriptAiPanel({
       </header>
 
       {messages.length > 0 || isTyping ? (
-        <div className="script-ai-thread" ref={threadRef} aria-label="ChopChop AI chat thread">
+        <div className="script-ai-thread" ref={threadRef} aria-label="Brisk chat thread">
           {messages.map((message) => (
-            <article className={`script-ai-message ${message.role}`} key={message.id}>
+            <article className={`script-ai-message ${message.role}`} key={message.id} aria-label={message.role === "user" ? "You" : "Brisk"}>
               <p className="paragraph-s">{message.body}</p>
               {message.role === "assistant" ? (
                 <div className="script-ai-message-actions">
@@ -311,7 +311,7 @@ export function ScriptAiPanel({
               ) : null}
             </article>
           ))}
-          {isTyping ? <p className="script-ai-typing label-xs">ChopChop AI is thinking…</p> : null}
+          {isTyping ? <p className="script-ai-typing label-xs">Brisk is thinking…</p> : null}
         </div>
       ) : null}
 
@@ -332,7 +332,7 @@ export function ScriptAiPanel({
         ) : null}
         <textarea
           className="script-ai-input label-s"
-          placeholder="Ask ChopChop AI…"
+          placeholder="Write a message…"
           value={inputValue}
           onChange={(event) => setInputValue(event.target.value)}
           onKeyDown={(event) => handleInputKeyDown(event, submitPrompt, inputValue)}

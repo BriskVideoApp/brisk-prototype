@@ -36,7 +36,7 @@ export type StudioAiPlaybook = {
   clientAccessEnabled: boolean;
 };
 
-export type BriskAiStage = "brief" | "script" | "shoot" | "media" | "edit" | "masters" | "project" | "workspace";
+export type BriskAiStage = "brief" | "script" | "storyboard" | "shoot" | "media" | "edit" | "masters" | "project" | "workspace";
 
 export type BriskAiSourceKind =
   | "studio"
@@ -81,7 +81,21 @@ export type BriskAiCitation = {
   commentId?: string;
 };
 
+export type StoryboardSketch = {
+  rowId?: string;
+  caption: string;
+  silhouette: string;
+  lines: string;
+};
+
 export type BriskAiResponse = {
+  storyboardFrames?: StoryboardSketch[];
+  scriptRowIds?: string[];
+  visualVersionQuery?: string;
+  stageReply?: boolean;
+  scriptVersionQuery?: string;
+  visualDirection?: string;
+  sourceLabels?: string[];
   title: string;
   body: string;
   links?: Array<{ label: string; href: string }>;
@@ -326,6 +340,7 @@ export const stageActionPrompts: Record<BriskAiStage, readonly string[]> = {
     "Improve the call to action",
     "Check against the AI Brand Profile",
   ],
+  storyboard: ["Plan frames from the Brief", "Review the sequence", "Suggest a stronger opening frame"],
   edit: [
     "Review this edit",
     "Check brief alignment",

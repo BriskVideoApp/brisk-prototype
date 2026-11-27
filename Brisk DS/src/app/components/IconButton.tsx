@@ -5,7 +5,7 @@ interface IconButtonProps extends Omit<ComponentPropsWithRef<'button'>, 'size'> 
   children: ReactNode;
   'aria-label': string;
   size?: 'S' | 'M';
-  variant?: 'quiet' | 'secondary';
+  variant?: 'quiet' | 'secondary' | 'primary';
   shape?: 'square' | 'circle';
   tooltip?: string;
   tooltipPlacement?: 'top' | 'bottom';

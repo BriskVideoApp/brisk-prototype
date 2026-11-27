@@ -1,0 +1,16 @@
+import { askBriskBriefDraftEnabled, createAskBriskDraftApi } from "@/backend/ask-brisk-draft-api";
+import { httpTestEnvironment } from "@/backend/http-test-api";
+
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
+export async function POST(request: Request, context: { params: Promise<{ surface: string }> }) {
+  const { surface } = await context.params;
+  if (surface !== "brief-draft" && surface !== "mcp" && surface !== "stage" && surface !== "brief-rewrite" && surface !== "draft-rewrite" && surface !== "reference-analysis") return new Response(null, { status: 404 });
+  return createAskBriskDraftApi(httpTestEnvironment(), {
+    enabled: askBriskBriefDraftEnabled(),
+    budgetId: process.env.BRISK_TEST_ASK_BRISK_BUDGET_ID ?? "",
+    model: process.env.BRISK_TEST_ASK_BRISK_MODEL,
+    getServerKey: () => process.env.BRISK_OPENAI_API_KEY ?? "",
+  })(request, surface);
+}

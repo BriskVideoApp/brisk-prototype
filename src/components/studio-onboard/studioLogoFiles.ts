@@ -1,3 +1,12 @@
+import { studioLogoMaxBytes } from "@/backend/studio-onboarding";
+
+export const connectedStudioLogoTypes = "image/png,image/jpeg,image/gif,image/webp";
+export const connectedStudioLogoError = "Choose a PNG, JPEG, GIF or WebP logo of up to 256 KB.";
+
+export function validConnectedStudioLogo(file: File) {
+  return file.size <= studioLogoMaxBytes && connectedStudioLogoTypes.split(",").includes(file.type);
+}
+
 export function readFileAsDataUrl(file: File) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();

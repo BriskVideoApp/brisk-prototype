@@ -55,7 +55,14 @@ export type StudioIntegration = {
 
 export type StudioIntegrations = Record<StudioIntegrationId, StudioIntegration>;
 
+export const stockProviderNames = { magnific: "Magnific", artgrid: "Artgrid" } as const;
+export type StockProvider = keyof typeof stockProviderNames;
+export type StockConnectionStatus = "Not connected" | "Connected" | "Needs attention";
+export type StockConnections = Record<StockProvider, StockConnectionStatus>;
+export const demoStockConnections: StockConnections = { magnific: "Not connected", artgrid: "Needs attention" };
+
 export type StudioSettings = {
+  stockConnectionsByWorkspace: Record<string, StockConnections>;
   details: StudioDetails;
   branding: StudioBranding;
   production: StudioProductionDefaults;
@@ -65,6 +72,7 @@ export type StudioSettings = {
 };
 
 export const initialStudioSettings: StudioSettings = {
+  stockConnectionsByWorkspace: {},
   details: {
     name: "ChopChop Film",
     legalName: "ChopChop Film Pty Ltd",
@@ -128,6 +136,7 @@ export const initialStudioSettings: StudioSettings = {
 
 export function cloneStudioSettings(settings: StudioSettings): StudioSettings {
   return {
+    stockConnectionsByWorkspace: { ...settings.stockConnectionsByWorkspace },
     details: { ...initialStudioSettings.details, ...settings.details },
     branding: {
       ...settings.branding,

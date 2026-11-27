@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { EditingDialog } from "../../../Brisk DS/src/app/components/EditingDialog";
@@ -35,8 +36,9 @@ export function StudioIntegrationsPage() {
   }
 
   return <section className="studio-settings-section" aria-label="Studio messaging connections">
+    <Link className="customer-message-templates-back label-s-semibold" href="/settings/studio/connections#messaging">Back to Connections</Link>
     <div className="studio-setup-settings-panel">
-      {integrationIds.map((id) => <SettingsSummaryRow key={id} title={<SourceLogo source={id} size={20} withLabel tooltipFocusable={false} />} headingAs="h2"
+      {integrationIds.map((id) => <SettingsSummaryRow key={id} title={<span id={id}><SourceLogo source={id} size={20} withLabel tooltipFocusable={false} /></span>} headingAs="h2"
         action={<Button size="S" variant="secondary" onClick={() => setSelected(id)}>{studio.integrations[id].connected ? "Manage" : "Reconnect"} {getSourceLabel(id)}</Button>}>
         <strong className="label-m-semibold">{studio.integrations[id].detail}</strong>
         <span className="paragraph-s">{studio.integrations[id].connected ? "Connected" : "Reconnect required"}</span>

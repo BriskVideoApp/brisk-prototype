@@ -11,6 +11,8 @@ import {
 } from "@/components/navigation/prototypeNavigation";
 import { useMediaLibrary } from "@/components/media/MediaLibraryContext";
 import { useProjectCompletion } from "@/components/project/ProjectCompletionContext";
+import { ProjectReferencePicker } from "@/components/studio-references/StudioReferences";
+import { useStageReorder } from "./useStageReorder";
 import { useProjectFlow } from "@/components/project/ProjectFlowContext";
 import { useProjectStageStatus } from "@/components/project/ProjectStageStatusContext";
 import { ProjectFlowAdjuster } from "@/components/production-flow/ProjectFlowAdjuster";
@@ -43,7 +45,7 @@ export function ProjectStageHeader({ actions, activeStage, activeUtility, mediaC
   const { assetViews } = useMediaLibrary();
   const { getProjectStages } = useProjectStageStatus();
   const { getStoryboardStatus } = useStoryboard();
-  const { getProjectFlow } = useProjectFlow();
+  const { getProjectFlow, reorderProjectStage } = useProjectFlow();
   const projectStages = getProjectStages(project);
   const storyboardStatus = getStoryboardStatus(project.id);
   const projectFlow = getProjectFlow(project);
@@ -52,6 +54,8 @@ export function ProjectStageHeader({ actions, activeStage, activeUtility, mediaC
   const isProjectDelivered = project.status === "Completed" || Boolean(completionRecords[project.id]);
   const currentStageKey = activeUtility ? undefined : activeStage ?? getCurrentProjectStage(projectHeaderStages, projectStages, storyboardStatus)?.key;
   const { selectedRole } = usePrototypeRole();
+  const reorder = useStageReorder(projectFlow.stages, selectedRole === "Studio Staff", (stage, before) => reorderProjectStage(project, stage, before));
+  const dragged = projectHeaderStages.find(stage => stage.key === reorder.drag?.stage);
   const { state } = usePrototypeState();
   const viewer = usePrototypeViewer();
   const studioName = state.workspaces.find((workspace) => workspace.id === state.session.activeWorkspaceId)?.name ?? "Studio";
@@ -135,13 +139,16 @@ export function ProjectStageHeader({ actions, activeStage, activeUtility, mediaC
               ? <StageShareControl {...projectShareProps} context="media" scopeType="stage" shareTitle="Media" shareUrl={mediaHref} allowProjectScope />
               : <ShareActionRow {...projectShareProps} showSend={false} showApprove={false} />
               : null}
+            {(activeStage === "brief" || activeStage === "script" || activeStage === "edit") && <ProjectReferencePicker key={project.id} project={project.id} />}
             {actions}
           </div>
         </div>
         <div className="project-stage-flow-area" aria-label={`${project.clientBadge} ${project.name}`}>
           <div className="project-stage-flow-navigation" ref={navigationRef}>
             <ol
+              ref={reorder.track}
               className="project-stage-track"
+              data-dragging={dragged ? true : undefined}
               aria-label="Sequential production stages"
               style={{ gridTemplateColumns: `repeat(${Math.max(projectHeaderStages.length, 1)}, minmax(0, 1fr))` }}
             >
@@ -152,6 +159,7 @@ export function ProjectStageHeader({ actions, activeStage, activeUtility, mediaC
                 const href = getProjectStageHref(project.id, stage.key);
                 const isCurrentStage = stage.key === currentStageKey;
                 const statusLabel = getProjectStageStatusLabel(presentationState, project.clientName, studioName);
+                const dragHandlers = reorder.handlers(stage.key);
                 const chipContent = (
                   <span className="project-stage-icon-surface" aria-hidden="true">
                     <DsIcon name={stage.icon} size={24} />
@@ -160,13 +168,20 @@ export function ProjectStageHeader({ actions, activeStage, activeUtility, mediaC
 
                 return (
                   <li
-                    className={`project-stage-step is-${presentationState} ${isCurrentStage ? "is-current" : ""}`}
                     key={stage.key}
+                    className={`project-stage-step is-${presentationState} ${isCurrentStage ? "is-current" : ""}`}
+                    data-flow-stage={stage.key}
+                    data-lifted={stage.key === dragged?.key || undefined}
+                    data-insert-after={index === projectHeaderStages.length - 1 && reorder.drag?.before === null || undefined}
+                    data-insert-before={stage.key === reorder.drag?.before || undefined}
+                    {...dragHandlers}
                   >
                     {href ? (
                       <Link
                         className="project-stage-chip"
                         data-tooltip={statusLabel}
+                        draggable={selectedRole === "Studio Staff" ? false : undefined}
+                        aria-keyshortcuts={dragHandlers["data-reorderable"] ? "Alt+ArrowLeft Alt+ArrowRight" : undefined}
                         href={href}
                         aria-label={`${getProjectStageLinkLabel(stage.key, stage.label)}: ${statusLabel}`}
                         aria-current={isCurrentStage ? "step" : undefined}
@@ -227,6 +242,10 @@ export function ProjectStageHeader({ actions, activeStage, activeUtility, mediaC
               <span className="project-stage-label label-xs-semibold">{mediaLabel}</span>
             </div>
           </div>
+          {dragged && reorder.drag && <div aria-hidden="true" className="column-drag-ghost project-stage-drag-ghost label-s-semibold"
+            style={{ left: reorder.drag.x, top: reorder.drag.y }}>
+            <DsIcon name={dragged.icon} size={20} />{dragged.label}
+          </div>}
           {selectedRole === "Studio Staff" ? (
             <div className="project-stage-flow-adjuster">
               <ProjectFlowAdjuster project={project} />

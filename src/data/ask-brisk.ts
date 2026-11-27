@@ -5,18 +5,45 @@ import type { ScopedProject } from "@/data/prototype-state";
 import type { ProductionFlowStageKey } from "@/data/production-flow";
 import { getProjectStageHref } from "@/data/project-fixtures";
 
+export const briefProgressLabels = {
+  "preparing-reference": "Checking your reference clip…",
+  "reviewing-reference": "Checking your reference clip…",
+  reviewing: "Checking which brief details are still missing…",
+  drafting: "Drafting your Brief…",
+} as const;
+
+export type BriefProgress = keyof typeof briefProgressLabels;
+
 export type BriefAssistantState = {
   messages: ChatMessage[];
   started: boolean;
   answerCount: number;
   drafted: boolean;
-  drafting: boolean;
+  progress: BriefProgress | null;
   sourcePrompt: string;
   mode: "landing" | "steps";
   step: BriefStepId;
   fields: BriefFields;
   logline: Logline;
 };
+
+export function groupBriefQuestions(messages: ChatMessage[]): ChatMessage[] {
+  function isFollowUp(message?: ChatMessage) {
+    return message?.role === "ai" && message.tone === "question" && message.questionIndex === undefined
+      && !message.scope && !message.sources?.length && !message.attachments?.length;
+  }
+
+  const grouped: ChatMessage[] = [];
+  for (const message of messages) {
+    const previous = grouped.at(-1);
+    if (previous && isFollowUp(previous) && isFollowUp(message)) {
+      grouped[grouped.length - 1] = { ...previous, body: `${previous.body.trim()}\n\n${message.body.trim()}` };
+    } else {
+      grouped.push(message);
+    }
+  }
+  return grouped;
+}
 
 export type AskProject = ScopedProject & {
   assistantStages: Array<{ key: ProductionFlowStageKey; label: string; status: StageStatus }>;
@@ -49,7 +76,7 @@ export function getAskInsights(projects: AskProject[], isClient: boolean, priori
     const body = (waiting
       ? current.status.assignedTo ? `${current.label}${current.status.reviewVersion ? ` ${current.status.reviewVersion}` : ""} is waiting on ${isClient && clientTurn ? "your team" : current.status.assignedTo}.`
         : `${current.label} is waiting. Open the Stage to check what is needed; no responsible party is recorded.`
-      : `${current.label} is waiting on ${current.status.assignedTo ?? "the Studio"}.`);
+      : `${current.label} is in progress${current.status.assignedTo ? ` with ${current.status.assignedTo}` : ""}.`);
     const href = getProjectStageHref(project.id, current.key);
     const reviewStage = clientTurn && !current.status.inputRequired
       && ["brief", "script", "storyboard", "edit", "masters"].includes(current.key) ? current.key : undefined;
@@ -61,6 +88,19 @@ export function getAskInsights(projects: AskProject[], isClient: boolean, priori
 
 export const askWorkloadQuestions = ["What should I focus on first?", "What am I waiting on?", "Who needs a follow-up?"] as const;
 export const askProjectQuestions = ["Where is this project up to?", "What happens next?", "What are we waiting on?"] as const;
+
+export function isProjectProgressQuestion(prompt: string) {
+  const question = prompt.trim().toLowerCase().replace(/’/g, "'").replace(/[?.!]+$/, "")
+    .replace(/\s+(?:on this project|here|now|today)$/, "");
+  return [
+    /^where(?: is| are|'s) (?:this project|the project|my project|our project|we) (?:up to|at)$/,
+    /^what(?:'s| is) (?:(?:the|our|my|this) )?(?:(?:project|brief) )?(?:status|progress)$/,
+    /^what(?: happens next|'s next| is next|'s happening| is happening)$/,
+    /^what (?:are we|are you|am i) waiting (?:on|for)(?: from me)?$/,
+    /^what (?:do i|do we) need to approve$/,
+    /^who (?:are we waiting on|needs to approve)$/,
+  ].some(pattern => pattern.test(question));
+}
 
 export function getAskProjectResponse(prompt: string, projects: AskProject[], insights: AskInsight[], isClient: boolean): BriskAiResponse {
   const query = prompt.toLocaleLowerCase("en-AU");

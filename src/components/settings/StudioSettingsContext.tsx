@@ -12,6 +12,10 @@ import {
 } from "@/data/notification-settings";
 import {
   cloneStudioSettings,
+  demoStockConnections,
+  type StockConnections,
+  type StockProvider,
+  type StockConnectionStatus,
   initialStudioSettings,
   type StudioBranding,
   type StudioDetails,
@@ -23,6 +27,8 @@ import {
 
 type StudioSettingsContextValue = {
   studio: StudioSettings;
+  stockConnections: StockConnections;
+  updateStockConnection: (provider: StockProvider, status: StockConnectionStatus) => void;
   hasHydrated: boolean;
   updateTurnaround: (turnaround: StudioTurnaround) => void;
   updateDetails: (details: StudioDetails) => void;
@@ -140,6 +146,19 @@ export function StudioSettingsProvider({ children }: { children: ReactNode }) {
     }));
   }, [canManageStudio, commitStudio]);
 
+  const workspaceId = prototypeState.session.activeWorkspaceId;
+  const stockConnections = studio.stockConnectionsByWorkspace[workspaceId] ?? demoStockConnections;
+  const updateStockConnection = useCallback((provider: StockProvider, status: StockConnectionStatus) => {
+    if (!canManageStudio || !settingsLoaded || !hasHydrated) return;
+    commitStudio(current => ({
+      ...current,
+      stockConnectionsByWorkspace: {
+        ...current.stockConnectionsByWorkspace,
+        [workspaceId]: { ...(current.stockConnectionsByWorkspace[workspaceId] ?? demoStockConnections), [provider]: status },
+      },
+    }));
+  }, [canManageStudio, commitStudio, hasHydrated, settingsLoaded, workspaceId]);
+
   const updateNotificationSettings = useCallback((notifications: StudioNotificationSettings) => {
     if (!canManageStudio) return;
     commitStudio((current) => ({
@@ -169,7 +188,9 @@ export function StudioSettingsProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<StudioSettingsContextValue>(() => ({
     studio,
-    hasHydrated: settingsLoaded,
+    hasHydrated: settingsLoaded && hasHydrated,
+    stockConnections,
+    updateStockConnection,
     updateTurnaround,
     updateDetails,
     updateBranding,
@@ -178,7 +199,7 @@ export function StudioSettingsProvider({ children }: { children: ReactNode }) {
     updateNotificationSettings,
     updateStaffAccess,
     applyOnboardingSetup,
-  }), [applyOnboardingSetup, settingsLoaded, updateTurnaround, studio, updateBranding, updateDetails, updateIntegrationConnection, updateNotificationSettings, updateProductionDefaults, updateStaffAccess]);
+  }), [applyOnboardingSetup, hasHydrated, stockConnections, updateStockConnection, settingsLoaded, updateTurnaround, studio, updateBranding, updateDetails, updateIntegrationConnection, updateNotificationSettings, updateProductionDefaults, updateStaffAccess]);
 
   return <StudioSettingsContext.Provider value={value}>{children}</StudioSettingsContext.Provider>;
 }

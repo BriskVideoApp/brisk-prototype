@@ -12,6 +12,11 @@ import { testConnectionReady, type ConnectedWorkflow, type TestConnectionConfig,
   type CreationContext, type ConnectedProject } from "@/backend/connected-test-workflow";
 import { reconcileBrief } from "@/backend/brief-reconciliation";
 import type { BriefDraft } from "@/data/brief";
+import { LiveBriefPanel } from "./LiveBriefPanel";
+import { SimulatedBriefPanel } from "./SimulatedBriefPanel";
+import { InternalProjectChat } from "./InternalProjectChat";
+import { InternalCutReview } from "./InternalCutReview";
+import { internalCut } from "@/backend/internal-cut-review";
 
 type Factory = (invalidate: () => void) => ConnectedWorkflow;
 
@@ -25,12 +30,16 @@ export function ConnectedTestScreen({ config, createWorkflow }: { config: TestCo
     if (!client) throw new Error("The test connection is unavailable.");
     return connectedHttpWorkflow(client, invalidate, config, () => location.origin);
   }), [config, createWorkflow]);
-  return <ConnectedTestWorkspace createWorkflow={ready ? factory : undefined} />;
+  return <ConnectedTestWorkspace createWorkflow={ready ? factory : undefined} durableFakeAi={config.durableFakeAi === "enabled"} />;
 }
 
 /** View shared with the local fixture runner. The live route always passes
  * through ConnectedTestScreen and the SDK's repeated sign-in gate. */
-export function ConnectedTestWorkspace({ createWorkflow }: { createWorkflow?: Factory }) {
+export function ConnectedTestWorkspace({ createWorkflow, durableFakeAi = false, onLeaveGoogleSession }: {
+  createWorkflow?: Factory;
+  durableFakeAi?: boolean;
+  onLeaveGoogleSession?: () => void;
+}) {
   const [workflow, setWorkflow] = useState<ConnectedWorkflow | null>(null);
   const [context, setContext] = useState<CreationContext | null>(null);
   const [project, setProject] = useState<ConnectedProject | null>(null);
@@ -56,8 +65,19 @@ export function ConnectedTestWorkspace({ createWorkflow }: { createWorkflow?: Fa
     };
     const active = createWorkflow(invalidate);
     setWorkflow(active);
-    return () => { epoch.current++; active?.dispose(); };
-  }, [createWorkflow]);
+    let mounted = true;
+    if (onLeaveGoogleSession && active.resumeStudioSession) {
+      setBusy(true);
+      const opening = active.resumeStudioSession();
+      const version = epoch.current;
+      void opening.then((value) => {
+        if (mounted && version === epoch.current) setContext(value);
+      }, () => {
+        if (mounted) setMessage("This Studio could not be opened. Sign out and try again.");
+      }).finally(() => { if (mounted) setBusy(false); });
+    }
+    return () => { mounted = false; epoch.current++; active.dispose(); };
+  }, [createWorkflow, onLeaveGoogleSession]);
 
   async function run<T>(task: () => Promise<T>, success: (value: T) => void, kind?: "create" | "save" | "action", resuming = false) {
     if (running.current) return;
@@ -115,10 +135,17 @@ export function ConnectedTestWorkspace({ createWorkflow }: { createWorkflow?: Fa
   function review(value: ConnectedProject) { setLatest(value); setConflict(true); setMessage("Your text is preserved. Review the latest saved Brief before choosing how to continue."); }
   const dirty = Boolean(project && draft && JSON.stringify(project.brief.brief?.content) !== JSON.stringify(draft));
   const locked = busy || Boolean(pending) || conflict || !supportedDeliverables;
+  function signOut() {
+    if (!workflow) return;
+    void run(() => workflow.signOut(), () => {
+      setContext(null); setProject(null); setDraft(null);
+      onLeaveGoogleSession?.();
+    });
+  }
   return <div className="studio-onboard-shell">
     <header className="studio-onboard-header"><strong className="label-m-semibold">Brisk · Public test</strong>
-      {(context || project) && workflow ? <Button size="S" variant="secondary" disabled={busy} onClick={() => void run(() => workflow.signOut(), () => { setContext(null); setProject(null); setDraft(null); })}>Sign out</Button> : null}
-      <a href="/studio-onboard">Open mock workflow</a>
+      {(context || project || onLeaveGoogleSession) && workflow ? <Button size="S" variant="secondary" disabled={busy} onClick={signOut}>Sign out</Button> : null}
+      {!onLeaveGoogleSession ? <a href="/studio-onboard">Open mock workflow</a> : null}
     </header>
     {!workflow ? <StudioEntryCard key="blocked" labelledBy="test-unavailable">
       <div className="studio-sign-in-intro"><div><h1 className="headings-m-bold" id="test-unavailable">Connected test unavailable</h1>
@@ -127,6 +154,9 @@ export function ConnectedTestWorkspace({ createWorkflow }: { createWorkflow?: Fa
       <div className="studio-sign-in-intro"><div><h1 className="headings-m-bold" id="access-paused-title">Verify access to continue</h1>
         <p role="status" className="paragraph-s">{message}</p></div></div>
       <Button size="M" disabled={busy} onClick={() => void run(() => workflow.revalidateAccess(), () => { setSuspended(false); setMessage("Access verified. Your unsaved text is preserved."); }, undefined, true)}>Verify access again</Button>
+    </StudioEntryCard> : !context && !project && onLeaveGoogleSession ? <StudioEntryCard key="google-access" labelledBy="test-google-access">
+      <div className="studio-sign-in-intro"><div><h1 className="headings-m-bold" id="test-google-access">Open your test Studio</h1>
+        <p role="status" className="paragraph-s">{message || "Verifying your Studio access…"}</p></div></div>
     </StudioEntryCard> : !context && !project ? <StudioEntryCard key="sign-in" labelledBy="test-sign-in">
       <div className="studio-sign-in-intro"><div><h1 className="headings-m-bold" id="test-sign-in">Sign in to the test workspace</h1>
         <p className="paragraph-s">This is a publicly reachable test site. Use an existing synthetic account and synthetic content only.</p></div></div>
@@ -183,6 +213,12 @@ export function ConnectedTestWorkspace({ createWorkflow }: { createWorkflow?: Fa
           <Button size="S" disabled={busy} onClick={() => { setDraft(reconcileBrief(project.brief.brief!.content, draft, latest.brief.brief!.content)); setProject(latest); setLatest(null); setConflict(false); setMessage("Your edits are ready to review against the latest saved Brief. Save separately when ready."); }}>Use my edits on latest Brief</Button>
           <Button size="S" variant="secondary" disabled={busy} onClick={() => { showProject(latest); setLatest(null); setConflict(false); }}>Discard my edits and use saved Brief</Button>
         </section> : null}
+        {project.side === "studio" && project.id === "d31eaa64-c2e8-4002-bd9c-8d16ee1bb415" && workflow.askSimulatedBrief ?
+          <SimulatedBriefPanel key={`${project.id}:${project.brief.projectRevision}:${project.brief.brief?.revisionId}`}
+            project={project} ask={workflow.askSimulatedBrief} disabled={locked || dirty} durable={durableFakeAi} /> : null}
+        {project.side === "studio" && project.id === "d31eaa64-c2e8-4002-bd9c-8d16ee1bb415" && workflow.liveBrief ?
+          <LiveBriefPanel key={`live:${project.id}:${project.brief.projectRevision}:${project.brief.brief?.revisionId}`}
+            project={project} run={workflow.liveBrief} disabled={locked || dirty} /> : null}
         {project.collaboration ? <section className="brief-section-panel" aria-labelledby="brief-working-actions">
           <h2 className="headings-s-bold" id="brief-working-actions">Send and approval</h2>
           <p className="paragraph-s">Save changes before sending or approving. Send hands responsibility to the other side; it does not make another draft.</p>
@@ -191,6 +227,10 @@ export function ConnectedTestWorkspace({ createWorkflow }: { createWorkflow?: Fa
           {project.side === "client" && project.collaboration.handoff?.recipient === "client" && project.collaboration.handoff.revisionId === project.brief.brief?.revisionId ? <Button size="S" variant="secondary" disabled={locked || dirty || project.collaboration.approvedRevisionId === project.brief.brief?.revisionId} onClick={() => void run(() => workflow.act(project, "approve"), showProject, "action")}>Approve this saved revision</Button> : null}
           {pending === "action" ? <Button size="S" disabled={busy} onClick={() => void run(() => workflow.retryAction(), showProject, "action")}>Retry original Brief action</Button> : null}
         </section> : null}
+        {project.side === "studio" && workflow.readInternalChat && workflow.sendInternalChat ?
+          <InternalProjectChat key={project.id} project={project} read={workflow.readInternalChat} send={workflow.sendInternalChat} disabled={locked} /> : null}
+        {project.side === "studio" && project.id === internalCut.projectId && workflow.openInternalCut && workflow.readInternalCut && workflow.saveInternalCutNote ?
+          <InternalCutReview key={project.id} project={project} open={workflow.openInternalCut} read={workflow.readInternalCut} save={workflow.saveInternalCutNote} disabled={locked} /> : null}
         {message ? <p role="status" className="paragraph-s">{message}</p> : null}
       </div></div>
       <footer className="brief-step-footer"><div className="brief-step-footer-inner">
@@ -198,7 +238,7 @@ export function ConnectedTestWorkspace({ createWorkflow }: { createWorkflow?: Fa
         <span />
         <span className="brief-footer-side right">
         {pending === "save" ? <Button size="S" disabled={busy} onClick={() => void run(() => workflow.retrySave(), saved, "save")}>Retry draft save</Button>
-          : <Button size="S" disabled={locked} onClick={() => void run(() => workflow.save(project, draft), saved, "save")}>Save draft</Button>}
+          : <Button size="S" disabled={locked || !dirty} onClick={() => void run(() => workflow.save(project, draft), saved, "save")}>Save draft</Button>}
         </span>
       </div></footer>
     </main> : null}

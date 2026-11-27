@@ -1,6 +1,7 @@
 "use client";
 
 import { normaliseStudioWebsite } from "@/data/studio-website-profiles";
+import { connectedStudioLogoError, connectedStudioLogoTypes, readFileAsDataUrl, validConnectedStudioLogo } from "./studioLogoFiles";
 import { EditingDialog } from "../../../Brisk DS/src/app/components/EditingDialog";
 
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
@@ -35,10 +36,12 @@ export function StudioEditor({
   onSave,
   profileOnly = false,
   profileSection,
+  connected = false,
 }: {
   draft: StudioReviewDraft;
   profileOnly?: boolean;
   profileSection?: "details" | "logo";
+  connected?: boolean;
   onCancel: () => void;
   onSave: (nextDraft: StudioReviewDraft) => void;
 }) {
@@ -46,6 +49,7 @@ export function StudioEditor({
   const [studioName, setStudioName] = useState(draft.studioName);
   const [logoPreviewUrl, setLogoPreviewUrl] = useState(draft.logoPreviewUrl);
   const [logoOptions, setLogoOptions] = useState(draft.logoOptions ?? []);
+  const [logoError, setLogoError] = useState("");
   const [brandAccentId, setBrandAccentId] = useState<StudioBrandAccentId>(draft.brandAccentId);
   const [studioType, setStudioType] = useState(draft.studioType);
   const [studioDescription, setStudioDescription] = useState(draft.studioDescription);
@@ -59,22 +63,22 @@ export function StudioEditor({
   const profileChanged = (showDetails && (studioName.trim() !== draft.studioName || studioDescription.trim() !== draft.studioDescription || (normaliseStudioWebsite(studioWebsite) ?? "") !== (draft.studioWebsite ?? "")))
     || (showLogo && logoPreviewUrl !== draft.logoPreviewUrl);
 
-  function updateLogo(event: ChangeEvent<HTMLInputElement>) {
+  async function updateLogo(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
-
-    if (!file) {
+    event.target.value = "";
+    if (!file) return;
+    setLogoError("");
+    if (connected && !validConnectedStudioLogo(file)) {
+      setLogoError(connectedStudioLogoError);
       return;
     }
-
-    const reader = new FileReader();
-    reader.addEventListener("load", () => {
-      if (typeof reader.result === "string") {
-        setLogoPreviewUrl(reader.result);
-        setLogoOptions((currentOptions) => Array.from(new Set([...currentOptions, reader.result as string])));
-      }
-    });
-    reader.readAsDataURL(file);
-    event.target.value = "";
+    try {
+      const logo = await readFileAsDataUrl(file);
+      setLogoPreviewUrl(logo);
+      setLogoOptions((currentOptions) => Array.from(new Set([...currentOptions, logo])));
+    } catch {
+      setLogoError("The selected logo could not be read. Try another image.");
+    }
   }
 
   return (
@@ -108,8 +112,10 @@ export function StudioEditor({
                 {profileOnly ? "Remove logo" : "Remove"}
               </Button>
             ) : null}
-            <input ref={logoInputRef} className="studio-hidden-file-input" type="file" accept="image/*" onChange={updateLogo} />
+            <input ref={logoInputRef} className="studio-hidden-file-input" type="file"
+              accept={connected ? connectedStudioLogoTypes : "image/*"} onChange={updateLogo} />
           </div>
+          {logoError ? <p role="alert" className="paragraph-s studio-review-validation">{logoError}</p> : null}
         </div> : null}
         {profileOnly ? showDetails ? <><Textarea label="About Studio" rows={3} value={studioDescription}
           onChange={(event) => setStudioDescription(event.target.value)} />

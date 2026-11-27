@@ -156,6 +156,9 @@
   opacity: 1;
 }
 
+.studio-settings-title-row { display: flex; align-items: center; gap: var(--brisk-space-xs); }
+
+.studio-playbook-section-menu,
 .studio-settings-mobile-navigation {
   display: none;
 }
@@ -1123,6 +1126,8 @@
     gap: var(--brisk-space-xs);
     padding: var(--brisk-space-l);
   }
+
+  .studio-playbook-section-menu { display: block; }
 
   .studio-settings-layout {
     grid-template-columns: minmax(var(--brisk-space-none), 1fr);

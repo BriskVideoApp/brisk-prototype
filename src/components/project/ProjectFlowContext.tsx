@@ -46,7 +46,7 @@ type ProjectFlowContextValue = {
   reorderProjectStage: (
     project: ProjectFlowSource,
     stage: ProductionFlowStageKey,
-    beforeStage: ProductionFlowStageKey,
+    beforeStage: ProductionFlowStageKey | null,
   ) => void;
   resetProjectFlow: (project: ProjectFlowSource) => void;
   setProjectPostProductionTerm: (
@@ -132,15 +132,11 @@ export function ProjectFlowProvider({ children }: { children: ReactNode }) {
   const reorderProjectStage = useCallback((
     project: ProjectFlowSource,
     stage: ProductionFlowStageKey,
-    beforeStage: ProductionFlowStageKey,
+    beforeStage: ProductionFlowStageKey | null,
   ) => {
     commitProjectFlow(project, (current) => {
-      const withoutStage = current.stages.filter((candidate) => candidate !== stage);
-      const targetIndex = withoutStage.indexOf(beforeStage);
-      const stages = [...withoutStage];
-      stages.splice(targetIndex < 0 ? stages.length : targetIndex, 0, stage);
-
-      return getFlowValidationIssue(stages) ? current : { ...current, stages };
+      const stages = reorderedProjectStages(current.stages, stage, beforeStage);
+      return stages ? { ...current, stages } : current;
     });
   }, [commitProjectFlow]);
 
@@ -260,17 +256,15 @@ function getFirstIndex(stages: ProductionFlowStageKey[], candidates: ProductionF
   return indices.length > 0 ? Math.min(...indices) : stages.length;
 }
 
-function getFlowValidationIssue(stages: ProductionFlowStageKey[]) {
-  if (stages[0] !== "brief") return true;
-  if (stages[stages.length - 1] !== "masters") return true;
-
-  const scriptIndex = stages.indexOf("script");
-  const storyboardIndex = stages.indexOf("storyboard");
-  if (storyboardIndex >= 0 && (scriptIndex < 0 || storyboardIndex < scriptIndex)) return true;
-
-  const editIndex = stages.indexOf("edit");
-  const mastersIndex = stages.indexOf("masters");
-  return editIndex < 0 || editIndex > mastersIndex;
+export function reorderedProjectStages(current: ProductionFlowStageKey[], stage: ProductionFlowStageKey, before: ProductionFlowStageKey | null) {
+  if (stage === before || !current.includes(stage) || (before !== null && !current.includes(before))) return null;
+  const stages = current.filter(key => key !== stage);
+  stages.splice(before === null ? stages.length : stages.indexOf(before), 0, stage);
+  if (stages.every((key, index) => key === current[index])) return null;
+  if (stages.includes("brief") && stages[0] !== "brief") return null;
+  if (stages.includes("masters") && stages.at(-1) !== "masters") return null;
+  if (stages.includes("storyboard") && stages.indexOf("storyboard") < stages.indexOf("script")) return null;
+  return stages;
 }
 
 function readProjectFlowOverrides(scopeKey: string): ProjectFlowOverrides {

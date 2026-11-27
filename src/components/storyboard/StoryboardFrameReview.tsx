@@ -175,6 +175,7 @@ export function StoryboardFrameReview({
           <div className="storyboard-review-actions" aria-label={`Actions for storyboard frame ${frameNumber}`}>
             <ScriptMediaPicker
               isOpen={isMediaPickerOpen}
+              stockFrameId={frame.id}
               options={scriptMediaPickerOptions}
               triggerLabel={`${imageUrl ? "Replace" : "Add"} media for frame ${frameNumber}`}
               triggerClassName="storyboard-review-media-picker label-xs-semibold"

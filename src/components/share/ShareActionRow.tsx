@@ -1016,7 +1016,7 @@ export function ShareActionRow({
                 maxLength={240}
                 value={sendMessage}
                 aria-label="Message"
-                placeholder={context === "brief" ? "Add a message (optional)" : "Add a message"}
+                placeholder="Add a message"
                 aria-description="Type @ to notify specific project members."
                 aria-autocomplete="list"
                 aria-controls={mentionPickerMode ? mentionPickerId : undefined}

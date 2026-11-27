@@ -1,6 +1,7 @@
 import { CanonicalProjectBriefRoute } from "@/components/project/CanonicalProjectRoutes";
+import { askBriskBriefDraftEnabled } from "@/backend/ask-brisk-draft-api";
 
 export default async function BriefRoute({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
-  return <CanonicalProjectBriefRoute projectId={projectId} />;
+  return <CanonicalProjectBriefRoute projectId={projectId} askBriskDraft={askBriskBriefDraftEnabled()} />;
 }

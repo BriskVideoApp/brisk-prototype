@@ -24,14 +24,17 @@ import { usePrototypeState } from "@/components/prototype-state/PrototypeStateCo
 import { usePrototypeRole } from "@/components/navigation/PrototypeRoleContext";
 import { usePrototypeViewer } from "@/components/prototype-state/usePrototypeViewer";
 import { usePrototypeScenario } from "@/components/prototype-scenarios/PrototypeScenarioContext";
+import { previousOpeningGuidance, previousFilmmakerInstructions, standardFilmmakerInstructions, studioFilmmakerInstructions } from "@/data/studio-ai-playbook";
 import { useAskBriskModel } from "./useAskBriskModel";
+import type { ScriptVisual } from "@/data/script-visuals";
 import type { InputAttachment } from "@/data/brief";
 import type { BriefAssistantState } from "@/data/ask-brisk";
 
 export type BriefAssistantHandler = {
   projectId: string;
+  isConnectedIntake: boolean;
   submit: (prompt: string, attachments?: InputAttachment[]) => void;
-  draft: () => void;
+  draft: (submission?: { prompt: string; attachments: InputAttachment[] }) => void;
   reveal: () => void;
 };
 
@@ -48,9 +51,11 @@ export type BriskAiOpenRequest = {
   id: number;
   prompt?: string;
   submit?: boolean;
+  scriptDraftProjectId?: string;
 };
 
 export type BriskAiResponseDraft = {
+  visuals?: ScriptVisual[];
   draft: string;
   stage: BriskAiStage;
 };
@@ -61,9 +66,22 @@ type OpenAssistantOptions = {
   expanded?: boolean;
   prompt?: string;
   submit?: boolean;
+  scriptDraftProjectId?: string;
 };
 
+type StageExcerpt = {
+  label: string;
+  text: string;
+  versionQuery?: string;
+  hasScriptWords?: boolean;
+  scriptRowIds?: string[];
+  captureFrames?: () => Promise<string | undefined>;
+};
+type StageReader = { projectId: string; stage: BriskAiStage; read: () => StageExcerpt | null };
+
 type BriskAiContextValue = {
+  registerStageReader: (reader: StageReader) => () => void;
+  getStageExcerpt: (projectId: string, stage: BriskAiStage) => StageExcerpt | null;
   sessionKey: string;
   assistantName: string;
   model: ReturnType<typeof useAskBriskModel>;
@@ -85,6 +103,7 @@ type BriskAiContextValue = {
   view: BriskAiView;
   openRequest: BriskAiOpenRequest | null;
   playbook: StudioAiPlaybook;
+  standardInstructions: string;
   conversationModeId: FilmmakerModeId;
   applyResponseDraft: (response: BriskAiResponseDraft) => boolean;
   openAssistant: (options?: OpenAssistantOptions) => void;
@@ -104,12 +123,11 @@ export function BriskAiProvider({ children }: { children: ReactNode }) {
   const [viewerStates, setViewerStates] = useState<Record<string, AskViewerState>>({});
   const { state: prototypeState } = usePrototypeState();
   const viewer = usePrototypeViewer();
-  const { selectedAccessLevel } = usePrototypeRole();
+  const { selectedAccessLevel, selectedRole, canManageStudio } = usePrototypeRole();
   const sessionKey = `${prototypeState.session.activeWorkspaceId}:${activeScenario?.id ?? "default"}:${selectedAccessLevel}:${viewer?.id ?? "none"}`;
   const viewerState = viewerStates[sessionKey] ?? emptyViewerState;
   const model = useAskBriskModel(viewerState.priorities);
-  const workspaceName = model.state.workspaces.find((workspace) => workspace.id === model.viewer?.workspaceId)?.name ?? "your Studio";
-  const assistantName = model.viewer?.role === "Customer" ? `Ask ${workspaceName}` : "Ask Brisk";
+  const assistantName = "Brisk";
   const insights = model.insights.filter((insight) => !viewerState.dismissed.includes(`${insight.id}:${insight.fingerprint}`));
   const unreadInsightCount = insights.filter((insight) => !viewerState.seen.includes(`${insight.id}:${insight.fingerprint}`)).length;
   const updateViewer = useCallback((update: (current: AskViewerState) => AskViewerState) => {
@@ -131,6 +149,16 @@ export function BriskAiProvider({ children }: { children: ReactNode }) {
   const setBriefState = useCallback((projectId: string, update: (current: Partial<BriefAssistantState>) => Partial<BriefAssistantState>) => {
     setAllBriefStates((current) => ({ ...current, [sessionKey]: { ...current[sessionKey], [projectId]: update(current[sessionKey]?.[projectId] ?? {}) } }));
   }, [sessionKey]);
+  const stageReader = useRef<{ key: string; reader: StageReader } | null>(null);
+  const registerStageReader = useCallback((reader: StageReader) => {
+    const entry = { key: sessionKey, reader };
+    stageReader.current = entry;
+    return () => { if (stageReader.current === entry) stageReader.current = null; };
+  }, [sessionKey]);
+  const getStageExcerpt = useCallback((projectId: string, stage: BriskAiStage) => {
+    const entry = stageReader.current;
+    return entry?.key === sessionKey && entry.reader.projectId === projectId && entry.reader.stage === stage ? entry.reader.read() : null;
+  }, [sessionKey]);
   const briefHandlerRef = useRef<{ key: string; handler: BriefAssistantHandler } | null>(null);
   const registerBriefHandler = useCallback((handler: BriefAssistantHandler) => {
     const registered = { key: sessionKey, handler };
@@ -150,17 +178,33 @@ export function BriskAiProvider({ children }: { children: ReactNode }) {
   }), [sessionKey]);
   const [view, setView] = useState<BriskAiView>("closed");
   const [openRequest, setOpenRequest] = useState<BriskAiOpenRequest | null>(null);
-  const [playbook, setPlaybook] = useState<StudioAiPlaybook>(() => cloneStudioAiPlaybook(initialStudioAiPlaybook));
+  const workspaceId = prototypeState.session.activeWorkspaceId;
+  const storageKey = `${playbookStorageKey}:${workspaceId}`;
+  const workspace = prototypeState.workspaces.find(item => item.id === workspaceId);
+  const template = prototypeState.studioBriefTemplates.find(item => item.workspaceId === workspaceId);
+  const standardInstructions = studioFilmmakerInstructions(template?.videoTypeIds ?? [], workspace?.studioType);
+  const [saved, setSaved] = useState<{ key: string; value: StudioAiPlaybook } | null>(null);
+  const stored = selectedRole === "Studio Staff" && saved?.key === storageKey ? saved.value : initialStudioAiPlaybook;
+  const usesDefault = stored.customInstructions === standardFilmmakerInstructions || stored.customInstructions === previousFilmmakerInstructions
+    || stored.customInstructions === previousOpeningGuidance;
+  const playbook = usesDefault ? { ...stored, customInstructions: standardInstructions } : stored;
   const [conversationModeId, setConversationModeId] = useState<FilmmakerModeId>(initialStudioAiPlaybook.defaultModeId);
   const requestIdRef = useRef(0);
   const responseDraftHandlerRef = useRef<BriskAiResponseDraftHandler | null>(null);
 
   useEffect(() => {
-    const storedPlaybook = readStoredPlaybook();
-    if (!storedPlaybook) return;
-    setPlaybook(storedPlaybook);
-    setConversationModeId(storedPlaybook.defaultModeId);
-  }, []);
+    function refresh() {
+      const value = selectedRole === "Studio Staff" ? readStoredPlaybook(storageKey) : null;
+      setSaved(value ? { key: storageKey, value } : null);
+      setConversationModeId(value?.defaultModeId ?? initialStudioAiPlaybook.defaultModeId);
+    }
+    refresh();
+    function onStorage(event: StorageEvent) {
+      if (event.key === storageKey || event.key === null) refresh();
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [storageKey, selectedRole]);
 
   const openAssistant = useCallback((options: OpenAssistantOptions = {}) => {
     requestIdRef.current += 1;
@@ -168,6 +212,7 @@ export function BriskAiProvider({ children }: { children: ReactNode }) {
       id: requestIdRef.current,
       prompt: options.prompt,
       submit: options.submit,
+      scriptDraftProjectId: options.scriptDraftProjectId,
     });
     setView("panel");
   }, []);
@@ -190,23 +235,25 @@ export function BriskAiProvider({ children }: { children: ReactNode }) {
   const minimiseAssistant = useCallback(() => setView("minimised"), []);
 
   const updatePlaybook = useCallback((nextPlaybook: StudioAiPlaybook) => {
+    if (!canManageStudio) return;
     const clonedPlaybook = {
       ...cloneStudioAiPlaybook(nextPlaybook),
+      customInstructions: nextPlaybook.customInstructions === standardInstructions ? standardFilmmakerInstructions : nextPlaybook.customInstructions,
       clientAccessEnabled: true,
     };
-    setPlaybook(clonedPlaybook);
+    window.localStorage.setItem(storageKey, JSON.stringify(clonedPlaybook));
+    setSaved({ key: storageKey, value: clonedPlaybook });
     setConversationModeId((currentModeId) =>
       currentModeId === playbook.defaultModeId ? clonedPlaybook.defaultModeId : currentModeId,
     );
-    window.localStorage.setItem(playbookStorageKey, JSON.stringify(clonedPlaybook));
-  }, [playbook.defaultModeId]);
+  }, [canManageStudio, storageKey, standardInstructions, playbook.defaultModeId]);
 
   const value: BriskAiContextValue = {
-    sessionKey, assistantName, model, insights, unreadInsightCount, dismissedInsightKeys: viewerState.dismissed, markInsightsSeen, dismissInsight, setPriority,
+    registerStageReader, getStageExcerpt, sessionKey, assistantName, model, insights, unreadInsightCount, dismissedInsightKeys: viewerState.dismissed, markInsightsSeen, dismissInsight, setPriority,
     assistantState, setAssistantState, briefStates, setBriefState, registerBriefHandler, getBriefHandler, briefHandoff, handoffToBrief, consumeBriefHandoff,
     view,
     openRequest,
-    playbook,
+    playbook, standardInstructions,
     conversationModeId,
     applyResponseDraft,
     openAssistant,
@@ -221,14 +268,21 @@ export function BriskAiProvider({ children }: { children: ReactNode }) {
   return <BriskAiContext.Provider value={value}>{children}</BriskAiContext.Provider>;
 }
 
+// Stage screens supply the same working version the viewer can see. Read lazily
+// when a message is sent so edits never trigger a model request.
+export function useAskBriskStageSource(projectId: string, stage: BriskAiStage, read: StageReader["read"]) {
+  const register = useContext(BriskAiContext)?.registerStageReader;
+  useEffect(() => register?.({ projectId, stage, read }), [register, projectId, stage, read]);
+}
+
 export function useBriskAi() {
   const context = useContext(BriskAiContext);
   if (!context) throw new Error("useBriskAi must be used within BriskAiProvider");
   return context;
 }
 
-function readStoredPlaybook(): StudioAiPlaybook | null {
-  const storedValue = window.localStorage.getItem(playbookStorageKey);
+function readStoredPlaybook(storageKey: string): StudioAiPlaybook | null {
+  const storedValue = window.localStorage.getItem(storageKey);
   if (!storedValue) return null;
 
   try {
@@ -251,7 +305,7 @@ function readStoredPlaybook(): StudioAiPlaybook | null {
       clientAccessEnabled: true,
     }));
   } catch {
-    window.localStorage.removeItem(playbookStorageKey);
+    window.localStorage.removeItem(storageKey);
     return null;
   }
 }

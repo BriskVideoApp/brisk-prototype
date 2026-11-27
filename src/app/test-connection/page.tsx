@@ -9,5 +9,13 @@ export default function TestConnectionPage() {
     // Never derive the allowed origin from a caller-controlled Host header.
     deploymentMode: process.env.BRISK_TEST_DEPLOYMENT_MODE,
     publicTestOrigin: process.env.BRISK_TEST_PUBLIC_ORIGIN,
+    liveBriefAi: process.env.VERCEL_ENV === "preview" && process.env.VERCEL_GIT_COMMIT_REF === "codex/backend-foundation"
+      ? process.env.BRISK_TEST_LIVE_AI : undefined,
+    simulatedAi: process.env.BRISK_TEST_SIMULATED_AI,
+    durableFakeAi: process.env.BRISK_TEST_DURABLE_AI_FAKE,
+    internalChat: process.env.VERCEL_ENV === "preview" && process.env.VERCEL_GIT_COMMIT_REF === "codex/backend-foundation"
+      ? process.env.BRISK_TEST_INTERNAL_CHAT : undefined,
+    internalReview: process.env.VERCEL_ENV === "preview" && process.env.VERCEL_GIT_COMMIT_REF === "codex/backend-foundation"
+      ? process.env.BRISK_TEST_INTERNAL_REVIEW : undefined,
   }} />;
 }

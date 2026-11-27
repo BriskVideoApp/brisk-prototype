@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "../../../../Brisk DS/src/app/components/Button";
 import { Input } from "../../../../Brisk DS/src/app/components/Input";
+import { usePrototypeScenario } from "@/components/prototype-scenarios/PrototypeScenarioContext";
 import { usePrototypeState } from "@/components/prototype-state/PrototypeStateContext";
 import { usePrototypeViewer } from "@/components/prototype-state/usePrototypeViewer";
 import { initialBriefFields, type BriefFields } from "@/data/brief";
@@ -18,7 +19,8 @@ const legacyBriefStorageKey = `brisk-client-first-video-brief-v1:${northStarWork
 export default function ClientStartVideoRoute() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { state, hasHydrated, createClientVideo, createProject } = usePrototypeState();
+  const { state, hasHydrated, studioPreviewAccess, createClientVideo, createProject } = usePrototypeState();
+  const { activeScenario } = usePrototypeScenario();
   const viewer = usePrototypeViewer();
   const [name, setName] = useState("");
   const [loadedDraftKey, setLoadedDraftKey] = useState<string | null>(null);
@@ -31,6 +33,10 @@ export default function ClientStartVideoRoute() {
   const client = viewer && clientId
     ? selectScopedClient(state, viewer.workspaceId, clientId)
     : null;
+  const redirectTo = !hasHydrated ? null
+    : studioPreviewAccess === "needs-entry" && !activeScenario ? "/studio-onboard"
+    : studioPreviewAccess === "ready" && viewer?.role === "Studio Staff" && !client ? "/active-videos"
+    : null;
   const canStart = Boolean(client && (!requestedClient || requestedClient === client.id) && (viewer?.role === "Studio Staff" || (viewer?.role === "Customer"
     && client.contacts.some((contact) => contact.id === viewer.id && contact.portalAccess !== "Paused")
     && state.invitations.some((invitation) => invitation.userId === viewer.id
@@ -42,10 +48,14 @@ export default function ClientStartVideoRoute() {
     : null;
 
   useEffect(() => {
-    if (!draftStorageKey) return;
+    if (redirectTo) router.replace(redirectTo);
+  }, [redirectTo, router]);
+
+  useEffect(() => {
+    if (!draftStorageKey || redirectTo) return;
     setName(window.localStorage.getItem(draftStorageKey) ?? "");
     setLoadedDraftKey(draftStorageKey);
-  }, [draftStorageKey]);
+  }, [draftStorageKey, redirectTo]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -68,7 +78,7 @@ export default function ClientStartVideoRoute() {
     router.push(getProjectStageHref(project.id, "brief"));
   }
 
-  if (!hasHydrated || (draftStorageKey && loadedDraftKey !== draftStorageKey)) return null;
+  if (!hasHydrated || redirectTo || (draftStorageKey && loadedDraftKey !== draftStorageKey)) return null;
   if (!canStart || !client || !code || !viewer) {
     return <main className="client-video-naming-unavailable"><h1 className="headings-s-bold">Start Video unavailable</h1><p className="paragraph-s">Open a Client portal to start a video.</p></main>;
   }

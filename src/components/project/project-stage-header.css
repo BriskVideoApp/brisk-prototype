@@ -467,3 +467,41 @@ a.project-stage-chip:focus-visible::before {
     transform: none;
   }
 }
+
+.project-stage-step[data-reorderable] :is(.project-stage-chip, .project-stage-label) {
+  cursor: grab;
+  user-select: none;
+  touch-action: pan-y;
+}
+
+.project-stage-track[data-dragging] .project-stage-step {
+  opacity: 0.6;
+}
+
+.project-stage-track[data-dragging] .project-stage-chip::after {
+  visibility: hidden;
+}
+
+.project-stage-track [data-lifted] {
+  border-radius: var(--brisk-radius-s);
+  outline: 2px solid var(--brisk-brand-primary);
+  background: var(--brisk-brand-secondary);
+}
+
+.project-stage-step[data-insert-before]::before,
+.project-stage-step[data-insert-after]::after {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  z-index: 1;
+  content: "";
+  background: var(--brisk-brand-primary);
+}
+
+.project-stage-step[data-insert-after]::after { inset: 0 0 0 auto; }
+
+.project-stage-drag-ghost {
+  gap: var(--brisk-space-xs);
+  padding: var(--brisk-space-s) var(--brisk-space-m);
+  translate: -50% -50%;
+}

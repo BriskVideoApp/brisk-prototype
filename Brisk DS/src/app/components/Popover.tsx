@@ -11,6 +11,7 @@ interface PopoverProps {
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
+  variant?: "settings" | "actions" | "editor";
   trigger: (props: PopoverTriggerProps) => ReactNode;
   children: ReactNode;
   footer?: (close: () => void) => ReactNode;
@@ -24,7 +25,7 @@ function getControls(scope: ParentNode) {
 }
 
 /** Non-modal, anchored settings. Fields retain native keyboard behaviour. */
-export function Popover({ open, onOpenChange, title, description, trigger, children, footer }: PopoverProps) {
+export function Popover({ open, onOpenChange, title, description, variant = "settings", trigger, children, footer }: PopoverProps) {
   const id = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -55,7 +56,7 @@ export function Popover({ open, onOpenChange, title, description, trigger, child
       const tokens = getComputedStyle(panel);
       const padding = parseFloat(tokens.getPropertyValue("--brisk-space-s"));
       const gap = parseFloat(tokens.getPropertyValue("--brisk-space-s"));
-      const preferredWidth = parseFloat(tokens.getPropertyValue("--brisk-space-3xl")) * 8;
+      const preferredWidth = parseFloat(tokens.getPropertyValue("--brisk-space-3xl")) * (variant === "actions" ? 5 : 8);
       const panelWidth = Math.min(preferredWidth, width - padding * 2);
       const preferredHeight = panel.scrollHeight - (bodyRef.current?.clientHeight ?? 0) + (bodyRef.current?.scrollHeight ?? 0) + panel.offsetHeight - panel.clientHeight;
       const below = top + height - rect.bottom - gap - padding;
@@ -65,7 +66,7 @@ export function Popover({ open, onOpenChange, title, description, trigger, child
 
       setPosition({
         width: panelWidth,
-        left: Math.max(left + padding, Math.min(rect.right - panelWidth, left + width - panelWidth - padding)),
+        left: Math.max(left + padding, Math.min(variant === "actions" ? rect.left : rect.right - panelWidth, left + width - panelWidth - padding)),
         top: openAbove ? Math.max(top + padding, rect.top - gap - Math.min(preferredHeight, availableHeight)) : rect.bottom + gap,
         maxHeight: availableHeight,
       });
@@ -103,7 +104,7 @@ export function Popover({ open, onOpenChange, title, description, trigger, child
       document.removeEventListener("focusin", onFocusIn);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, close]);
+  }, [open, close, variant]);
 
   // Keep portalled fields in the opener's logical Tab order, without a modal trap.
   const handleTab = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -135,6 +136,7 @@ export function Popover({ open, onOpenChange, title, description, trigger, child
     {open && triggerRef.current ? createPortal(
       <div
         className={styles.surface}
+        data-variant={variant}
         ref={panelRef}
         id={id}
         role="dialog"
@@ -144,7 +146,7 @@ export function Popover({ open, onOpenChange, title, description, trigger, child
         onKeyDown={handleTab}
         data-brisk-popover=""
       >
-        <header className={styles.header}>
+        <header className={variant === "settings" ? styles.header : "sr-only"}>
           <strong className="label-s-semibold" id={`${id}-title`}>{title}</strong>
           {description ? <span className={`${styles.description} label-xs`} id={`${id}-description`}>{description}</span> : null}
         </header>

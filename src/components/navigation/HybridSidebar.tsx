@@ -39,7 +39,7 @@ export function HybridSidebar({ brand, collapsed, onToggle, videosHref }: {
   const isStaff = selectedRole === "Studio Staff";
   const isClient = selectedRole === "Customer";
   const canAdministerStudio = canManageStudio;
-  const isStudioSettings = canAdministerStudio && (pathname.startsWith("/settings/studio")
+  const isStudioSettings = isStaff && (pathname.startsWith("/settings/studio")
     || ["/settings/notifications", "/settings/plan-billing", "/settings/client-billing"].some((path) => pathname === path || pathname.startsWith(`${path}/`)));
   const isAccountSettings = pathname.startsWith("/settings/personal/")
     || (isClient && (pathname.startsWith("/settings/client/") || pathname === "/client/invoices"));
@@ -89,8 +89,9 @@ export function HybridSidebar({ brand, collapsed, onToggle, videosHref }: {
         const path = item.href.split("?")[0];
         const active = item.label === "Videos"
           ? pathname === path || pathname.startsWith("/projects/")
-          : pathname === path || (path !== "/settings/studio" && pathname.startsWith(`${path}/`));
-        return <Link key={item.href} href={item.href}
+          : pathname === path || (path !== "/settings/studio" && pathname.startsWith(`${path}/`))
+            || (path === "/settings/studio/connections" && pathname === "/settings/studio/integrations");
+        return <Link key={item.label} href={item.href}
           className={`hybrid-navigation-link label-s-semibold${active ? " is-active" : ""}`}
           aria-label={item.label}
           aria-current={active ? "page" : undefined}
@@ -124,7 +125,7 @@ export function HybridSidebar({ brand, collapsed, onToggle, videosHref }: {
         </Link>
         <div className="hybrid-settings-group">
           <span className="hybrid-navigation-heading label-xs">{isStudioSettings ? "Studio settings" : "Personal"}</span>
-          {links(isStudioSettings ? studioSettingsNavigation : personal, isStudioSettings ? "Studio settings" : "Personal settings")}
+          {links(isStudioSettings ? studioSettingsNavigation.filter(item => canAdministerStudio || item.id === "video-references") : personal, isStudioSettings ? "Studio settings" : "Personal settings")}
         </div>
         {isAccountSettings && company.length ? <div className="hybrid-settings-group">
           <span className="hybrid-navigation-heading label-xs">{account.company.name}</span>
@@ -134,7 +135,7 @@ export function HybridSidebar({ brand, collapsed, onToggle, videosHref }: {
     </div>
     <div className="hybrid-sidebar-footer">
       <UserAvatarMenu placement="sidebar" collapsed={collapsed} />
-      {canAdministerStudio && !isStudioSettings ? links([{ label: "Studio settings", href: "/settings/studio", icon: "settings" }], "Studio administration") : null}
+      {isStaff && !isStudioSettings ? links([{ label: "Studio settings", href: canAdministerStudio ? "/settings/studio" : "/settings/studio/video-references", icon: "settings" }], "Studio administration") : null}
       <PrototypeScenarioToolbar inline placement="sidebar" />
     </div>
   </aside>;

@@ -1,5 +1,6 @@
 "use client";
 
+import { StoryboardPicture } from "@/components/ai/StoryboardPicture";
 import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/ConfirmationDialog";
 
 import { Button } from "../../../Brisk DS/src/app/components/Button";
@@ -377,6 +378,7 @@ export function AvScriptEditor({
             </div>
             {areVisualsVisible ? (
               <div className="script-row-visuals">
+                {row.sketches?.map((frame, index) => <StoryboardPicture key={index} frame={frame} showCaption={false} />)}
                 <textarea
                   aria-label={`Visuals for ${getRowLabel(row.id, editorRows)}`}
                   className="script-cell-input visuals label-s"
@@ -545,6 +547,7 @@ function AddVisualPlaceholder({
   return <div className="script-visual-empty-wrap">
     <ScriptMediaPicker
       isOpen={isOpen}
+      stockRowId={row.id}
       options={scriptMediaPickerOptions}
       triggerLabel={`Add visual to ${getRowLabel(row.id, rows)}`}
       quietIconTrigger

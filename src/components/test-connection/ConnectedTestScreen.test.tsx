@@ -266,3 +266,15 @@ it("requires saving or reloading unsaved edits before Send", async () => {
   expect(h.workflow.act).not.toHaveBeenCalled();
   expect(screen.getByLabelText("Logline")).toHaveValue("Not saved yet");
 });
+
+it.each(["studio", "client", "freelancer"] as const)("keeps the live Brief entry scoped to Studio: %s", async side => {
+  const h = harness(true, side);
+  h.project.id = "d31eaa64-c2e8-4002-bd9c-8d16ee1bb415";
+  h.project.brief.projectId = h.project.id; h.project.brief.projectRevision = 13;
+  h.project.brief.brief.revisionId = "95ac11f1-5a34-4666-89de-c487ad74ba7c";
+  const run = vi.fn(); Object.assign(h.workflow, { liveBrief: run });
+  await signIn(); await create();
+  if (side === "studio") expect(screen.getByRole("button", { name: "Count fixed test input" })).toBeVisible();
+  else expect(screen.queryByRole("button", { name: "Count fixed test input" })).toBeNull();
+  expect(run).not.toHaveBeenCalled();
+});

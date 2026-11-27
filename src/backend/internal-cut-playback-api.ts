@@ -1,0 +1,70 @@
+import { createPrivateKey, sign } from "node:crypto";
+import { bearerSessionPort } from "./http-test-api";
+import { testConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
+import { internalCut } from "./internal-cut-review";
+import { withTestRequestDeadline } from "./test-request-deadline";
+
+const canonicalOrigin = "https://brisk-prototype-git-codex-unified-brisk-prototype-brisk1.vercel.app";
+type SigningKey = { keyId: string; privateKey: string };
+type SigningSettings = SigningKey & { playbackId: string; rendition: string };
+const id = /^[a-z0-9_-]{8,128}$/i;
+const renditionNames = new Set(["360p.mp4", "highest.mp4"]);
+
+/** Mux video JWT, matching the RS256 claims in Mux's published Node SDK. */
+export function signedCutPlayback(settings: SigningSettings, now = Date.now()) {
+  if (typeof window !== "undefined") throw new Error("Server-only playback signing");
+  const { playbackId, rendition, keyId, privateKey } = settings;
+  if (!id.test(playbackId) || !id.test(keyId) || !renditionNames.has(rendition) || privateKey.length > 8192) {
+    throw new Error("Invalid playback settings");
+  }
+  const pem = privateKey.startsWith("-----BEGIN") ? privateKey : Buffer.from(privateKey, "base64").toString("utf8");
+  const key = createPrivateKey(pem);
+  if (key.asymmetricKeyType !== "rsa" || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048) throw new Error("Invalid signing key");
+  const iat = Math.floor(now / 1000);
+  const exp = iat + 600;
+  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const message = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ kid: keyId, sub: playbackId, aud: "v", iat, exp })}`;
+  const signature = sign("RSA-SHA256", Buffer.from(message), key).toString("base64url");
+  const url = new URL(`https://stream.mux.com/${playbackId}/${rendition}`);
+  url.searchParams.set("token", `${message}.${signature}`);
+  return { url: url.href, expiresAt: new Date(exp * 1000).toISOString() };
+}
+
+export function createInternalCutPlaybackApi(config: TestConnectionConfig, branch: string, getKey: () => SigningKey,
+  makePort = bearerSessionPort) {
+  const response = (status: number, body: object) => Response.json(body, { status, headers: {
+    "Cache-Control": "private, no-store", Vary: "Authorization, Origin", "X-Content-Type-Options": "nosniff",
+  } });
+  return async (request: Request, projectId: string): Promise<Response> => {
+    const url = new URL(request.url);
+    if (config.internalReview !== "enabled" || config.runtimeEnvironment !== "preview" || branch !== "codex/backend-foundation"
+      || url.origin !== canonicalOrigin || !testConnectionReady(config, url.origin)) return response(503, { code: "not_ready" });
+    if (request.method !== "GET" || url.search || request.headers.get("sec-fetch-site") === "cross-site"
+      || (request.headers.has("origin") && request.headers.get("origin") !== url.origin)) return response(400, { code: "invalid_request" });
+    if (projectId !== internalCut.projectId) return response(403, { code: "denied" });
+    const auth = /^Bearer ([A-Za-z0-9._~-]{1,8192})$/i.exec(request.headers.get("authorization") ?? "");
+    if (!auth) return response(401, { code: "sign_in" });
+    try {
+      return await withTestRequestDeadline(async deadline => {
+        const signal = AbortSignal.any([request.signal, deadline]);
+        signal.throwIfAborted();
+        const port = makePort(config, auth[1]);
+        const actor = await port.getUser();
+        signal.throwIfAborted();
+        if (!actor) return response(401, { code: "sign_in" });
+        const { data, error } = await port.rpc("check_internal_cut_playback", { p_project_id: projectId, p_cut_id: internalCut.id }, signal);
+        signal.throwIfAborted();
+        if (error) return response(error.code === "42501" ? 403 : 503, { code: "unavailable" });
+        const result = data as { actor_id?: unknown; project_id?: unknown; cut_id?: unknown; playback_id?: unknown; rendition?: unknown } | null;
+        if (result?.actor_id !== actor.id || result.project_id !== projectId || result.cut_id !== internalCut.id) {
+          return response(403, { code: "denied" });
+        }
+        if (typeof result.playback_id !== "string" || !id.test(result.playback_id)
+          || typeof result.rendition !== "string" || !renditionNames.has(result.rendition)) return response(503, { code: "unavailable" });
+        return response(200, { cutId: internalCut.id, ...signedCutPlayback({ ...getKey(), playbackId: result.playback_id, rendition: result.rendition }) });
+      });
+    } catch {
+      return response(503, { code: "unavailable" });
+    }
+  };
+}

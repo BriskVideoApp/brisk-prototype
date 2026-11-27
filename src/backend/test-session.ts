@@ -1,12 +1,16 @@
 import { createClient } from "@supabase/supabase-js";
+import type { SupportedStorage } from "@supabase/supabase-js";
 import type { BriefRpc } from "./brief-draft-boundary";
 import type { ProjectCreationRpc } from "./project-creation-boundary";
+import { withTestRequestDeadline } from "./test-request-deadline";
 
 const testUrl = "https://ujfxeoyfpobxvvhdxqnu.supabase.co";
 const commands = new Set([
   "read_project_access", "read_brief_workflow", "share_brief", "transition_brief",
   "read_session_access", "read_creation_context", "create_project_from_template",
   "read_project_initial_snapshot", "read_brief_draft", "save_brief_draft",
+  "read_internal_project_chat", "send_internal_project_message",
+  "read_internal_cut_review", "add_internal_cut_note",
 ]);
 
 /** Disabled until explicitly configured. No client, storage or network side
@@ -14,21 +18,23 @@ const commands = new Set([
  * This factory alone does not authorise password entry. The public-test mode
  * and exact HTTPS origin are checked by the connected workflow.
  */
-export function createTestClient(config: { enabled?: string; url?: string; publishableKey?: string }) {
+export function createTestClient(config: { enabled?: string; url?: string; publishableKey?: string },
+  googlePkce?: { storageKey: string; storage: SupportedStorage }) {
   if (config.enabled !== "true") return null;
   if (config.url !== testUrl || !/^sb_publishable_[A-Za-z0-9_-]+$/.test(config.publishableKey ?? "")) {
     throw new Error("The isolated test connection is not configured");
   }
   return createClient(testUrl, config.publishableKey!, {
     db: { schema: "brisk_test_api" },
-    auth: { persistSession: false, autoRefreshToken: true, detectSessionInUrl: false },
+    auth: { persistSession: Boolean(googlePkce), autoRefreshToken: true, detectSessionInUrl: false,
+      ...(googlePkce ? { flowType: "pkce" as const, ...googlePkce } : {}) },
   });
 }
 
 type Reply = { data: unknown; error: { code?: string; revalidate?: boolean } | null };
 export type TestSessionPort = {
   getUser(): Promise<{ id: string } | null>;
-  rpc(command: string, parameters: Readonly<Record<string, unknown>>): PromiseLike<Reply>;
+  rpc(command: string, parameters: Readonly<Record<string, unknown>>, signal?: AbortSignal): PromiseLike<Reply>;
   onIdentityChange(callback: (id: string | null, event?: string) => void): () => void;
 };
 
@@ -46,7 +52,14 @@ export function supabaseSessionPort(client: TestSdkClient): TestSessionPort {
       }
       return data.user ? { id: data.user.id } : null;
     },
-    rpc: (command, parameters) => client.schema("brisk_test_api").rpc(command, parameters),
+    rpc(command, parameters, signal) {
+      const call = client.schema("brisk_test_api").rpc(command, parameters);
+      if (["send_internal_project_message", "read_internal_project_chat", "read_internal_cut_review", "add_internal_cut_note"].includes(command)) {
+        call.retry(false);
+        if (signal) call.abortSignal(signal);
+      }
+      return call;
+    },
     onIdentityChange(callback) {
       const { data } = client.auth.onAuthStateChange((event, session) => callback(session?.user.id ?? null, event));
       return () => data.subscription.unsubscribe();
@@ -99,7 +112,7 @@ export function createTestSession(port: TestSessionPort, onInvalidate: () => voi
   }
   async function currentUser(version: number) {
     try {
-      const user = await port.getUser();
+      const user = await withTestRequestDeadline(() => port.getUser());
       check(version);
       return user;
     } catch {
@@ -127,7 +140,7 @@ export function createTestSession(port: TestSessionPort, onInvalidate: () => voi
     if (!commands.has(command)) throw new TestSessionError("42501");
     let result: Reply;
     try {
-      result = await port.rpc(command, parameters);
+      result = await withTestRequestDeadline(signal => port.rpc(command, parameters, signal));
     } catch {
       check(version);
       throw new TestSessionError("NETWORK");
@@ -142,7 +155,10 @@ export function createTestSession(port: TestSessionPort, onInvalidate: () => voi
       }
       const rawCode = result.error.code ?? "";
       // A transport failure returned by the SDK has no confirmed SQL outcome.
-      const code = /^(?:[0-9A-Z]{5}|PGRST[0-9]{3})$/.test(rawCode) ? rawCode : "NETWORK";
+      // PT409 is the Brief RPC's non-retryable stale-input rejection. Keep the
+      // existing internal conflict marker and HTTP/UI contract during rollout.
+      const code = rawCode === "PT409" && command === "save_brief_draft" ? "40001"
+        : /^(?:[0-9A-Z]{5}|PGRST[0-9]{3})$/.test(rawCode) ? rawCode : "NETWORK";
       if (["PGRST301", "PGRST302", "PGRST303"].includes(code)
         || (code === "42501" && !["share_brief", "transition_brief"].includes(command))) invalidate();
       throw new TestSessionError(code);

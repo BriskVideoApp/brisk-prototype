@@ -462,7 +462,7 @@ export const brandKitCustomers: BrandKitCustomer[] = [
       visualStyle: "The AI Brand Profile is still learning the preferred visual system.",
       recurringThemes: "Confidence, privacy, wellbeing and practical next steps.",
       productionPreferences: "Keep claims grounded and make the path to action easy to understand.",
-      previousWins: "Brisk AI will improve its understanding as more work is completed for this Client.",
+      previousWins: "Brisk will improve its understanding as more work is completed for this Client.",
       sources: ["Client record", "1 active project"],
       learning: true,
     }),

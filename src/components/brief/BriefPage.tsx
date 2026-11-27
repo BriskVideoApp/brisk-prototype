@@ -1,12 +1,19 @@
 "use client";
 
+import { BriskPassageEditor } from "@/components/ai/BriskPassageEditor";
+import type { DescriptionPassage, DescriptionRewriteRequest } from "@/backend/ask-brisk-rewrite";
+import { AskBriskSendButton } from "@/components/ai/AskBriskSendButton";
 import Link from "next/link";
-import { captureVideoPoster } from "@/lib/video-poster";
+import { captureVideoContactSheet, captureVideoPoster } from "@/lib/video-poster";
 import { useBriskAi, useBriefAiState } from "@/components/ai/BriskAiContext";
+import { BriskAiProgress } from "@/components/ai/BriskAiProgress";
+import { briefProgressLabels, getAskInsights, getAskProjectResponse, groupBriefQuestions, isProjectProgressQuestion, type BriefProgress } from "@/data/ask-brisk";
 import { usePrototypeViewer } from "@/components/prototype-state/usePrototypeViewer";
 import { canViewBrief, canActOnProject } from "@/data/prototype-access";
 
+import { DialogSurface } from "../../../Brisk DS/src/app/components/DialogSurface";
 import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/ConfirmationDialog";
+import { applyBriefDraftSuggestion, briefDraftContext, briefReferenceImageLimit, matchBriefVideoTypes, type BriefDraftBudget, type BriefDraftRequest, type BriefDraftResult } from "@/backend/ask-brisk-draft";
 
 import { useSearchSource } from "@/components/search/SearchContext";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -30,8 +37,10 @@ import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { Checkbox } from "../../../Brisk DS/src/app/components/Checkbox";
 import { BriefApprovalConfetti, briefCelebrationDurationMs } from "@/components/brief/BriefApprovalConfetti";
 import { videoTypeIconMap } from "@/components/brief/videoTypeIcons";
-import { BriskSelect, type BriskSelectOption } from "@/components/form/BriskSelect";
+import { BriskSelect } from "@/components/form/BriskSelect";
 import { IconButton } from "../../../Brisk DS/src/app/components/IconButton";
+import { Input } from "../../../Brisk DS/src/app/components/Input";
+import { Popover } from "../../../Brisk DS/src/app/components/Popover";
 import { DsIcon, type DsIconName } from "@/components/video-review/DsIcon";
 import type { Project } from "@/components/active-videos/types";
 import { ProjectStageHeader } from "@/components/project/ProjectStageHeader";
@@ -41,6 +50,10 @@ import { useProjectStageStatus } from "@/components/project/ProjectStageStatusCo
 import { usePrototypeRole } from "@/components/navigation/PrototypeRoleContext";
 import { useNotificationInbox } from "@/components/notifications/NotificationInboxContext";
 import { useInvitations } from "@/components/invitations/InvitationContext";
+import { BriefLibraryPicker } from "@/components/studio-references/StudioReferences";
+import { videoPath } from "@/components/studio-references/reference-video";
+import { useProjectReferenceSources } from "@/components/studio-references/useStudioReferences";
+import { getReferenceEmbedUrl } from "@/data/reference-embed";
 import { usePrototypeState } from "@/components/prototype-state/PrototypeStateContext";
 import { useStudioCompanyName } from "@/components/prototype-state/useStudioCompanyName";
 import { ShareActionRow, StageShareControl, type ShareAccess } from "@/components/share/ShareActionRow";
@@ -53,7 +66,9 @@ import {
   briefFilmingContentOptions,
   briefFootageOptions,
   briefSteps,
+  briefToneOptions,
   briefVideoTypeDetails,
+  deliverablePlatformGroups,
   confidenceChipLabels,
   fallbackBriefDraft,
   fieldRegenerationValues,
@@ -66,15 +81,16 @@ import {
   type BriefFilmingContentChoice,
   type BriefFootageChoice,
   type BriefStepId,
-  type BriefVideoTypeDetail,
   type BriefVideoTypeId,
   type ChatMessage,
   type ConfidenceState,
   type InputAttachment,
   type Logline,
+  parseReferenceVideos,
+  type ReferenceVideoCard,
 } from "@/data/brief";
 import { productionFlowStages } from "@/data/production-flow";
-import { getStudioBriefFieldOrder, showClientDeliveryDates, type StudioBriefConfiguration } from "@/data/studio-onboard";
+import { getStudioBriefFieldOrder, getStudioCustomVideoTypes, showClientDeliveryDates, type StudioBriefConfiguration } from "@/data/studio-onboard";
 import { BriskDatePicker } from "@/components/form/BriskDatePicker";
 import { formatBriefDate, parseBriefDateValue } from "@/lib/brief-dates";
 import { useProjectTiming } from "@/components/project-timing/ProjectTimingContext";
@@ -89,9 +105,34 @@ type BriefPageProps = {
   approvalDestination?: string;
   initialFields?: BriefFields;
   onFieldsChange?: (fields: BriefFields) => void;
+  requestDescriptionRewrite?: (request: DescriptionRewriteRequest, signal: AbortSignal) => Promise<{ replacement: string; budget: BriefDraftBudget }>;
+  requestAiDraft?: (request: BriefDraftRequest) => Promise<BriefDraftResult>;
 };
 
+type BriefVideoTypeOption = { name: string; iconId?: DsIconName };
+
+function scopedVideoTypeField(field: BriefField, options: readonly string[]) {
+  const value = matchBriefVideoTypes(field.value, options).join(", ");
+  if (value === field.value) return field;
+  return value ? { ...field, value } : { ...field, value: "", confidence: "missing", source: "missing" } as const;
+}
+
+type BriefEdit = {
+  step: BriefStepId;
+  ids: BriefFieldId[];
+  before: BriefFields;
+  after: BriefFields;
+};
+type BriefHistory = { undo: BriefEdit[]; redo: BriefEdit[] };
+const emptyBriefHistory: BriefHistory = { undo: [], redo: [] };
+
+function sameBriefAnswer(first: BriefField, second: BriefField) {
+  return first.value === second.value && first.source === second.source && first.confidence === second.confidence;
+}
+
 const BriefFieldOrderContext = createContext<readonly BriefFieldId[] | null>(null);
+// The Studio template preview supplies its own field controls outside the project editor.
+const BriefDraftReviewContext = createContext<boolean | null>(null);
 
 const briefStepFields: Partial<Record<BriefStepId, readonly BriefFieldId[]>> = {
   basics: ["workingTitle", "description"],
@@ -100,8 +141,19 @@ const briefStepFields: Partial<Record<BriefStepId, readonly BriefFieldId[]>> = {
   similarVideos: ["referenceVideos"],
   brandKit: ["brandKit"],
   contentProduction: ["liveFootage", "voiceover"],
-  deliverablesTiming: ["deliverables"],
+  deliverablesTiming: ["deliverables", "deadline"],
 };
+
+function isBriefFieldMissing(field: BriefField) {
+  return !field.value.trim() || field.confidence === "missing"
+    || (field.id === "liveFootage" && !isLiveFootageValueComplete(field.value));
+}
+
+function getBriefFieldsToReview(stepId: BriefStepId, fields: BriefFields, excluded: readonly BriefFieldId[],
+  needsDueDate: boolean) {
+  return (briefStepFields[stepId] ?? []).filter(fieldId => !excluded.includes(fieldId)
+    && (fieldId === "deadline" ? needsDueDate : isBriefFieldMissing(fields[fieldId]) || fields[fieldId].confidence === "guess"));
+}
 
 function getConfiguredBriefSteps(configuration: StudioBriefConfiguration | undefined, fields: BriefFields) {
   if (!configuration) return briefSteps;
@@ -140,7 +192,7 @@ type BriefAiSubmit = {
 };
 
 const maxBriefWords = 1000;
-const landingIntroPlaceholder = "__landing_intro_placeholder__";
+const briefDraftReadyMessage = "I have enough to draft your Brief.";
 const summaryMissingSelector =
   ".brief-summary-page .brief-summary-reference-caption .is-guess, .brief-summary-page .brief-summary-add-references.is-missing, .brief-summary-page .brief-written-slot.is-missing, .brief-summary-page .brief-written-slot.is-guess, .brief-summary-page .brief-summary-static-chip.is-missing, .brief-summary-page .brief-summary-static-chip.is-guess, .brief-summary-page .brief-summary-deadline-value.is-missing, .brief-summary-page .brief-summary-deadline-value.is-guess";
 
@@ -158,7 +210,6 @@ type BriefSectionTone = "basics" | "purpose" | "look" | "production" | "delivera
 
 type BriefSectionIntroModel = {
   guidance?: string;
-  required?: boolean;
   step: number;
   totalSteps?: number;
   title: string;
@@ -214,63 +265,26 @@ const briefSectionIntros: Record<BriefStepId, BriefSectionIntroModel> = {
 };
 
 const briefGuidedExperienceIntros: Record<BriefStepId, BriefSectionIntroModel> = {
-  basics: {
-    ...briefSectionIntros.basics,
-    guidance: "Describe the video in plain language.",
-  },
+  basics: briefSectionIntros.basics,
   videoType: {
     ...briefSectionIntros.videoType,
     guidance: "Choose the type of video and where the main version will be used.",
   },
-  purposeAudience: {
-    ...briefSectionIntros.purposeAudience,
-    guidance: "Tell us who the video is for and what they should do next.",
-  },
-  similarVideos: {
-    ...briefSectionIntros.similarVideos,
-    guidance: "Share any videos that show the style, pace or structure you have in mind.",
-  },
+  purposeAudience: briefSectionIntros.purposeAudience,
+  similarVideos: briefSectionIntros.similarVideos,
   brandKit: {
     ...briefSectionIntros.brandKit,
     guidance: "Choose the brand kit the video should follow.",
   },
-  contentProduction: {
-    ...briefSectionIntros.contentProduction,
-    guidance: "Tell us what will be filmed and what production support is needed.",
-  },
+  contentProduction: briefSectionIntros.contentProduction,
   deadline: {
     ...briefSectionIntros.deadline,
     guidance: "Confirm when the main video needs to be approved.",
   },
-  deliverablesTiming: {
-    ...briefSectionIntros.deliverablesTiming,
-    guidance: "Confirm the versions and formats you need.",
-  },
+  deliverablesTiming: briefSectionIntros.deliverablesTiming,
   summary: {
     ...briefSectionIntros.summary,
   },
-};
-
-const briefToneOptions = [
-  "Cinematic / Epic",
-  "Corporate / Professional",
-  "Emotional / Moving",
-  "Energetic",
-  "Funny",
-  "Informative",
-  "Inspirational",
-  "Playful",
-  "Powerful",
-  "Urgent",
-  "Something else",
-] as const;
-
-type ReferenceVideoCard = {
-  id: string;
-  title: string;
-  source: string;
-  duration: string;
-  tags: string[];
 };
 
 type BrandKitOption = {
@@ -438,28 +452,6 @@ function useBriefOutsidePointerClose<T extends HTMLElement>(
   return containerRef;
 }
 
-const deliverablePlatformGroups = [
-  {
-    label: "Professional & internal",
-    options: ["Your website", "Training/Internal", "Event"],
-  },
-  {
-    label: "Social video",
-    options: [
-      "Facebook",
-      "YouTube (Main)",
-      "Instagram (Reels)",
-      "LinkedIn",
-      "X (Twitter)",
-      "TikTok",
-    ],
-  },
-  {
-    label: "Broadcasting & custom",
-    options: ["TV Commercials", "Custom/Other"],
-  },
-] as const;
-
 const deliverablePlatformIconMap: Record<string, DsIconName> = {
   "Your website": "link",
   "Training/Internal": "clipboard-text",
@@ -552,7 +544,7 @@ export function getBriefConfigurableOptions(
   }
 
   if (fieldId === "feeling") {
-    return briefToneOptions.map((option) => ({ value: option, label: option }));
+    return briefToneOptions.map((option) => ({ value: option, label: isBriefCustomOption(option) ? "Custom tone" : option }));
   }
 
   if (fieldId === "brandKit") {
@@ -589,7 +581,8 @@ function useBriefStepNavigation(activeStepId: BriefStepId, setStep: (step: Brief
         const headerBottom = document.querySelector(".app-global-header")?.getBoundingClientRect().bottom ?? 0;
         const gap = parseFloat(getComputedStyle(heading).getPropertyValue("--brisk-space-xl"));
         const visibleTop = Math.max(scroller.getBoundingClientRect().top, headerBottom) + gap;
-        scroller.scrollTo({ top: scroller.scrollTop + (heading.closest(".brief-section-intro") ?? heading).getBoundingClientRect().top - visibleTop, behavior: "instant" });
+        const top = regionRef.current?.querySelector(".brief-summary-return") ?? heading.closest(".brief-section-intro") ?? heading;
+        scroller.scrollTo({ top: scroller.scrollTop + top.getBoundingClientRect().top - visibleTop, behavior: "instant" });
         break;
       }
       scroller = scroller.parentElement;
@@ -599,14 +592,29 @@ function useBriefStepNavigation(activeStepId: BriefStepId, setStep: (step: Brief
   return { regionRef, selectStep };
 }
 
-export function BriefPage({ approvalDestination, briefConfiguration, initialFields, onFieldsChange, project, studioName: providedStudioName }: BriefPageProps) {
+const draftBudgetCurrency = new Intl.NumberFormat("en-US", {
+  style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4,
+});
+const formatDraftBudget = (nanoUsd: number) => draftBudgetCurrency.format(nanoUsd / 1_000_000_000);
+
+export function BriefPage({ approvalDestination, briefConfiguration, initialFields, onFieldsChange, project,
+  studioName: providedStudioName, requestAiDraft, requestDescriptionRewrite }: BriefPageProps) {
+  const [draftBudget, setDraftBudget] = useState<BriefDraftBudget | null>(null);
+  const pendingAiDraft = useRef<BriefDraftResult | null>(null);
+  const draftReferenceFile = useRef<{ id: string; file: File; image?: Promise<string | undefined> } | null>(null);
   const router = useRouter();
   const viewer = usePrototypeViewer();
-  const { assistantName, registerBriefHandler, briefHandoff, consumeBriefHandoff } = useBriskAi();
+  const { assistantName, playbook, model, registerBriefHandler, briefHandoff, consumeBriefHandoff, setAssistantView } = useBriskAi();
   const searchParams = useSearchParams();
   const currentStudioName = useStudioCompanyName();
   const studioName = providedStudioName ?? currentStudioName;
   const { selectedRole } = usePrototypeRole();
+  // A signed-in Studio operator can test this same flow in the current project's Client preview.
+  // The server still authorises and accounts for the enrolled operator's authenticated request.
+  const connectedDraft = Boolean(requestAiDraft &&
+    (selectedRole === "Studio Staff" || (selectedRole === "Customer" && viewer?.testPreviewProjectId === project.id)));
+  const referenceSources = useProjectReferenceSources(connectedDraft, project.id);
+  const referenceNotes = referenceSources.map(source => source.label + "\n" + source.detail).join("\n\n").slice(0, 6000) || undefined;
   const { submitBriefTiming, getDeliveryAgreement, getVersionDeliveryAgreement } = useProjectTiming();
   const openDeadline = useDeadlineDialog();
   const { completionRecords } = useProjectCompletion();
@@ -640,15 +648,37 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     ? "summary"
     : getConfiguredBriefSteps(briefConfiguration, initialFields ?? initialBriefFields)[0].id);
   const activeStepId = savedActiveStepId === "deadline" ? "deliverablesTiming" : savedActiveStepId;
-  const { regionRef: stepRegionRef, selectStep } = useBriefStepNavigation(activeStepId, setActiveStepId);
+  const { regionRef: stepRegionRef, selectStep: navigateToStep } = useBriefStepNavigation(activeStepId, setActiveStepId);
+  const [editingFromSummary, setEditingFromSummary] = useState(false);
+  function selectStep(step: BriefStepId) {
+    setEditingFromSummary(false);
+    navigateToStep(step);
+  }
+  function editStepFromSummary(step: BriefStepId) {
+    setEditingFromSummary(true);
+    navigateToStep(step);
+  }
   const [draftFields, setBriefFields] = useBriefAiState(project.id, "fields", () => cloneBriefFields(initialFields ?? initialBriefFields));
-  const briefFields = initialFields ?? draftFields;
+  const studioTemplate = state.studioBriefTemplates.find((template) => template.workspaceId === projectState?.workspaceId);
+  const excludedVideoTypes = briefConfiguration?.excludedOptionValues?.videoType ?? [];
+  const videoTypeOptions: BriefVideoTypeOption[] = [
+    ...briefVideoTypeDetails.filter((option) => studioTemplate?.videoTypeIds?.includes(option.name)),
+    ...(studioTemplate ? getStudioCustomVideoTypes(studioTemplate) : []),
+  ].filter((option, index, options) => !excludedVideoTypes.includes(option.name)
+    && options.findIndex((other) => other.name.toLowerCase() === option.name.toLowerCase()) === index);
+  const videoTypeNames = videoTypeOptions.map(option => option.name);
+  const fields = initialFields ?? draftFields;
+  const videoType = fields.videoType.source === "ai_inferred" && fields.videoType.confidence === "guess"
+    ? scopedVideoTypeField(fields.videoType, videoTypeNames)
+    : fields.videoType;
+  const briefFields = videoType === fields.videoType ? fields : { ...fields, videoType };
   const [searchFieldFocus, setSearchFieldFocus] = useState<BriefFieldId | null>(null);
-  const revealSearchField = (fieldId: BriefFieldId) => {
+  const revealSearchField = (fieldId: BriefFieldId, fromSummary = false) => {
     const step = Object.entries(briefStepFields).find(([, fieldIds]) => fieldIds?.includes(fieldId))?.[0] as BriefStepId | undefined;
     if (!step) return;
     setBriefMode("steps");
-    setActiveStepId(step);
+    if (fromSummary) editStepFromSummary(step);
+    else selectStep(step);
     setSearchFieldFocus(fieldId);
   };
   useEffect(() => {
@@ -692,14 +722,15 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     if (finalDeadline) {
       if (date && date !== deliveryDateParts(finalDeadline).date) openDeadline(project.id, { date });
     } else {
-      const rows = parseDeliverables(briefFieldsRef.current.deliverables.value);
+      const { deliverables, deadline, platform } = briefFieldsRef.current;
+      const rows = parseDeliverables(deliverables.value, deadline.value, platform.value);
       updateBriefField("deliverables", serialiseDeliverables(rows.map((row) => row.isMain ? { ...row, deadline: date, usesProjectDeadline: false } : row)));
     }
   };
   function changeVersionDeadline(rowId: string, date: string) {
     const row = parseDeliverables(briefFieldsRef.current.deliverables.value).find((entry) => entry.id === rowId && !entry.isMain);
     if (!row || deadlineReadOnly || !showDeliveryDates) return;
-    if (!date) { updateVersionAgreedDate(rowId, ""); return; }
+    if (!date) { updateVersionAgreedDate(rowId, "", false); return; }
     const agreement = getVersionDeliveryAgreement(project, row.id, row.name, row.deadline);
     if (date === deliveryDateParts(agreement.agreedDate ?? "").date) {
       openDeadline(project.id, { version: { id: row.id, name: row.name, date: row.deadline,
@@ -709,11 +740,11 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     openDeadline(project.id, { date, version: { id: row.id, name: row.name, date: row.deadline,
       onAgreedDateChange: (next) => updateVersionAgreedDate(row.id, next) } });
   }
-  function updateVersionAgreedDate(rowId: string, date: string) {
+  function updateVersionAgreedDate(rowId: string, date: string, agreed = true) {
     const rows = parseDeliverables(briefFieldsRef.current.deliverables.value);
     if (!rows.some((row) => row.id === rowId && !row.isMain)) return;
     updateBriefField("deliverables", serialiseDeliverables(rows.map((row) => row.id === rowId
-      ? { ...row, deadline: date, usesProjectDeadline: false } : row)));
+      ? { ...row, deadline: date, usesProjectDeadline: false } : row)), agreed);
   }
   const openedVersionDeadlineRef = useRef<string | null>(null);
   const requestedVersionDeadline = searchParams.get("versionDeadline");
@@ -738,9 +769,13 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
   const [chatMessages, setChatMessages] = useBriefAiState(project.id, "messages", []);
   const [hasStartedClarifying, setHasStartedClarifying] = useBriefAiState(project.id, "started", false);
   const [clarifyingAnswerCount, setClarifyingAnswerCount] = useBriefAiState(project.id, "answerCount", 0);
-  const [isDraftingBrief, setIsDraftingBrief] = useBriefAiState(project.id, "drafting", false);
+  const [briefProgress, setBriefProgress] = useBriefAiState(project.id, "progress", null);
+  const isDraftingBrief = Boolean(briefProgress);
   const [hasDraftedBrief, setHasDraftedBrief] = useBriefAiState(project.id, "drafted", false);
   const [sourcePrompt, setSourcePrompt] = useBriefAiState(project.id, "sourcePrompt", "");
+  const [history, setHistory] = useState<BriefHistory>(emptyBriefHistory);
+  const inputInProgress = useRef<EventTarget | null>(null);
+  const lastTextInput = useRef<EventTarget | null>(null);
   const [briefAudit, setBriefAudit] = useState<BriefActionAuditEntry[]>([]);
   const [approvalRemovalToast, setApprovalRemovalToast] = useState<{ scope: string } | null>(null);
   const [briefShareAccess, setBriefShareAccess] = useState<ShareAccess>("viewOnly");
@@ -750,8 +785,19 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
   const configuredSteps = getConfiguredBriefSteps(briefConfiguration, initialFields ?? initialBriefFields);
   const activeStepIndex = configuredSteps.findIndex((step) => step.id === activeStepId);
   const activeStep = configuredSteps[activeStepIndex] ?? configuredSteps[0];
-  const activeStepIntro = {
-    ...briefSectionIntros[activeStepId],
+  const isGuidedDraftReview = connectedDraft && hasDraftedBrief && briefMode === "steps";
+  const excludedFields = briefConfiguration?.excludedFieldIds ?? [];
+  const canRequestDueDate = showDeliveryDates && !deadlineReadOnly && !excludedFields.includes("deadline");
+  const needsDueDate = canRequestDueDate && !finalDeadline && !parseBriefDateValue(timingRequestedDate);
+  const activeQuestions = isGuidedDraftReview ? getBriefFieldsToReview(activeStepId, briefFields, excludedFields, needsDueDate) : [];
+  const nextBriefStep = isGuidedDraftReview
+    ? configuredSteps.slice(activeStepIndex + 1).find(step => step.id === "summary"
+      || getBriefFieldsToReview(step.id, briefFields, excludedFields, needsDueDate).length > 0)
+    : configuredSteps[activeStepIndex + 1];
+  const intro = isGuidedDraftReview ? briefGuidedExperienceIntros[activeStepId] : briefSectionIntros[activeStepId];
+  const activeStepIntro: BriefSectionIntroModel = {
+    ...intro,
+    title: activeStepId === "contentProduction" ? "Footage and voiceover" : intro.title,
     step: Math.max(activeStepIndex, 0) + 1,
     totalSteps: configuredSteps.length,
   };
@@ -760,7 +806,8 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     ? "Animation"
     : productionFlowStages[nextStage].label;
   const isSummaryStep = briefMode === "steps" && activeStepId === "summary";
-  const summaryMissingCount = getSummaryMissingCount(briefFields, logline, studioName, finalDeadline, showDeliveryDates);
+  const summaryQuestions = getBriefReviewQuestions(briefFields, configuredSteps, excludedFields, needsDueDate);
+  const summaryMissingCount = summaryQuestions.length;
   const hasBriefContent = Object.values(briefFields).some((field) => field.value.trim());
   const canSendBrief = canActOnProject(viewer, project, state, "send", "brief");
   const canApproveBrief = canActOnProject(viewer, project, state, "approve", "brief");
@@ -768,8 +815,6 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     ? "Only Studio Staff and Clients can approve this Brief"
     : !canApproveBrief ? "You don't have access to approve this Brief"
     : !hasBriefContent ? "Add Brief details before approving" : undefined;
-  const approvalGuidance = isBriefApproved ? "This Brief is approved."
-    : approvalDisabledReason ? `${approvalDisabledReason}.` : "You can still approve this brief.";
   useEffect(() => {
     if (!clientHasBriefToApprove) return;
     setBriefMode("steps");
@@ -817,27 +862,104 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     }
   }, []);
 
-  function commitBriefFields(update: BriefFields | ((current: BriefFields) => BriefFields)) {
+  function commitBriefFields(update: BriefFields | ((current: BriefFields) => BriefFields),
+    options: { newBaseline?: boolean } = {}) {
     let nextFields = typeof update === "function" ? update(briefFieldsRef.current) : update;
     const previousFields = briefFieldsRef.current;
+    pendingAiDraft.current = null;
     const requestedDate = briefDeliveryDate(nextFields);
     const previousDate = briefDeliveryDate(previousFields);
     if (finalDeadline && requestedDate !== previousDate) {
       if (!deadlineReadOnly && showDeliveryDates) openDeadline(project.id, { date: requestedDate || undefined, view: "calendar" });
       nextFields = { ...nextFields, deadline: previousFields.deadline, deliverables: {
         ...nextFields.deliverables,
-        value: serialiseDeliverables(parseDeliverables(nextFields.deliverables.value).map((row) => row.isMain
+        value: serialiseDeliverables(parseDeliverables(nextFields.deliverables.value, nextFields.deadline.value, nextFields.platform.value).map((row) => row.isMain
           ? { ...row, deadline: previousDate } : row)),
       } };
     }
-    if (isBriefApproved && Object.keys(nextFields).some((key) => {
-      const fieldId = key as BriefFieldId;
-      return nextFields[fieldId].value !== briefFieldsRef.current[fieldId].value;
-    })) unapproveBrief();
+    const ids = (Object.keys(nextFields) as BriefFieldId[]).filter(id => !sameBriefAnswer(previousFields[id], nextFields[id]));
+
+    if (options.newBaseline) {
+      setHistory(emptyBriefHistory);
+      lastTextInput.current = null;
+    } else if (ids.length) {
+      const edit: BriefEdit = { step: activeStepId, ids, before: previousFields, after: nextFields };
+      const input = inputInProgress.current;
+      const continuedTyping = input !== null && input === lastTextInput.current;
+      lastTextInput.current = input;
+      setHistory(current => {
+        const last = current.undo.at(-1);
+        if (continuedTyping && last && ids.length === 1 && last.ids.length === 1 && ids[0] === last.ids[0]) {
+          const id = ids[0];
+          const undo = current.undo.slice(0, -1);
+          if (!sameBriefAnswer(last.before[id], edit.after[id])) {
+            undo.push({ ...edit, before: last.before });
+          }
+          return { undo, redo: [] };
+        }
+        return { undo: [...current.undo.slice(-99), edit], redo: [] };
+      });
+    }
+    saveBriefAnswers(nextFields);
+  }
+
+  function saveBriefAnswers(nextFields: BriefFields) {
+    if (isBriefApproved && Object.values(nextFields).some(field => field.value !== briefFieldsRef.current[field.id].value)) {
+      unapproveBrief();
+    }
     briefFieldsRef.current = nextFields;
     if (onFieldsChange) onFieldsChange(cloneBriefFields(nextFields));
     else setBriefFields(nextFields);
   }
+
+  function moveBriefHistory(direction: "undo" | "redo") {
+    const edit = history[direction].at(-1);
+    if (!edit) return;
+    const undo = direction === "undo";
+    const expected = undo ? edit.after : edit.before;
+    const restored = undo ? edit.before : edit.after;
+    const next = { ...briefFieldsRef.current };
+    // Only restore answers this action changed. An independently updated answer wins.
+    if (edit.ids.some(id => !sameBriefAnswer(next[id], expected[id]))) {
+      setHistory(emptyBriefHistory);
+      return;
+    }
+    for (const id of edit.ids) next[id] = { ...next[id], value: restored[id].value,
+      source: restored[id].source, confidence: restored[id].confidence };
+    if (finalDeadline && briefDeliveryDate(next) !== briefDeliveryDate(briefFieldsRef.current)) {
+      setHistory(emptyBriefHistory);
+      return;
+    }
+    lastTextInput.current = null;
+    pendingAiDraft.current = null;
+    saveBriefAnswers(next);
+    setHistory(undo
+      ? { undo: history.undo.slice(0, -1), redo: [...history.redo, edit] }
+      : { undo: [...history.undo, edit], redo: history.redo.slice(0, -1) });
+    if (edit.ids.some(id => expected[id].value !== restored[id].value)) markLoglineOutOfSync();
+    if (edit.step !== activeStepId) selectStep(edit.step);
+  }
+
+  useEffect(() => {
+    if (briefMode !== "steps" || !briefVisible) return;
+    function onShortcut(event: globalThis.KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || (target !== document.body && !target.closest(".brief-shell"))) return;
+      if (target.isContentEditable || target.closest("dialog, [role=dialog], [role=menu]")) return;
+      // Search, unsubmitted reference links and other transient inputs keep native text undo.
+      if (target.matches("input, textarea") && (!target.closest("[data-search-brief-field]") ||
+        target.closest(".brief-reference-link-entry") || target.matches("input[type=search]"))) return;
+      const key = event.key.toLowerCase();
+      if (key !== "z" && key !== "y") return;
+      const direction = key === "y" || event.shiftKey ? "redo" : "undo";
+      if (!history[direction].length) return;
+      event.preventDefault();
+      moveBriefHistory(direction);
+    }
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  });
 
   function appendChatMessages(nextMessages: ChatMessage[]) {
     setChatMessages((currentMessages) => [...currentMessages, ...nextMessages]);
@@ -901,7 +1023,7 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     if (!hasDraftedBrief && source === "landing") {
       appendChatMessages([
         clientMessage,
-        createChatMessage("ai", "That is enough to draft your brief.", { tone: "drafting" }),
+        createChatMessage("ai", briefDraftReadyMessage, { tone: "draft-ready" }),
       ]);
       return;
     }
@@ -910,17 +1032,41 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     appendAiMessage("Noted. I have added that context to the working brief.");
   }
 
-  function submitLandingPrompt(submission: BriefAiSubmit) {
-    submitBriefPrompt(submission, "landing");
+  function rememberReferenceFile(id: string, file: File) {
+    pendingAiDraft.current = null;
+    draftReferenceFile.current = { id, file };
   }
 
-  function draftLandingBrief(submission?: BriefAiSubmit) {
+  function submitLandingPrompt(submission: BriefAiSubmit) {
+    if (connectedDraft && !submission.attachments.length && isProjectProgressQuestion(submission.prompt)) {
+      const current = model.projects.find(item => item.id === project.id);
+      if (!current) return;
+      const isClient = selectedRole === "Customer";
+      const insights = getAskInsights([current], isClient, model.priorities);
+      const response = getAskProjectResponse(submission.prompt, [current], insights, isClient);
+      const reply = [response.body, ...(response.categoryRows ?? []).map(row => row.body)].join("\n\n");
+      appendChatMessages([
+        createChatMessage("client", submission.prompt, { scope: "project", authorLabel: "You" }),
+        createChatMessage("ai", reply, { scope: "project", sources: response.links }),
+      ]);
+      return;
+    }
+    if (connectedDraft) draftLandingBrief(submission, true);
+    else submitBriefPrompt(submission, "landing");
+  }
+
+  function draftLandingBrief(submission?: BriefAiSubmit, askQuestions = false) {
     if (hasDraftedBrief || isDraftingBrief) return;
+    if (!submission && pendingAiDraft.current) {
+      useAiDraft(pendingAiDraft.current, chatMessages);
+      return;
+    }
+    pendingAiDraft.current = null;
     const prompt = submission?.prompt.trim() ?? "";
     const attachments = submission?.attachments ?? [];
     const pendingContext = `${prompt} ${describeAttachmentsForPrompt(attachments)}`.trim();
     const draftPrompt = `${sourcePrompt} ${pendingContext}`.trim();
-    if (!draftPrompt) return;
+    if (!draftPrompt && !connectedDraft) return;
 
     const clientMessage = pendingContext ? createChatMessage("client", prompt || "Attached sources for the brief.", {
       authorLabel: "You",
@@ -930,10 +1076,61 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
       setHasStartedClarifying(true);
       setSourcePrompt(draftPrompt);
     }
-    draftBriefFromPrompt(draftPrompt, "landing", clientMessage);
+    if (connectedDraft && requestAiDraft) {
+      const messages = [...chatMessages, ...(clientMessage ? [clientMessage] : [])];
+      const notes = messages.flatMap(message => {
+        if (message.scope === "project") return [];
+        if (message.role === "client" && message.body !== "Attached sources for the brief.") return [`User: ${message.body.trim()}`];
+        if (message.tone === "question" && message.questionIndex === undefined) return [`Question from Brisk: ${message.body}`];
+        return [];
+      }).filter(Boolean).join("\n");
+      const lastReply = chatMessages.filter(message => message.role === "ai" && !message.scope &&
+        (message.tone === "question" || message.tone === "draft-ready")).at(-1);
+      const pendingQuestions = lastReply?.pendingQuestions?.filter(({ field }) => !briefConfiguration?.excludedFieldIds.includes(field));
+      const currentBrief = briefDraftContext(briefFieldsRef.current, briefConfiguration?.excludedFieldIds);
+      const refs = briefConfiguration?.excludedFieldIds.includes("referenceVideos") ? [] : [
+        ...parseReferenceVideos(briefFieldsRef.current.referenceVideos.value),
+        ...getReferenceVideoAttachments(messages),
+      ];
+      if (clientMessage) appendChatMessages([clientMessage]);
+      const reference = draftReferenceFile.current;
+      const selectedReference = reference && refs.some(video => video.id === reference.id) ? reference : null;
+      setBriefProgress(selectedReference && !selectedReference.image ? "preparing-reference" : askQuestions ? "reviewing" : "drafting");
+      void (async () => {
+        const image = selectedReference
+          ? await (selectedReference.image ??= captureVideoContactSheet(selectedReference.file)) : undefined;
+        const referenceImage = image && image.length <= briefReferenceImageLimit ? image : undefined;
+        if (!notes && !referenceImage && !Object.keys(currentBrief).length) {
+          appendAiMessage("Add a short description to draft the Brief, or upload your reference clip.");
+          return;
+        }
+        setBriefProgress(askQuestions ? (referenceImage ? "reviewing-reference" : "reviewing") : "drafting");
+        const result = await requestAiDraft({
+          notes, currentBrief, pendingQuestions, referenceImage, videoTypeOptions: videoTypeNames,
+          projectName: project.name.slice(0, 240),
+          studioGuidance: playbook.customInstructions, referenceNotes,
+        });
+        pendingAiDraft.current = result;
+        if (askQuestions) {
+          const questions = result.followUps.filter(({ field }) => !briefConfiguration?.excludedFieldIds.includes(field));
+          const reply = questions[0]?.question ?? briefDraftReadyMessage;
+          appendAiMessage([result.acknowledgement, reply].filter(Boolean).join(" "), {
+            tone: questions.length ? "question" : "draft-ready",
+            pendingQuestions: questions,
+          });
+          return;
+        }
+        useAiDraft(result, messages);
+      })().catch((error: unknown) => {
+        appendAiMessage(error instanceof Error ? error.message : "Brisk couldn’t draft these notes.");
+      }).finally(() => setBriefProgress(null));
+    } else {
+      draftBriefFromPrompt(draftPrompt, "landing", clientMessage);
+    }
   }
 
   function rewindLandingConversation(messageId: string) {
+    pendingAiDraft.current = null;
     const rewindIndex = chatMessages.findIndex((message) => message.id === messageId);
     if (rewindIndex < 0) return;
     const remainingMessages = chatMessages.slice(0, rewindIndex);
@@ -951,7 +1148,7 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
         const fieldId = key as BriefFieldId;
         return draft.fields[fieldId].value !== briefFieldsRef.current[fieldId].value;
       })) unapproveBrief();
-    commitBriefFields(cloneBriefFields(draft.fields));
+    commitBriefFields(cloneBriefFields(draft.fields), { newBaseline: true });
     setLogline({
       text: sentenceCase(draft.logline),
       status: "synced",
@@ -961,7 +1158,7 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
 
   function draftBriefFromPrompt(prompt: string, source: BriefMode, clientMessage?: ChatMessage) {
     if (isDraftingBrief) return;
-    setIsDraftingBrief(true);
+    setBriefProgress("drafting");
     setHasDraftedBrief(true);
     const draftMessages = [...chatMessages, ...(clientMessage ? [clientMessage] : [])].filter((message) => message.scope !== "project");
     const draftAudience = getClarifyingAudienceAnswer(draftMessages);
@@ -973,13 +1170,15 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     ]);
 
     window.setTimeout(() => {
-      applyBriefDraft(getDraftForPrompt(prompt, draftAudience, draftDescriptionNotes, draftReferenceVideos));
+      const draft = getDraftForPrompt(prompt, draftAudience, draftDescriptionNotes, draftReferenceVideos);
+      draft.fields.videoType = scopedVideoTypeField(draft.fields.videoType, videoTypeNames);
+      applyBriefDraft(draft);
       enterStepFlow();
-      setIsDraftingBrief(false);
+      setBriefProgress(null);
     }, 1200);
   }
 
-  function updateBriefField(fieldId: BriefFieldId, nextValue: string) {
+  function updateBriefField(fieldId: BriefFieldId, nextValue: string, newBaseline = false) {
     const value = fieldId === "description" ? limitWords(nextValue, maxBriefWords) : nextValue;
     const hasCompleteValue = fieldId === "liveFootage"
       ? isLiveFootageValueComplete(value)
@@ -993,19 +1192,18 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
         confidence: hasCompleteValue ? "confident" : "missing",
         source: hasCompleteValue ? "manual_edit" : "missing",
       },
-    }));
+    }), { newBaseline });
     markLoglineOutOfSync();
   }
 
   function confirmBriefField(fieldId: BriefFieldId) {
-    commitBriefFields((currentFields) => ({
-      ...currentFields,
-      [fieldId]: {
-        ...currentFields[fieldId],
-        confidence: currentFields[fieldId].value.trim() ? "confident" : "missing",
-        source: currentFields[fieldId].value.trim() ? "manual_edit" : "missing",
-      },
-    }));
+    updateBriefField(fieldId, briefFieldsRef.current[fieldId].value);
+    if (editingFromSummary || !isGuidedDraftReview || !nextBriefStep || !activeQuestions.includes(fieldId)) return;
+    const updatedFields = briefFieldsRef.current;
+    const dueDateMissing = canRequestDueDate && !finalDeadline && !parseBriefDateValue(briefDeliveryDate(updatedFields));
+    if (getBriefFieldsToReview(activeStepId, updatedFields, excludedFields, dueDateMissing).length === 0) {
+      selectStep(nextBriefStep.id);
+    }
   }
 
   function regenerateBriefField(fieldId: BriefFieldId) {
@@ -1015,7 +1213,8 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
       getClarifyingDescriptionNotes(chatMessages),
       getReferenceVideoAttachments(chatMessages),
     );
-    const regeneratedField = createRegeneratedField(fieldId, briefFields[fieldId], draft.fields[fieldId] ?? fallbackBriefDraft.fields[fieldId]);
+    const regenerated = createRegeneratedField(fieldId, briefFields[fieldId], draft.fields[fieldId] ?? fallbackBriefDraft.fields[fieldId]);
+    const regeneratedField = fieldId === "videoType" ? scopedVideoTypeField(regenerated, videoTypeNames) : regenerated;
 
     commitBriefFields((currentFields) => ({
       ...currentFields,
@@ -1255,11 +1454,23 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     setApprovalRemovalToast({ scope: auditStorageKey });
   }
 
+  function selectStepFromFooter(step: BriefStepId) {
+    if (isGuidedDraftReview && activeStepId === "deliverablesTiming" && !excludedFields.includes("deliverables")
+      && configuredSteps.findIndex(candidate => candidate.id === step) > activeStepIndex) {
+      const fields = briefFieldsRef.current;
+      if (!fields.deliverables.value.trim()) {
+        const date = finalDeadline ? deliveryDateParts(finalDeadline).date : briefDeliveryDate(fields);
+        updateBriefField("deliverables", serialiseDeliverables([createMainDeliverableRow(date, fields.platform.value)]));
+      }
+    }
+    selectStep(step);
+  }
+
   function goToRelativeStep(direction: -1 | 1) {
-    const nextStep = configuredSteps[activeStepIndex + direction];
+    const nextStep = direction === 1 ? nextBriefStep : configuredSteps[activeStepIndex - 1];
 
     if (nextStep) {
-      selectStep(nextStep.id);
+      selectStepFromFooter(nextStep.id);
     }
   }
 
@@ -1268,18 +1479,16 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     selectStep(configuredSteps[0].id);
   }
 
-  function skipAiAndFillManually() {
-    if (chatMessages.length === 0) {
-      setChatMessages([...initialChatMessages]);
-    }
-
-    enterStepFlow();
-  }
-
   function resetToLanding() {
+    setEditingFromSummary(false);
     setBriefMode("landing");
+    if (connectedDraft) {
+      pendingAiDraft.current = null;
+      setHasDraftedBrief(false);
+      return;
+    }
     setActiveStepId(configuredSteps[0].id);
-    commitBriefFields(cloneBriefFields(initialFields ?? initialBriefFields));
+    commitBriefFields(cloneBriefFields(initialFields ?? initialBriefFields), { newBaseline: true });
     setLogline({ text: "", status: "not_generated" });
     setChatMessages([]);
     setHasStartedClarifying(false);
@@ -1297,14 +1506,66 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     selectStep(stepId);
   }
 
+  function useAiDraft(result: BriefDraftResult, messages: ChatMessage[]) {
+    const next = applyBriefDraftSuggestion(result.data, briefFieldsRef.current, briefConfiguration, videoTypeNames, result.deferredFields);
+    if (!briefConfiguration?.excludedFieldIds.includes("referenceVideos")) {
+      const existing = next.fields.referenceVideos;
+      const cards = new Map(parseReferenceVideos(existing.value).map(video => [video.source, video]));
+      for (const attachment of getReferenceVideoAttachments(messages)) {
+        if (!cards.has(attachment.source) && cards.size < 5) {
+          cards.set(attachment.source, {
+            id: attachment.id, source: attachment.source, title: attachment.label, duration: "", tags: [],
+          });
+        }
+      }
+      const value = serialiseReferenceVideos([...cards.values()]);
+      if (value && value !== existing.value) {
+        next.fields.referenceVideos = { ...existing, value, confidence: "confident", source: "client_input" };
+      }
+    }
+    applyBriefDraft(next);
+    if (selectedRole === "Studio Staff") setDraftBudget(result.budget);
+    setHasDraftedBrief(true);
+    setBriefMode("steps");
+    const dueDateMissing = canRequestDueDate && !finalDeadline && !parseBriefDateValue(briefDeliveryDate(next.fields));
+    const firstStep = configuredSteps.find(step => step.id === "summary"
+      || getBriefFieldsToReview(step.id, next.fields, excludedFields, dueDateMissing).length > 0);
+    selectStep(firstStep?.id ?? "summary");
+    setAssistantView("closed");
+  }
+
+  function addBriefNotesFromAssistant(submission: BriefAiSubmit) {
+    if (!connectedDraft) {
+      submitBriefPrompt(submission, briefMode);
+      return;
+    }
+    if (briefMode === "landing") {
+      submitLandingPrompt(submission);
+      return;
+    }
+    const prompt = submission.prompt.trim();
+    const context = `${prompt} ${describeAttachmentsForPrompt(submission.attachments)}`.trim();
+    if (!context) return;
+    appendChatMessages([createChatMessage("client", prompt || "Attached sources for the brief.", {
+      authorLabel: "You", attachments: submission.attachments,
+    })]);
+    setSourcePrompt(current => `${current} ${context}`.trim());
+    resetToLanding();
+    setAssistantView("closed");
+  }
+
   const canUseBriefAssistant = briefVisible
     && (selectedRole !== "Studio Freelancer" || canActOnProject(viewer, project, state, "edit", "brief"));
   useEffect(() => {
     if (!canUseBriefAssistant) return;
-    return registerBriefHandler({ projectId: project.id,
-      submit: (prompt, attachments = []) => submitBriefPrompt({ prompt, attachments }, briefMode),
+    return registerBriefHandler({
+      projectId: project.id,
+      isConnectedIntake: connectedDraft && briefMode === "landing",
+      submit: (prompt, attachments = []) => addBriefNotesFromAssistant({ prompt, attachments }),
       draft: draftLandingBrief,
-      reveal: () => { setBriefMode("steps"); setActiveStepId("summary"); },
+      reveal: () => {
+        if (!isGuidedDraftReview) { setBriefMode("steps"); setActiveStepId("summary"); }
+      },
     });
   });
   const consumedHandoffRef = useRef<number | null>(null);
@@ -1312,7 +1573,7 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     if (!canUseBriefAssistant || briefHandoff?.projectId !== project.id || consumedHandoffRef.current === briefHandoff.id) return;
     consumedHandoffRef.current = briefHandoff.id;
     consumeBriefHandoff();
-    submitBriefPrompt({ prompt: briefHandoff.prompt, attachments: [] }, briefMode);
+    addBriefNotesFromAssistant({ prompt: briefHandoff.prompt, attachments: [] });
   });
   const briefActionsRow = (
     <ShareActionRow
@@ -1367,13 +1628,29 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
   );
 
   return (
-    <main className="brief-shell">
+    <main className="brief-shell"
+      onBlurCapture={() => { lastTextInput.current = null; }}
+      onInputCapture={event => {
+        const target = event.target;
+        if (!(target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && ["text", "url", "number"].includes(target.type)))) return;
+        inputInProgress.current = target;
+        queueMicrotask(() => { inputInProgress.current = null; });
+      }}
+    >
       <div className="brief-main">
         <ProjectStageHeader
           activeStage="brief"
           project={project}
           showProjectShare={false}
           actions={<>
+            {briefMode === "steps" && (
+              <div role="group" aria-label="Brief edit history" className="brief-history-actions">
+                <IconButton aria-label="Undo Brief edit" tooltip="Undo (Ctrl/⌘ Z)" disabled={!history.undo.length}
+                  onClick={() => moveBriefHistory("undo")}><DsIcon name="arrow-counter-clockwise" size={16} /></IconButton>
+                <IconButton aria-label="Redo Brief edit" tooltip="Redo (Ctrl/⌘ Shift Z)" disabled={!history.redo.length}
+                  onClick={() => moveBriefHistory("redo")}><DsIcon name="arrow-clockwise" size={16} /></IconButton>
+              </div>
+            )}
             <StageShareControl
               context="brief"
               userRole={selectedRole}
@@ -1404,19 +1681,22 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
         >{summariseBriefAuditEntry(latestInlineReview)}</p> : null}
         {briefMode === "landing" ? (
           <BriefLandingScreen
-            footerShare={briefActionsRow}
             steps={configuredSteps}
+            usage={selectedRole === "Studio Staff" ? draftBudget : null}
             backHref={selectedRole === "Customer" ? "/customer-dashboard" : "/active-videos"}
             canDraft={!hasDraftedBrief}
-            hasDraftContext={Boolean(sourcePrompt.trim())}
-            isDrafting={isDraftingBrief}
+            connectedDraft={connectedDraft}
+            onReferenceFile={connectedDraft ? rememberReferenceFile : undefined}
+            hasDraftContext={Boolean(sourcePrompt.trim()) || (connectedDraft
+              && (Boolean(Object.keys(briefDraftContext(briefFields, briefConfiguration?.excludedFieldIds)).length)
+                || parseReferenceVideos(briefFields.referenceVideos.value).some(video => video.id === draftReferenceFile.current?.id)))}
+            progress={briefProgress}
             messages={chatMessages}
             onDraft={draftLandingBrief}
             onRewind={rewindLandingConversation}
             onSelectStep={jumpToStepFromLanding}
-            onSkip={skipAiAndFillManually}
             onSubmit={submitLandingPrompt}
-            studioName={assistantName}
+            assistantName={assistantName}
           />
         ) : (
           <BriefStepShell
@@ -1426,19 +1706,36 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
             steps={configuredSteps}
             footerAction={
               isSummaryStep ? null : (
-                <Button size="S" type="button" variant="secondary" onClick={() => goToRelativeStep(1)}>
-                  {configuredSteps[activeStepIndex + 1]?.id === "summary" ? "Review Brief" : "Next"}
+                <Button size="S" type="button" variant="primary" onClick={() => editingFromSummary ? selectStepFromFooter("summary") : goToRelativeStep(1)}>
+                  {editingFromSummary ? "Back to Summary" : <>
+                    {nextBriefStep?.id === "summary" ? "Review Brief" : "Next"}<DsIcon name="arrow-right" size={14} />
+                  </>}
                 </Button>
               )
             }
-            footerShare={briefActionsRow}
-            onBack={activeStepIndex > 0 ? () => goToRelativeStep(-1) : undefined}
+            footerShare={isSummaryStep ? briefActionsRow : null}
+            onBack={!editingFromSummary && activeStepIndex > 0 ? () => goToRelativeStep(-1) : undefined}
             onStartWithAi={resetToLanding}
-            onSelectStep={selectStep}
+            onSelectStep={selectStepFromFooter}
           >
+            {editingFromSummary && !isSummaryStep && (
+              <Button className="brief-summary-return" size="S" variant="ghost" onClick={() => selectStepFromFooter("summary")}>
+                <DsIcon name="arrow-left" size={14} />Back to Summary
+              </Button>
+            )}
+            <BriefDraftReviewContext.Provider value={isGuidedDraftReview && !isSummaryStep}>
             <BriefFieldOrderContext.Provider value={briefConfiguration ? getStudioBriefFieldOrder(briefConfiguration, briefFields) : null}>
             {activeStepId === "basics" ? (
               <BriefBasicsSection
+                hideDescriptionLabel
+                rewrite={connectedDraft && requestDescriptionRewrite ? async (target, instruction, signal) => {
+                  const currentBrief = briefDraftContext(briefFieldsRef.current, briefConfiguration?.excludedFieldIds);
+                  delete currentBrief.description;
+                  const result = await requestDescriptionRewrite({ ...target, instruction, currentBrief,
+                    projectName: project.name.slice(0, 240), studioGuidance: playbook.customInstructions }, signal);
+                  if (!signal.aborted) setDraftBudget(result.budget);
+                  return result.replacement;
+                } : undefined}
                 intro={activeStepIntro}
                 excludedFieldIds={briefConfiguration?.excludedFieldIds}
                 fields={briefFields}
@@ -1449,6 +1746,7 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
             ) : null}
             {activeStepId === "videoType" ? (
               <BriefVideoTypeSection
+                videoTypeOptions={videoTypeOptions}
                 intro={activeStepIntro}
                 excludedFieldIds={briefConfiguration?.excludedFieldIds}
                 excludedOptionValues={briefConfiguration?.excludedOptionValues}
@@ -1460,6 +1758,8 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
             ) : null}
             {activeStepId === "purposeAudience" ? (
               <BriefPurposeAudienceSection
+                onUndoPurpose={history.undo.at(-1)?.ids.length === 1 && history.undo.at(-1)?.ids[0] === "purpose"
+                  ? () => moveBriefHistory("undo") : undefined}
                 intro={activeStepIntro}
                 excludedFieldIds={briefConfiguration?.excludedFieldIds}
                 excludedOptionValues={briefConfiguration?.excludedOptionValues}
@@ -1471,6 +1771,8 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
             ) : null}
             {activeStepId === "similarVideos" ? (
               <BriefSimilarVideosSection
+                hideReferenceLabel
+                onReferenceFile={connectedDraft ? rememberReferenceFile : undefined}
                 intro={activeStepIntro}
                 excludedFieldIds={briefConfiguration?.excludedFieldIds}
                 fields={briefFields}
@@ -1504,6 +1806,7 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
             ) : null}
             {activeStepId === "deliverablesTiming" ? (
               <BriefDeliverablesSection
+                hideVersionsLabel
                 agreedDeadline={finalDeadline}
                 showDeliveryDates={showDeliveryDates}
                 deadlineReadOnly={deadlineReadOnly}
@@ -1530,27 +1833,24 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
             activeStepId !== "summary" ? (
               <BriefPlaceholderSection stepLabel={activeStep.label} copy={placeholderStepCopy[activeStepId]} />
             ) : null}
-            {activeStepId === "summary" ? (
-              <BriefSummaryPage
-                agreedDeadline={finalDeadline}
-                showDeliveryDates={showDeliveryDates}
-                deadlineReadOnly={deadlineReadOnly}
-                onDeadlineChange={changeFinalDeadline}
+            {isSummaryStep ? (
+              <ProjectBriefReview
+                fields={briefFields}
+                title={project.name}
+                steps={configuredSteps}
+                excluded={excludedFields}
+                logline={logline}
+                questions={summaryQuestions}
+                agreedDate={finalDeadline}
+                showDates={showDeliveryDates && !excludedFields.includes("deadline")}
                 pendingProposal={pendingDeliveryProposal}
                 versionAgreements={versionAgreements}
-                onVersionDeadlineChange={changeVersionDeadline}
-                intro={activeStepIntro}
-                fields={briefFields}
-                logline={logline}
-                summaryMissingCount={summaryMissingCount}
-                approvalGuidance={approvalGuidance}
-                onConfirmField={confirmBriefField}
-                onFieldChange={updateBriefField}
-                onGoToStep={selectStep}
-                studioName={studioName}
+                onEditStep={editStepFromSummary}
+                onReviewField={fieldId => revealSearchField(fieldId, true)}
               />
             ) : null}
             </BriefFieldOrderContext.Provider>
+            </BriefDraftReviewContext.Provider>
           </BriefStepShell>
         )}
       </div>
@@ -1722,8 +2022,8 @@ export function BriefGuidedExperience({
 
 function BriefApprovalConfirmation({ missingCount, onClose, onApprove }: { missingCount: number; onClose: () => void; onApprove: () => void }) {
   const missingDetailsCopy = missingCount === 1
-    ? "One detail is still missing. You can approve it now, but it will still need to be completed."
-    : `${missingCount} details are still missing. You can approve it now, but they will still need to be completed.`;
+    ? "One detail is still to decide. You can still approve this Brief."
+    : `${missingCount} details are still to decide. You can still approve this Brief.`;
   return <ConfirmationDialog title="Approve this Brief?" description={missingDetailsCopy} cancelLabel="Go back" confirmLabel="Approve anyway" onCancel={onClose} onConfirm={onApprove} />;
 }
 
@@ -1839,31 +2139,24 @@ function BriefStepShell({
   onStartWithAi: () => void;
   onSelectStep: (stepId: BriefStepId) => void;
 }) {
+  const isSummary = activeStepId === "summary";
+  const stepTracker = <BriefStepDots activeStepIndex={activeStepIndex} steps={steps}
+    onSelectStep={onSelectStep} onStartWithAi={onStartWithAi} />;
+
   return (
-    <>
-      <section ref={stepRegionRef} className={`brief-stage-area brief-step-${activeStepId}`} aria-label="Brief step">
-        <div className="brief-workspace">
-          {children}
-        </div>
-      </section>
-      <footer className={`brief-step-footer has-review-actions${footerNotice ? " has-summary-note" : ""}`}>
-        <div className="brief-step-footer-inner">
-          <div className="brief-footer-side">
-            {onBack ? (
-              <Button size="S" type="button" variant="secondary" onClick={onBack}>
-                Back
-              </Button>
-            ) : null}
-            {footerAction}
-          </div>
-          <BriefStepDots activeStepIndex={activeStepIndex} steps={steps} onSelectStep={onSelectStep} onStartWithAi={onStartWithAi} />
-          <div className="brief-footer-side right">
-            {footerNotice}
-            {footerShare}
-          </div>
-        </div>
-      </footer>
-    </>
+    <section ref={stepRegionRef} className={`brief-stage-area brief-step-${activeStepId}`} aria-label="Brief step">
+      <div className="brief-workspace brief-project-workspace">
+        {children}
+        <footer className={`brief-form-actions ${isSummary ? "has-summary-actions" : "has-step-actions"}`}>
+          {isSummary ? stepTracker : null}
+          <div>{onBack ? (
+            <Button size="S" variant="ghost" onClick={onBack}><DsIcon name="arrow-left" size={14} />Back</Button>
+          ) : null}</div>
+          {isSummary ? null : stepTracker}
+          <div className="brief-footer-side right">{footerAction}{footerNotice}{footerShare}</div>
+        </footer>
+      </div>
+    </section>
   );
 }
 
@@ -1913,48 +2206,49 @@ function BriefStepDots({
 }
 
 function BriefLandingScreen({
-  footerShare,
+  usage,
   backHref,
   canDraft,
+  connectedDraft,
   hasDraftContext,
-  isDrafting,
+  progress,
   steps,
   messages,
   onDraft,
+  onReferenceFile,
   onRewind,
   onSelectStep,
-  onSkip,
   onSubmit,
-  studioName,
+  assistantName,
 }: {
-  footerShare: ReactNode;
+  usage: BriefDraftBudget | null;
   backHref: string;
   canDraft: boolean;
+  connectedDraft: boolean;
   hasDraftContext: boolean;
-  isDrafting: boolean;
+  progress: BriefProgress | null;
   steps: typeof briefSteps;
   messages: ChatMessage[];
   onDraft: (submission?: BriefAiSubmit) => void;
+  onReferenceFile?: (id: string, file: File) => void;
   onRewind: (messageId: string) => void;
   onSelectStep: (stepId: BriefStepId) => void;
-  onSkip: () => void;
   onSubmit: (submission: BriefAiSubmit) => void;
-  studioName: string;
+  assistantName: string;
 }) {
   const [inputValue, setInputValue] = useState("");
   const [attachments, setAttachments] = useState<InputAttachment[]>([]);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const canSendMessage = inputValue.trim().length > 0 || attachments.length > 0;
-  const isClarifying = messages.length > 0;
+  const isDrafting = Boolean(progress);
+  const isClarifying = messages.length > 0 || isDrafting;
   const canDraftNow = canDraft && !isDrafting && (hasDraftContext || canSendMessage);
-  const inputPlaceholder = isClarifying
-    ? "Type your answer here..."
-    : landingIntroPlaceholder;
+  const canContinue = canSendMessage && !isDrafting;
+  const readyToDraft = !isDrafting && messages.filter(message => !message.scope).at(-1)?.tone === "draft-ready";
+  const inputPlaceholder = isClarifying ? "Write a reply…" : "A 2-minute investor launch film…";
 
   function submitLandingPrompt(): boolean {
-    if (!canSendMessage || isDrafting) {
-      return false;
-    }
+    if (!canContinue) return false;
 
     onSubmit({
       prompt: inputValue || "Attached sources for the brief.",
@@ -1976,7 +2270,7 @@ function BriefLandingScreen({
   }
 
   function editMessage(message: ChatMessage) {
-    if (message.role !== "client") {
+    if (message.role !== "client" || isDrafting) {
       return;
     }
 
@@ -1989,7 +2283,7 @@ function BriefLandingScreen({
   }
 
   function deleteMessage(message: ChatMessage) {
-    if (message.role !== "client") {
+    if (message.role !== "client" || isDrafting) {
       return;
     }
 
@@ -2026,9 +2320,14 @@ function BriefLandingScreen({
   }
 
   function addFiles(files: FileList | File[]) {
-    const nextAttachments = Array.from(files)
-      .filter(isAcceptedLandingFile)
-      .map(createAttachmentFromFile);
+    const nextAttachments = Array.from(files).flatMap(file => {
+      if (onReferenceFile && file.type.startsWith("video/")) {
+        const video = createReferenceVideoFromFile(file);
+        onReferenceFile(video.id, file);
+        return [{ id: video.id, kind: "reference_video" as const, label: video.title, source: video.source }];
+      }
+      return isAcceptedLandingFile(file) ? [createAttachmentFromFile(file)] : [];
+    });
 
     addAttachments(nextAttachments);
   }
@@ -2064,37 +2363,30 @@ function BriefLandingScreen({
       onDrop={handleDrop}
     >
       <div className={`brief-landing-centre ${isClarifying ? "is-clarifying" : ""}`}>
+        <div className="brief-landing-intro">
+          <h1 id="brief-landing-title">{isClarifying ? assistantName : "What video are we making?"}</h1>
+          <p className="brief-landing-guidance paragraph-s">
+            {connectedDraft ? "Describe your video. Add a reference clip if you have one."
+              : "Answer a few questions and Brisk will draft your Brief for you to review."}
+          </p>
+        </div>
         {isClarifying ? (
-          <h1 className="is-hidden" id="brief-landing-title">
-            What video are we making?
-          </h1>
-        ) : (
-          <div className="brief-landing-intro">
-            <h1 id="brief-landing-title">What video are we making?</h1>
-            <p className="brief-landing-guidance paragraph-s">
-              Answer a few questions and Brisk will draft your Brief for you to review.
-            </p>
-          </div>
-        )}
-        {isClarifying ? (
-          <BriefClarifyingThread messages={messages} onDeleteMessage={deleteMessage} onEditMessage={editMessage} studioName={studioName} />
+          <BriefClarifyingThread
+            draftAction={canDraftNow && readyToDraft ? (
+              <Button size="S" variant="primary" onClick={handleDraft}>Draft Brief now</Button>
+            ) : null}
+            progress={progress}
+            messages={messages}
+            onDeleteMessage={deleteMessage}
+            onEditMessage={editMessage}
+            assistantName={assistantName}
+          />
         ) : null}
         <BriefRichInput
           attachments={attachments}
+          allowReferenceUpload={connectedDraft}
           landingActions={
-            <>
-              {!isClarifying ? <Button size="S" variant="ghost" className="brief-landing-skip" type="button" disabled={isDrafting} onClick={onSkip}>
-                Fill manually
-              </Button> : null}
-              {isClarifying && canDraft && (hasDraftContext || canSendMessage) ? <Button
-                size="S" variant="ghost" type="button" disabled={!canDraftNow} onClick={handleDraft}>
-                {isDrafting ? "Drafting Brief…" : "Draft Brief now"}
-              </Button> : null}
-              <Button size="S" variant="primary" className="brief-landing-next" type="button"
-                disabled={!canSendMessage || isDrafting} onClick={submitLandingPrompt}>
-                {isClarifying ? "Send answer" : "Continue"}
-              </Button>
-            </>
+            <AskBriskSendButton disabled={!canContinue} busy={isDrafting} onClick={submitLandingPrompt} />
           }
           placeholder={inputPlaceholder}
           value={inputValue}
@@ -2113,78 +2405,67 @@ function BriefLandingScreen({
         />
       </div>
       <footer className="brief-landing-footer">
-        <Button size="S" variant="ghost" className="brief-landing-back" type="button" onClick={handleBack}>
+        <Button size="S" variant="ghost" className="brief-landing-back" type="button" disabled={isDrafting} onClick={handleBack}>
           Back
         </Button>
         <div className="brief-landing-footer-centre">
           <BriefStepDots activeStepIndex={null} steps={steps} onSelectStep={onSelectStep} onStartWithAi={() => undefined} />
         </div>
-        <div className="brief-footer-side right">{footerShare}</div>
+        {usage ? <details className="label-xs">
+          <summary>AI usage</summary>
+          {usage.estimatedNanoUsd !== null ? `Estimated draft cost US${formatDraftBudget(usage.estimatedNanoUsd)} · ` : ""}
+          US{formatDraftBudget(usage.remainingNanoUsd)} available
+        </details> : null}
       </footer>
     </section>
   );
 }
 
 function BriefClarifyingThread({
+  draftAction,
+  progress,
   messages,
   onDeleteMessage,
   onEditMessage,
-  studioName,
+  assistantName,
 }: {
+  draftAction?: ReactNode;
+  progress: BriefProgress | null;
   messages: ChatMessage[];
   onDeleteMessage: (message: ChatMessage) => void;
   onEditMessage: (message: ChatMessage) => void;
-  studioName: string;
+  assistantName: string;
 }) {
   const [openMenuMessageId, setOpenMenuMessageId] = useState<string | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
+  const groupedMessages = groupBriefQuestions(messages);
+  const lastBriefMessage = groupedMessages.filter(message => !message.scope).at(-1);
 
   useEffect(() => {
     const thread = threadRef.current;
 
-    if (!thread || messages.length <= 2 || thread.scrollHeight <= thread.clientHeight) {
-      return;
-    }
-
-    thread.scrollTo({
-      top: thread.scrollHeight - thread.clientHeight,
-      behavior: "smooth",
-    });
-  }, [messages]);
-
-  if (messages.length === 0) {
-    return null;
-  }
+    if (thread) thread.scrollTop = thread.scrollHeight;
+  }, [progress, messages]);
 
   return (
-    <div ref={threadRef} className="brief-clarifying-thread" aria-label="Brief chat thread">
-      {messages.map((message, index) => {
-        const isFirstAiInGroup = message.role === "ai" && messages[index - 1]?.role !== "ai";
-        const shouldShowRole = message.role === "client" || isFirstAiInGroup;
-        const bodyBlocks = message.body.split("\n\n").filter(Boolean);
+    <div ref={threadRef} className="brisk-ai-thread brief-clarifying-thread" role="log" aria-label="Brief chat thread" tabIndex={0}>
+      {groupedMessages.map((message) => {
+        const isClient = message.role === "client";
+        const bodyBlocks = message.body.split(/\n\s*\n/u).filter(Boolean);
 
         return (
-          <article className={`brief-clarifying-message ${message.role}`} key={message.id}>
-            <div className="brief-clarifying-message-header">
-              {shouldShowRole ? (
-                <span className="brief-landing-message-role label-xs-semibold">
-                  {message.role === "ai" ? studioName : message.authorLabel ?? "Client"}
-                </span>
-              ) : (
-                <span aria-hidden="true" />
-              )}
-              {message.role === "client" ? (
-                <div className="brief-message-menu-wrap">
-                  <BriskSelect mode="action" value="" clearable={false} ariaLabel="Message options" placeholder="Message options" actionMenuSize="compact"
-                    open={openMenuMessageId === message.id} onOpenChange={(open) => setOpenMenuMessageId((current) => open ? message.id : current === message.id ? null : current)}
-                    options={[{value: "edit", label: "Edit"}, {value: "delete", label: "Delete", tone: "danger", dividerAbove: true}]}
-                    actionFallbackFocus={(trigger) => trigger?.closest('.brief-clarifying-thread')?.parentElement?.querySelector<HTMLTextAreaElement>('textarea') ?? null}
-                    onChange={(value) => { if (value === "edit") onEditMessage(message); else if (value === "delete") onDeleteMessage(message); }}
-                    actionTrigger={(props) => <IconButton {...props} aria-label="Message options" tooltipAlign="end"><DsIcon name="dots-three" size={16} /></IconButton>}
-                  />
-                </div>
-              ) : null}
-            </div>
+          <article className={`brisk-ai-message ${isClient ? "is-user" : "is-assistant"}`} key={message.id} aria-label={isClient ? message.authorLabel ?? "Client" : assistantName}>
+            {isClient && !message.scope ? (
+              <div className="brief-message-menu-wrap">
+                <BriskSelect mode="action" value="" clearable={false} ariaLabel="Message options" placeholder="Message options" actionMenuSize="compact"
+                  open={openMenuMessageId === message.id} onOpenChange={(open) => setOpenMenuMessageId((current) => open ? message.id : current === message.id ? null : current)}
+                  options={[{value: "edit", label: "Edit"}, {value: "delete", label: "Delete", tone: "danger", dividerAbove: true}]}
+                  actionFallbackFocus={(trigger) => trigger?.closest('.brief-clarifying-thread')?.parentElement?.querySelector<HTMLTextAreaElement>('textarea') ?? null}
+                  onChange={(value) => { if (value === "edit") onEditMessage(message); else if (value === "delete") onDeleteMessage(message); }}
+                  actionTrigger={(props) => <IconButton {...props} aria-label="Message options" disabled={Boolean(progress)} tooltipAlign="end"><DsIcon name="dots-three" size={16} /></IconButton>}
+                />
+              </div>
+            ) : null}
             <div className="brief-message-body">
               {bodyBlocks.map((bodyBlock, bodyBlockIndex) => (
                 <p className="paragraph-s" key={`${message.id}-${bodyBlockIndex}`}>
@@ -2196,18 +2477,21 @@ function BriefClarifyingThread({
             {message.attachments && message.attachments.length > 0 ? (
               <div className="brief-message-attachments" aria-label="Attached sources">
                 {message.attachments.map((attachment) => (
-                  <MessageAttachmentChip attachment={attachment} key={attachment.id} />
+                  <AttachmentChip attachment={attachment} key={attachment.id} />
                 ))}
               </div>
             ) : null}
+            {message.id === lastBriefMessage?.id && draftAction ? <div>{draftAction}</div> : null}
           </article>
         );
       })}
+      {progress ? <BriskAiProgress label={briefProgressLabels[progress]} /> : null}
     </div>
   );
 }
 
 function BriefRichInput({
+  allowReferenceUpload = false,
   attachments,
   landingActions,
   placeholder,
@@ -2221,6 +2505,7 @@ function BriefRichInput({
   onSubmit,
   onValueChange,
 }: {
+  allowReferenceUpload?: boolean;
   attachments: InputAttachment[];
   landingActions?: ReactNode;
   placeholder: string;
@@ -2235,15 +2520,13 @@ function BriefRichInput({
   onValueChange: (value: string) => void;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const linkInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [isSourcePickerOpen, setIsSourcePickerOpen] = useState(false);
   const [isLinkInputOpen, setIsLinkInputOpen] = useState(false);
   const [linkValue, setLinkValue] = useState("");
-  const [isTextareaFocused, setIsTextareaFocused] = useState(false);
   const wordCount = countWords(value);
   const canSubmit = value.trim().length > 0 || attachments.length > 0;
-  const usesLandingIntroPlaceholder = variant === "landing" && placeholder === landingIntroPlaceholder;
-  const shouldShowLandingPlaceholder =
-    usesLandingIntroPlaceholder && value.length === 0 && !isTextareaFocused;
 
   useEffect(() => {
     if (!showInlineSend || !textareaRef.current) {
@@ -2317,7 +2600,7 @@ function BriefRichInput({
   }
 
   function handleTextareaKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (!onSubmit || event.key !== "Enter" || event.shiftKey) {
+    if (!onSubmit || event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) {
       return;
     }
 
@@ -2329,27 +2612,18 @@ function BriefRichInput({
   }
 
   return (
-    <div className={`brief-rich-input ${variant}`}>
+    <div className={`brief-rich-input ${variant}${variant === "landing" ? " ask-brisk-message-box brief-assistant-composer" : ""}`}>
       <div className={`brief-rich-textarea-shell ${variant} ${showInlineSend ? "with-inline-send" : ""}`}>
         <textarea
           ref={textareaRef}
           className={`brief-rich-textarea ${variant} label-s`}
           aria-label={variant === "landing" ? "Describe the video brief" : "Message studio assistant"}
-          placeholder={usesLandingIntroPlaceholder ? "" : placeholder}
+          placeholder={placeholder}
           value={value}
           onChange={(event) => onValueChange(limitWords(event.target.value, maxBriefWords))}
-          onBlur={() => setIsTextareaFocused(false)}
-          onFocus={() => setIsTextareaFocused(true)}
           onKeyDown={handleTextareaKeyDown}
           onPaste={handleTextareaPaste}
         />
-        {shouldShowLandingPlaceholder ? (
-          <div className="brief-rich-placeholder label-s" aria-hidden="true">
-            <span className="brief-rich-placeholder-example">
-              A 2-minute investor launch film...
-            </span>
-          </div>
-        ) : null}
         {variant === "landing" && attachments.length > 0 ? (
           <div className="brief-attachment-row in-composer" aria-label="Attached sources">
             {attachments.map((attachment) => (
@@ -2368,41 +2642,36 @@ function BriefRichInput({
         ) : null}
       </div>
       {variant === "landing" ? (
-        <div className="brief-composer-underbar">
+        <div className="brief-composer-underbar brisk-ai-composer-actions">
           <div className="brief-composer-tools" aria-label="Attachment tools">
-            <button
-              className="brief-composer-tool"
-              type="button"
-              aria-label="Record a brief"
-              data-tooltip="Recording is not available in this prototype"
-              title="Recording is not available in this prototype. Type your brief or upload a document instead."
-              disabled
+            <Popover
+              title="Add source"
+              variant="actions"
+              open={isSourcePickerOpen}
+              onOpenChange={setIsSourcePickerOpen}
+              trigger={(props) => (
+                <Button {...props} size="S" variant="ghost">
+                  <DsIcon name="plus" size={16} /> Add source
+                </Button>
+              )}
             >
-              <DsIcon name="video-camera" size={16} />
-            </button>
-            <button
-              className="brief-composer-tool"
-              type="button"
-              aria-label="Paste a link"
-              data-tooltip="Paste a link"
-              onClick={() => setIsLinkInputOpen((isOpen) => !isOpen)}
-            >
-              <DsIcon name="link-simple-horizontal" size={16} />
-            </button>
-            <button
-              className="brief-composer-tool"
-              type="button"
-              aria-label="Upload a doc"
-              data-tooltip="Upload a doc"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <DsIcon name="upload-simple" size={16} />
-            </button>
+              <div className="brief-source-options">
+                <Button size="S" variant="ghost" onClick={() => {
+                  setIsSourcePickerOpen(false);
+                  setIsLinkInputOpen(true);
+                  linkInputRef.current?.focus();
+                }}><DsIcon name="link-simple-horizontal" size={16} />Paste a link</Button>
+                <Button size="S" variant="ghost" onClick={() => {
+                  setIsSourcePickerOpen(false);
+                  fileInputRef.current?.click();
+                }}><DsIcon name="upload-simple" size={16} />Upload a file</Button>
+              </div>
+            </Popover>
             <input
               ref={fileInputRef}
               className="brief-hidden-file-input"
               type="file"
-              accept=".pdf,.doc,.docx,.txt,.md,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+              accept={`image/*,.pdf,.doc,.docx,.txt,.md,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown${allowReferenceUpload ? ",video/*" : ""}`}
               multiple
               onChange={handleFileChange}
             />
@@ -2465,6 +2734,9 @@ function BriefRichInput({
           <DsIcon name="link-simple-horizontal" size={16} />
           <input
             value={linkValue}
+            ref={linkInputRef}
+            type="url"
+            aria-label="Source URL"
             placeholder="Paste a URL and hit Enter"
             autoFocus
             onChange={(event) => setLinkValue(event.target.value)}
@@ -2491,36 +2763,51 @@ function AttachmentChip({
   onRemove,
 }: {
   attachment: InputAttachment;
-  onRemove: () => void;
+  onRemove?: () => void;
 }) {
+  const file = attachmentImages.get(attachment);
+  const [imageUrl, setImageUrl] = useState("");
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    setImageUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
   const iconByKind: Record<InputAttachment["kind"], DsIconName> = {
     document: "clipboard-text",
     link: "link",
     reference_video: "film-strip",
   };
-
+  const chipClass = onRemove ? "brief-attachment-chip" : "brief-message-attachment-chip";
   return (
-    <span className={`brief-attachment-chip ${attachment.kind} label-xs-semibold`} title={attachment.source}>
-      <DsIcon name={iconByKind[attachment.kind]} size={13} />
-      <span>{attachment.label}</span>
-      <button type="button" aria-label={`Remove ${attachment.label}`} onClick={onRemove}>
-        <DsIcon name="x-close-cross" size={10} />
-      </button>
-    </span>
-  );
-}
-
-function MessageAttachmentChip({ attachment }: { attachment: InputAttachment }) {
-  const iconByKind: Record<InputAttachment["kind"], DsIconName> = {
-    document: "clipboard-text",
-    link: "link",
-    reference_video: "film-strip",
-  };
-
-  return (
-    <span className={`brief-message-attachment-chip ${attachment.kind} label-xs-semibold`} title={attachment.source}>
-      <DsIcon name={iconByKind[attachment.kind]} size={13} />
-      <span>{attachment.label}</span>
+    <span className={`${chipClass} ${file ? "with-image" : attachment.kind} label-xs-semibold`} title={attachment.source}>
+      {file ? (
+        <button className="brief-image-opener" type="button" aria-label={`Preview ${attachment.label}`}
+          title={`Preview ${attachment.label}`} onClick={() => setPreviewOpen(true)}>
+          {imageUrl && !imageFailed ? (
+            <img src={imageUrl} alt="" onError={() => setImageFailed(true)} />
+          ) : <DsIcon name="image-square" size={16} />}
+          <span>{attachment.label}</span>
+        </button>
+      ) : (
+        <><DsIcon name={iconByKind[attachment.kind]} size={13} /><span>{attachment.label}</span></>
+      )}
+      {onRemove ? (
+        <button className="brief-remove-attachment" type="button" aria-label={`Remove ${attachment.label}`} onClick={onRemove}>
+          <DsIcon name="x-close-cross" size={10} />
+        </button>
+      ) : null}
+      {previewOpen && (
+        <DialogSurface title={attachment.label} size="wide" onCancel={() => setPreviewOpen(false)}
+          actions={<Button size="S" variant="secondary" onClick={() => setPreviewOpen(false)}>Close</Button>}>
+          {imageFailed ? <p role="status">Your browser could not display this image.</p> :
+            imageUrl && <img className="brief-image-preview" src={imageUrl} alt={attachment.label} onError={() => setImageFailed(true)} />}
+        </DialogSurface>
+      )}
     </span>
   );
 }
@@ -2535,6 +2822,8 @@ type BriefFieldExclusionProps = {
 function BriefBasicsSection({
   excludedFieldIds = [],
   fields,
+  hideDescriptionLabel = false,
+  rewrite,
   intro = briefSectionIntros.basics,
   onConfirmField,
   onFieldChange,
@@ -2543,12 +2832,15 @@ function BriefBasicsSection({
   summaryMode = false,
 }: {
   fields: BriefFields;
+  hideDescriptionLabel?: boolean;
+  rewrite?: (target: DescriptionPassage, instruction: string, signal: AbortSignal) => Promise<string>;
   intro?: BriefSectionIntroModel;
   onConfirmField: (fieldId: BriefFieldId) => void;
   onFieldChange: (fieldId: BriefFieldId, value: string) => void;
   onRegenerateField: (fieldId: BriefFieldId) => void;
   summaryMode?: boolean;
 } & BriefFieldExclusionProps) {
+  const guidedReview = useContext(BriefDraftReviewContext);
   return (
     <section
       className={`brief-section-panel ${summaryMode ? "summary-mode" : ""}`}
@@ -2569,17 +2861,17 @@ function BriefBasicsSection({
         />
       )}
       <div className="brief-field-list">
-        <BriefFieldRow excludedFieldIds={excludedFieldIds} field={fields.description} onConfirm={onConfirmField} onRegenerate={onRegenerateField} onToggleFieldExcluded={onToggleFieldExcluded}>
-          <div className="brief-textarea-wrap">
-            <textarea
-              className="brief-textarea label-s"
-              aria-label="Description"
-              placeholder="Describe the video in plain language. Include must-say points, key information and anything to avoid."
-              value={fields.description.value}
-              onChange={(event) => onFieldChange("description", event.target.value)}
-            />
-          </div>
-        </BriefFieldRow>
+        {guidedReview ? <BriefFieldRow excludedFieldIds={excludedFieldIds} field={fields.workingTitle} onConfirm={onConfirmField} onRegenerate={onRegenerateField}>
+          <Input aria-label="Working title" value={fields.workingTitle.value}
+            onChange={event => onFieldChange("workingTitle", event.target.value)} />
+        </BriefFieldRow> : null}
+        <BriskPassageEditor value={fields.description.value} onChange={value => onFieldChange("description", value)}
+          maxWords={maxBriefWords} rewrite={rewrite} renderField={(action, editor) => (
+            <BriefFieldRow hideLabel={hideDescriptionLabel && !guidedReview} metaAction={action} excludedFieldIds={excludedFieldIds}
+              field={fields.description} onConfirm={onConfirmField} onRegenerate={onRegenerateField} onToggleFieldExcluded={onToggleFieldExcluded}>
+              {editor}
+            </BriefFieldRow>
+          )} />
       </div>
     </section>
   );
@@ -2606,7 +2898,7 @@ function BriefVideoTypeSection({
   onRegenerateField: (fieldId: BriefFieldId) => void;
   summaryMode?: boolean;
   videoTypeAction?: ReactNode;
-  videoTypeOptions?: readonly BriefVideoTypeDetail[];
+  videoTypeOptions?: readonly BriefVideoTypeOption[];
 } & BriefFieldExclusionProps) {
   return (
     <section
@@ -2698,7 +2990,6 @@ function BriefSectionIntro({
             <span className="brief-section-step-chip label-xs-semibold">
               {intro.step === totalSteps ? "Summary" : `Step ${intro.step} of ${totalSteps}`}
             </span>
-            {intro.required === false ? <span className="brief-section-optional label-xs-semibold">Optional</span> : null}
           </div>
           <h2 id={titleId}>{intro.title}</h2>
           {intro.guidance ? <p className="brief-section-guidance paragraph-s">{intro.guidance}</p> : null}
@@ -2713,6 +3004,7 @@ function BriefPurposeAudienceSection({
   excludedOptionValues = {},
   fields,
   intro = briefSectionIntros.purposeAudience,
+  onUndoPurpose,
   onConfirmField,
   onFieldChange,
   onRegenerateField,
@@ -2721,12 +3013,14 @@ function BriefPurposeAudienceSection({
   summaryMode = false,
 }: {
   fields: BriefFields;
+  onUndoPurpose?: () => void;
   intro?: BriefSectionIntroModel;
   onConfirmField: (fieldId: BriefFieldId) => void;
   onFieldChange: (fieldId: BriefFieldId, value: string) => void;
   onRegenerateField: (fieldId: BriefFieldId) => void;
   summaryMode?: boolean;
 } & BriefFieldExclusionProps) {
+  const guidedReview = useContext(BriefDraftReviewContext);
   return (
     <section
       className={`brief-section-panel ${summaryMode ? "summary-mode" : ""}`}
@@ -2747,6 +3041,10 @@ function BriefPurposeAudienceSection({
         />
       )}
       <div className="brief-field-list">
+        {guidedReview !== null ? <BriefFieldRow excludedFieldIds={excludedFieldIds} field={fields.purpose} onConfirm={onConfirmField} onRegenerate={onRegenerateField}>
+          <BriefPurposeEditor onUndo={onUndoPurpose} excludedOptions={excludedOptionValues.purpose} value={fields.purpose.value}
+            onChange={value => onFieldChange("purpose", value)} />
+        </BriefFieldRow> : null}
         <BriefFieldRow excludedFieldIds={excludedFieldIds} field={fields.audience} onConfirm={onConfirmField} onRegenerate={onRegenerateField} onToggleFieldExcluded={onToggleFieldExcluded}>
           <BriefAudienceList
             value={fields.audience.value}
@@ -2760,67 +3058,51 @@ function BriefPurposeAudienceSection({
             onChange={(value) => onFieldChange("callToAction", value)}
           />
         </BriefFieldRow>
+        {guidedReview ? <BriefFieldRow excludedFieldIds={excludedFieldIds} field={fields.feeling} onConfirm={onConfirmField} onRegenerate={onRegenerateField}>
+          <BriefTonePicker excludedOptions={excludedOptionValues.feeling}
+            value={fields.feeling.value} onChange={value => onFieldChange("feeling", value)} />
+        </BriefFieldRow> : null}
       </div>
     </section>
   );
 }
 
-function BriefPurposeSelect({ excludedOptions = [], onChange, value }: {
-  excludedOptions?: readonly string[]; onChange: (value: string) => void; value: string;
+function BriefPurposeEditor({ excludedOptions = [], onChange, onUndo, value }: {
+  excludedOptions?: readonly string[];
+  onChange: (value: string) => void;
+  onUndo?: () => void;
+  value: string;
 }) {
-  return <BriefPresetPicker ariaLabel="Purpose" placeholder="Choose purpose"
-    inputLabel="Custom purpose" inputPlaceholder="Describe the purpose"
-    presetValues={briefPurposeOptions} value={value} onChange={onChange}
-    options={briefPurposeOptions.filter((option) => !excludedOptions.includes(option)).map((option) => ({
-      value: option, label: isBriefCustomOption(option) ? briefCustomOptionLabel : option,
-      icon: isBriefCustomOption(option) ? "plus" : undefined,
-      content: isBriefCustomOption(option) ? undefined : <BriefPurposeOptionLabel option={option} />,
-    }))}
-  />;
-}
+  const [editing, setEditing] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const presets = briefPurposeOptions.filter(option => !isBriefCustomOption(option) && !excludedOptions.includes(option));
+  function finish() {
+    setEditing(false);
+    requestAnimationFrame(() => trigger.current?.focus());
+  }
 
-/** Shared Brief composition: a preset dropdown with editable custom wording. */
-function BriefPresetPicker({ ariaLabel, placeholder, inputLabel, inputPlaceholder, inputId,
-  presetValues, options, value, onChange, editablePresets = false,
-  customOptionValue = "Something else", customEmptyValue = customOptionValue, autoOpen = false,
-}: {
-  ariaLabel: string; placeholder: string; inputLabel: string; inputPlaceholder: string; inputId?: string;
-  presetValues: readonly string[]; options: readonly BriskSelectOption[];
-  value: string; onChange: (value: string) => void; editablePresets?: boolean;
-  customOptionValue?: string; customEmptyValue?: string; autoOpen?: boolean;
-}) {
-  const [customRequested, setCustomRequested] = useState(false);
-  const isPreset = value !== customOptionValue && presetValues.includes(value);
-  const isCustom = value === customOptionValue || (!isPreset && (Boolean(value) || customRequested));
-  return <div className="brief-purpose-picker">
-    <BriskSelect ariaLabel={ariaLabel} id={inputId ? `${inputId}-preset` : undefined}
-      autoOpen={autoOpen}
-      clearable={false} placeholder={placeholder} value={isCustom ? customOptionValue : value}
-      options={options} onChange={(nextValue) => {
-        const custom = nextValue === customOptionValue;
-        setCustomRequested(custom);
-        onChange(custom ? customEmptyValue : nextValue);
-      }} />
-    {isCustom || (editablePresets && isPreset) ? <input
-      id={inputId} className="brief-custom-select-input label-s" aria-label={inputLabel} placeholder={inputPlaceholder}
-      value={value === customOptionValue ? "" : value}
-      onChange={(event) => {
-        setCustomRequested(true);
-        onChange(event.target.value || customEmptyValue);
-      }}
-    /> : null}
-  </div>;
-}
-
-function BriefPurposeOptionLabel({ option }: { option: string }) {
-  const [purpose, explanation] = option.split(" - ");
-
-  return (
-    <span className="brief-purpose-option-label">
-      <strong>{purpose}</strong>
-      {explanation ? <span> - {explanation}</span> : null}
-    </span>
+  if (!editing) return (
+    <button ref={trigger} className="brief-purpose-answer paragraph-s" type="button" aria-label={value ? `Edit purpose: ${value}` : "Add purpose"}
+      onClick={() => setEditing(true)}>
+      {value || "Add purpose"} <DsIcon name="pencil-simple" size={14} />
+    </button>
   );
+
+  return <div className="brief-purpose-picker">
+    <textarea autoFocus className="brief-textarea brief-textarea-compact paragraph-s" aria-label="Purpose wording"
+      placeholder="Describe the purpose" value={value} onChange={event => onChange(event.target.value)}
+      onKeyDown={event => { if (event.key === "Escape") finish(); }} />
+    <div className="brief-tone-chip-row">
+      {presets.length > 0 && <BriskSelect ariaLabel="Choose a preset" mode="action" placeholder="Choose a preset" value=""
+        actionTrigger={props => <Button {...props} size="S" type="button" variant="secondary">Choose a preset</Button>}
+        options={presets.map(option => ({ value: option, label: option.split(" - ")[0] }))}
+        onChange={next => { if (next && next !== value) onChange(next); }} />}
+      {onUndo && presets.some(option => option === value) && (
+        <Button size="S" variant="ghost" type="button" onClick={onUndo}>Undo</Button>
+      )}
+      <Button size="S" variant="primary" type="button" onClick={finish}>Done</Button>
+    </div>
+  </div>;
 }
 
 function BriefCallToActionSelect({
@@ -2886,80 +3168,71 @@ function BriefCallToActionSelect({
   );
 }
 
-function BriefAudienceList({
-  autoOpen = false,
-  onChange,
-  value,
-}: {
+function BriefAudienceList({ autoOpen = false, onChange, value }: {
   autoOpen?: boolean;
   onChange: (value: string) => void;
   value: string;
 }) {
-  const audiences = parseAudienceList(value, true);
+  const audiences = parseAudienceList(value).filter(Boolean);
+  const addId = useId();
+  return <div className="brief-audience-list brief-tone-chip-row" role="group" aria-label="Audiences">
+    {audiences.map((audience, index) => (
+      <BriefChipPicker key={index} kind="audience" presets={briefAudienceOptions} current={audience} selected={audiences} autoOpen={autoOpen && index === 0}
+        onSelect={next => onChange(serialiseAudienceList(audiences.map((item, i) => i === index ? next : item)))}
+        onRemove={() => {
+          onChange(serialiseAudienceList(audiences.filter((_, i) => i !== index)));
+          requestAnimationFrame(() => document.getElementById(addId)?.focus());
+        }} />
+    ))}
+    <BriefChipPicker id={addId} kind="audience" presets={briefAudienceOptions} selected={audiences} autoOpen={autoOpen && !audiences.length}
+      onSelect={next => onChange(serialiseAudienceList([...audiences, next]))} />
+  </div>;
+}
 
-  function updateAudience(index: number, nextValue: string) {
-    const nextAudiences = audiences.map((audience, audienceIndex) =>
-      audienceIndex === index ? nextValue : audience,
-    );
-
-    onChange(serialiseAudienceList(nextAudiences));
+function BriefChipPicker({ kind, presets, selected, current = "", excluded = [], allowCustom = true, autoOpen, id, onSelect, onRemove }: {
+  kind: "audience" | "tone";
+  presets: readonly string[];
+  selected: readonly string[];
+  current?: string;
+  excluded?: readonly string[];
+  allowCustom?: boolean;
+  autoOpen?: boolean;
+  id?: string;
+  onSelect: (value: string) => void;
+  onRemove?: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [writingCustom, setWritingCustom] = useState(false);
+  const typed = query.trim();
+  const addLabel = `Add ${kind}`;
+  const customLabel = `Custom ${kind}`;
+  const blocked = [...selected.filter(item => item !== current), ...excluded].map(item => item.toLowerCase());
+  const available = presets.filter(item => !blocked.includes(item.toLowerCase()) && item !== current);
+  const options = (writingCustom ? [] : current ? [current, ...available] : available)
+    .map(item => ({ value: item, label: item }));
+  if (typed && allowCustom && typed !== current && !blocked.includes(typed.toLowerCase())
+    && !options.some(option => option.value.toLowerCase() === typed.toLowerCase())) {
+    const preset = available.find(item => item.toLowerCase() === typed.toLowerCase());
+    options.push({ value: preset ?? typed, label: `${current ? "Use" : "Add"} “${preset ?? typed}”` });
   }
 
-  function addAudience() {
-    onChange(serialiseAudienceList([...audiences, ""]));
-  }
-
-  function removeAudience(index: number) {
-    const nextAudiences = audiences.filter((_, audienceIndex) => audienceIndex !== index);
-
-    onChange(serialiseAudienceList(nextAudiences));
-  }
-
-  return (
-    <div className="brief-audience-list">
-      {audiences.map((audience, index) => {
-        const label = getAudienceLabel(index);
-
-        return (
-          <div className="brief-audience-item" key={`${label}-${index}`}>
-            <div className="brief-audience-input-wrap">
-              <BriefPresetPicker
-                autoOpen={autoOpen && index === 0}
-                ariaLabel={label} placeholder={`Choose ${label.toLowerCase()}`}
-                inputId={`brief-audience-${index}`} inputLabel={`${label} details`}
-                inputPlaceholder={getAudiencePlaceholder(index)}
-                presetValues={briefAudienceOptions} editablePresets
-                customOptionValue="__custom_audience__" customEmptyValue=""
-                value={audience} onChange={(nextValue) => updateAudience(index, nextValue)}
-                options={[
-                  ...briefAudienceOptions.map((option) => ({ value: option, label: option })),
-                  { value: "__custom_audience__", label: "Custom audience…", icon: "plus" },
-                ]}
-              />
-              {index > 0 ? (
-                <IconButton
-                  size="S"
-                  aria-label={`Remove ${label}`}
-                  onClick={() => removeAudience(index)}
-                >
-                  <DsIcon name="x-close-cross" size={16} />
-                </IconButton>
-              ) : null}
-            </div>
-          </div>
-        );
-      })}
-      <button className="brief-audience-add label-xs-semibold" type="button" onClick={addAudience}>
-        <DsIcon name="plus" size={12} />
-        <span>Add audience</span>
-      </button>
-    </div>
-  );
+  return <BriskSelect id={id} className="brief-tone-add-picker" ariaLabel={current ? `Edit ${kind}: ${current}` : addLabel}
+    triggerClassName={current ? "brief-tone-chip selected" : undefined} hideCaret clearable={false}
+    triggerContent={current || <><DsIcon name="plus" size={12} /><span>{addLabel}</span></>}
+    placeholderTone="label" placeholder={current || addLabel} value={current} autoOpen={autoOpen}
+    searchable initialQuery={current} searchPlaceholder={writingCustom ? customLabel : kind === "tone" ? "Find a tone" : "Find an audience"}
+    onSearchChange={setQuery} onOpenChange={open => { if (!open) setWritingCustom(false); }}
+    options={options} onChange={next => { if (next && next !== current) onSelect(next); }}
+    emptyLabel={typed && selected.some(item => item.toLowerCase() === typed.toLowerCase()) ? "Already added" : writingCustom && !typed ? "" : "No matches"}
+    footerAction={onRemove ? { label: `Remove ${kind}`, icon: "x-close-cross", onSelect: onRemove } :
+      allowCustom && !writingCustom && !typed ? { label: customLabel, icon: "plus", keepOpen: true, onSelect: () => setWritingCustom(true) } : undefined} />;
 }
 
 function BriefSimilarVideosSection({
+  onReferenceFile,
   excludedFieldIds = [],
   fields,
+  hideReferenceLabel = false,
   intro = briefSectionIntros.similarVideos,
   onConfirmField,
   onFieldChange,
@@ -2967,7 +3240,9 @@ function BriefSimilarVideosSection({
   onToggleFieldExcluded,
   summaryMode = false,
 }: {
+  onReferenceFile?: (id: string, file: File) => void;
   fields: BriefFields;
+  hideReferenceLabel?: boolean;
   intro?: BriefSectionIntroModel;
   onConfirmField: (fieldId: BriefFieldId) => void;
   onFieldChange: (fieldId: BriefFieldId, value: string) => void;
@@ -2994,8 +3269,9 @@ function BriefSimilarVideosSection({
         />
       )}
       <div className="brief-field-list">
-        <BriefFieldRow excludedFieldIds={excludedFieldIds} field={fields.referenceVideos} onConfirm={onConfirmField} onRegenerate={onRegenerateField} onToggleFieldExcluded={onToggleFieldExcluded}>
+        <BriefFieldRow hideLabel={hideReferenceLabel} excludedFieldIds={excludedFieldIds} field={fields.referenceVideos} onConfirm={onConfirmField} onRegenerate={onRegenerateField} onToggleFieldExcluded={onToggleFieldExcluded}>
           <BriefReferenceVideosField
+            onReferenceFile={onReferenceFile}
             value={fields.referenceVideos.value}
             onChange={(value) => onFieldChange("referenceVideos", value)}
           />
@@ -3077,6 +3353,7 @@ function BriefContentProductionSection({
   summaryMode?: boolean;
   studioName: string;
 } & BriefFieldExclusionProps) {
+  const guidedReview = useContext(BriefDraftReviewContext);
   return (
     <section
       className={`brief-section-panel ${summaryMode ? "summary-mode" : ""}`}
@@ -3105,6 +3382,9 @@ function BriefContentProductionSection({
             onChange={(value) => onFieldChange("liveFootage", value)}
           />
         </BriefFieldRow>
+        {guidedReview ? <BriefFieldRow excludedFieldIds={excludedFieldIds} field={fields.voiceover} onConfirm={onConfirmField} onRegenerate={onRegenerateField}>
+          <BriefVoiceoverControl value={fields.voiceover.value} onChange={value => onFieldChange("voiceover", value)} />
+        </BriefFieldRow> : null}
       </div>
     </section>
   );
@@ -3120,6 +3400,7 @@ function BriefDeliverablesSection({
   onDeliveryDatesVisibilityChange,
   excludedFieldIds = [],
   fields,
+  hideVersionsLabel = false,
   intro = briefSectionIntros.deliverablesTiming,
   onConfirmField,
   onDeadlineChange,
@@ -3137,6 +3418,7 @@ function BriefDeliverablesSection({
   showDeliveryDates?: boolean;
   onDeliveryDatesVisibilityChange?: (show: boolean) => void;
   fields: BriefFields;
+  hideVersionsLabel?: boolean;
   intro?: BriefSectionIntroModel;
   onConfirmField: (fieldId: BriefFieldId) => void;
   onDeadlineChange?: (date: string) => void;
@@ -3146,6 +3428,8 @@ function BriefDeliverablesSection({
   timingSuggestion?: ReactNode;
 } & BriefFieldExclusionProps) {
   const finalDate = agreedDeadline ? deliveryDateParts(agreedDeadline).date : briefDeliveryDate(fields);
+  const showDates = showDeliveryDates && !excludedFieldIds.includes("deadline");
+  const datesOnly = excludedFieldIds.includes("deliverables") && !onToggleFieldExcluded;
   return (
     <section
       className={`brief-section-panel ${summaryMode ? "summary-mode" : ""}`}
@@ -3168,20 +3452,27 @@ function BriefDeliverablesSection({
       <BriefFieldOrderContext.Provider value={null}>
       <div className="brief-field-list">
         {onDeliveryDatesVisibilityChange ? <Checkbox label="Show delivery dates to Clients" checked={showDeliveryDates} onChange={onDeliveryDatesVisibilityChange} /> : null}
-        <BriefFieldRow excludedFieldIds={excludedFieldIds} field={fields.deliverables} onConfirm={onConfirmField} onRegenerate={onRegenerateField} onToggleFieldExcluded={onToggleFieldExcluded}>
+        {datesOnly && showDates ? (
+          <BriefFieldRow excludedFieldIds={excludedFieldIds} field={fields.deadline} hideStatus onConfirm={onConfirmField} onRegenerate={onRegenerateField}>
+            <BriefVersionDeadline name="Main Video" value={finalDate} readOnly={deadlineReadOnly} allowClear={!agreedDeadline}
+              onChange={onDeadlineChange ?? (date => onFieldChange("deadline", date))} />
+          </BriefFieldRow>
+        ) : null}
+        <BriefFieldRow hideLabel={hideVersionsLabel} excludedFieldIds={excludedFieldIds} field={fields.deliverables} onConfirm={onConfirmField} onRegenerate={onRegenerateField} onToggleFieldExcluded={onToggleFieldExcluded}>
           <BriefDeliverablesTable
             mainDeadline={finalDate}
+            mainPlatform={fields.platform.value}
             pendingProposal={pendingProposal}
             versionAgreements={versionAgreements}
             onVersionDeadlineChange={onVersionDeadlineChange}
-            showDeliveryDates={showDeliveryDates}
+            showDeliveryDates={showDates}
             onMainDeadlineChange={onDeadlineChange}
             mainDeadlineEstablished={Boolean(agreedDeadline)}
             deadlineReadOnly={deadlineReadOnly}
             value={fields.deliverables.value}
             onChange={(value) => onFieldChange("deliverables", value)}
           />
-          {showDeliveryDates ? timingSuggestion : null}
+          {showDates ? timingSuggestion : null}
         </BriefFieldRow>
       </div>
       </BriefFieldOrderContext.Provider>
@@ -3214,6 +3505,7 @@ export function BriefDeliverablesTable({
   deadlineReadOnly = false,
   showDeliveryDates,
   mainDeadline,
+  mainPlatform,
   pendingProposal,
   versionAgreements,
   onVersionDeadlineChange,
@@ -3226,6 +3518,7 @@ export function BriefDeliverablesTable({
   deadlineReadOnly?: boolean;
   showDeliveryDates: boolean;
   mainDeadline: string;
+  mainPlatform?: string;
   pendingProposal?: DeliveryDateProposal | null;
   versionAgreements?: Record<string, ProjectDeliveryAgreement>;
   onVersionDeadlineChange?: (rowId: string, date: string) => void;
@@ -3236,7 +3529,7 @@ export function BriefDeliverablesTable({
 }) {
   const rows = emptyMainVideo && (!value.trim() || value.trim() === "[]")
     ? [{ ...createMainDeliverableRow(mainDeadline), ...emptyMainVideo }]
-    : parseDeliverables(value, mainDeadline);
+    : parseDeliverables(value, mainDeadline, mainPlatform);
   const [openNotesRowIds, setOpenNotesRowIds] = useState<string[]>([]);
 
 
@@ -3281,7 +3574,7 @@ export function BriefDeliverablesTable({
 
   return (
     <div className="brief-deliverables-control">
-      <BriefTableViewport className="brief-deliverables-table-wrap" label="Deliverable specifications">
+      <BriefTableViewport className="brief-deliverables-table-wrap brief-deliverables-editor-wrap" label="Deliverable specifications">
         <table className={`brief-deliverables-table brief-deliverables-table-input${showDeliveryDates ? " has-delivery-dates" : ""}`}>
           <thead>
             <tr>
@@ -3299,7 +3592,7 @@ export function BriefDeliverablesTable({
               <tr className={row.isMain ? "is-main" : ""} key={row.id}>
                 <td className="brief-deliverable-name-cell">
                   {row.isMain ? (
-                    <span className="brief-deliverable-main-name label-s-semibold">{row.name}</span>
+                    <span className="brief-deliverable-main-name label-s-semibold">{row.name === "Main Video" ? "Main video" : row.name}</span>
                   ) : (
                     <label className="brief-deliverable-name-edit">
                       <input
@@ -3463,7 +3756,7 @@ function BriefVersionDeadline({ name, value, readOnly, allowClear = true, varian
 }) {
   return <div className={`brief-version-deadline${variant === "summary" ? ` brief-summary-deadline-value${!value ? " is-missing" : ""}` : ""}`}>
     {readOnly ? <span className="label-xs-semibold">{formatBriefDate(value) || "TBC"}</span> :
-      <BriskDatePicker ariaLabel={`${name || "Version"} delivery date`} placeholder="TBC" value={value} variant={variant}
+      <BriskDatePicker ariaLabel={`${name || "Version"} delivery date`} placeholder={variant === "field" ? "Set date" : "TBC"} value={value} variant={variant}
         allowClear={allowClear} displayLabel={value ? formatBriefShortDate(value) : undefined} portalToBody popoverAlign="end" popoverSize="compact" onChange={onChange} />}
   </div>;
 }
@@ -3547,7 +3840,7 @@ function BriefLiveFootageToggle({
           <BriefProductionChoiceCard
             checked={footageChoices.includes(option.value)}
             description={option.description}
-            indicator="checkbox"
+            type="checkbox"
             key={option.value}
             label={option.label}
             onChange={() => toggleFootageChoice(option.value)}
@@ -3562,7 +3855,7 @@ function BriefLiveFootageToggle({
               <BriefProductionChoiceCard
                 checked={shooterChoice === option.value}
                 description={option.description}
-                indicator="radio"
+                type="radio"
                 key={option.value}
                 label={option.label}
                 name="brief-filming-responsibility"
@@ -3580,7 +3873,7 @@ function BriefLiveFootageToggle({
               <BriefProductionChoiceCard
                 checked={filmingContentChoices.includes(option.value)}
                 description={option.description}
-                indicator="checkbox"
+                type="checkbox"
                 key={option.value}
                 label={option.label}
                 onChange={() => toggleFilmingContentChoice(option.value)}
@@ -3606,41 +3899,34 @@ function BriefLiveFootageToggle({
 function BriefProductionChoiceCard({
   checked,
   description,
-  indicator,
+  type,
   label,
   name,
   onChange,
 }: {
   checked: boolean;
   description?: string;
-  indicator: "checkbox" | "radio";
+  type: "checkbox" | "radio";
   label: string;
   name?: string;
   onChange: () => void;
 }) {
   return (
-    <label
-      className={`brief-production-choice-card ${checked ? "is-selected" : ""}`}
-      onClick={(event) => {
-        if (event.detail === 0) return;
-        const input = event.currentTarget.querySelector("input");
-        window.requestAnimationFrame(() => input?.blur());
-      }}
-    >
+    <label className={`brief-video-type-option brief-production-choice-card${checked ? " selected" : ""}`}>
       <input
         className="sr-only"
         checked={checked}
         name={name}
-        type={indicator}
+        type={type}
         onChange={onChange}
       />
-      <span className={`brief-production-choice-indicator is-${indicator} ${checked ? "is-selected" : ""}`}>
-        {indicator === "checkbox" && checked ? <DsIcon name="check" size={12} /> : null}
-      </span>
       <span className="brief-production-choice-copy">
         <strong className="label-s-semibold">{label}</strong>
         {description ? <span className="label-xs">{description}</span> : null}
       </span>
+      {checked && (
+        <span className="brief-video-type-option-check" aria-hidden="true"><DsIcon name="check-circle" size={16} /></span>
+      )}
     </label>
   );
 }
@@ -3652,6 +3938,7 @@ function BriefVoiceoverControl({
   onChange: (value: string) => void;
   value: string;
 }) {
+  const voiceoverGroupName = useId();
   const [playingVoice, setPlayingVoice] = useState("");
   const [voiceoverChoice, soundChoice, artistChoice] = parseVoiceoverValue(value);
   const wantsVoiceover = voiceoverChoice === "Yes";
@@ -3681,19 +3968,16 @@ function BriefVoiceoverControl({
 
   return (
     <div className="brief-voiceover-control">
-      <div className="brief-voiceover-choice-group" aria-label="Voiceover preference" role="group">
+      <div className="brief-production-choice-grid" aria-label="Voiceover preference" role="radiogroup">
         {(["Yes", "No", "We'll do our own"] as const).map((option) => (
-          <button
-            className={`brief-pill-toggle brief-voiceover-choice-card label-s-semibold ${
-              voiceoverChoice === option ? "selected" : ""
-            }`}
+          <BriefProductionChoiceCard
+            checked={voiceoverChoice === option}
+            type="radio"
             key={option}
-            type="button"
-            aria-pressed={voiceoverChoice === option}
-            onClick={() => selectVoiceoverChoice(option)}
-          >
-            {option}
-          </button>
+            label={option}
+            name={voiceoverGroupName}
+            onChange={() => selectVoiceoverChoice(option)}
+          />
         ))}
       </div>
       {wantsVoiceover ? (
@@ -3771,10 +4055,12 @@ function BriefVoiceoverControl({
 }
 
 function BriefReferenceVideosField({
+  onReferenceFile,
   autoFocus = false,
   onChange,
   value,
 }: {
+  onReferenceFile?: (id: string, file: File) => void;
   autoFocus?: boolean;
   onChange: (value: string) => void;
   value: string;
@@ -3789,11 +4075,9 @@ function BriefReferenceVideosField({
   }
 
   function addVideo(video: ReferenceVideoCard) {
-    if (!canAddMore) {
-      return;
-    }
-
-    updateVideos([...videos, video]);
+    if (!canAddMore) return;
+    const reference = onReferenceFile ? { ...video, duration: "", tags: [] } : video;
+    updateVideos([...videos, reference]);
   }
 
   function submitLink() {
@@ -3813,6 +4097,7 @@ function BriefReferenceVideosField({
     if (file && canAddMore) {
       const video = createReferenceVideoFromFile(file);
       addVideo(video);
+      onReferenceFile?.(video.id, file);
       void saveReferencePoster(video.id, file);
     }
 
@@ -3822,9 +4107,16 @@ function BriefReferenceVideosField({
   return (
     <div className="brief-reference-videos">
       <div className="brief-reference-actions">
-        <label className="brief-reference-link-entry label-s" aria-label="Paste a YouTube, Vimeo or other video link">
+        <BriefLibraryPicker added={videos} disabled={!canAddMore} onPick={(reference, studio) => {
+          const source = videoPath(reference.url, studio)
+            ? `/settings/studio/video-references?studio=${studio}&reference=${reference.id}#reference-${reference.id}`
+            : reference.url;
+          addVideo({ id: reference.id, title: reference.title, source, duration: "", tags: [] });
+        }} />
+        <label className="brief-reference-link-entry label-s">
           <DsIcon name="link-simple-horizontal" size={16} />
           <input
+            aria-label="Paste a YouTube, Vimeo or other video link"
             autoFocus={autoFocus}
             value={linkValue}
             placeholder="Paste a YouTube, Vimeo or other video link"
@@ -3874,15 +4166,15 @@ function BriefReferenceVideosField({
                     <DsIcon name="x-close-cross" size={12} />
                   </button>
                 </div>
-                <p className="label-xs">{video.source}</p>
-                <span className="brief-reference-duration label-xs-semibold">{video.duration}</span>
-                <div className="brief-reference-tags" aria-label="AI style tags">
+                <p className="label-xs">{isLibraryVideoLink(video.source) ? <a href={video.source}>View in Video References</a> : video.source}</p>
+                {video.duration && !onReferenceFile ? <span className="brief-reference-duration label-xs-semibold">{video.duration}</span> : null}
+                {video.tags.length && !onReferenceFile ? <div className="brief-reference-tags" aria-label="AI style tags">
                   {video.tags.slice(0, 5).map((tag) => (
                     <span className="brief-reference-tag label-xs-semibold" key={tag}>
                       {tag}
                     </span>
                   ))}
-                </div>
+                </div> : null}
               </div>
             </article>
           ))}
@@ -3910,16 +4202,28 @@ function BriefBrandKitPreview({ kit }: { kit: BrandKitOption }) {
   </span>;
 }
 
-function BriefMultiSelect({ ariaLabel, onChange, options, value }: { ariaLabel: string; onChange: (value: string) => void; options: readonly string[]; value: string }) {
-  const selectedValues = parseMultiSelectValue(value).slice(0, 3);
-  return <div className="brief-tone-chip-picker" aria-label={ariaLabel} role="group"><div className="brief-tone-chip-row">
-    {selectedValues.map((option) => <button className="brief-tone-chip selected label-xs-semibold" key={option} type="button" aria-label={`Remove ${option}`} onClick={() => onChange(selectedValues.filter((selected) => selected !== option).join(", "))}>
-      {option}<DsIcon name="x-close-cross" size={10} />
+function parseTones(value: string) {
+  // Bulleted lists preserve punctuation in custom tones. Older Briefs use comma-separated presets.
+  const items = value.startsWith("• ") ? value.split("\n").map(line => line.replace(/^• /, "")) : parseMultiSelectValue(value);
+  return items.filter(item => !isBriefCustomOption(item));
+}
+
+function BriefTonePicker({ excludedOptions = [], onChange, value }: {
+  excludedOptions?: readonly string[];
+  onChange: (value: string) => void;
+  value: string;
+}) {
+  const tones = parseTones(value).slice(0, 3);
+  const presets = briefToneOptions.filter(option => !isBriefCustomOption(option));
+  function save(next: string[]) {
+    onChange(next.some(tone => tone.includes(",") || tone.startsWith("• ")) ? next.map(tone => `• ${tone}`).join("\n") : next.join(", "));
+  }
+  return <div className="brief-tone-chip-picker" aria-label="Tone" role="group"><div className="brief-tone-chip-row">
+    {tones.map(tone => <button className="brief-tone-chip selected label-xs-semibold" key={tone} type="button" aria-label={`Remove ${tone}`} onClick={() => save(tones.filter(item => item !== tone))}>
+      {tone}<DsIcon name="x-close-cross" size={10} />
     </button>)}
-    {selectedValues.length < 3 ? <BriskSelect ariaLabel={`Add ${ariaLabel.toLowerCase()}`} className="brief-tone-add-picker" clearable={false} placeholder="Add tone" value=""
-      triggerContent={<><DsIcon name="plus" size={12} /><span>Add tone</span></>} hideCaret
-      options={options.filter((option) => !selectedValues.includes(option)).map((option) => ({ value: option, label: option }))}
-      onChange={(option) => { if (option && !selectedValues.includes(option) && selectedValues.length < 3) onChange([...selectedValues, option].join(", ")); }} /> : null}
+    {tones.length < 3 ? <BriefChipPicker kind="tone" presets={presets} selected={tones} excluded={[...excludedOptions, "Something else", "Custom/Other"]}
+      allowCustom={!excludedOptions.some(isBriefCustomOption)} onSelect={next => save([...tones, next])} /> : null}
   </div></div>;
 }
 
@@ -3959,10 +4263,11 @@ function BriefVideoTypeMultiSelect({
   value,
 }: {
   onChange: (value: string) => void;
-  options?: readonly BriefVideoTypeDetail[];
+  options?: readonly BriefVideoTypeOption[];
   value: string;
 }) {
-  const selectedValues = parseMultiSelectValue(value).slice(0, 2);
+  const projectEditor = useContext(BriefDraftReviewContext) !== null;
+  const selectedValues = matchBriefVideoTypes(value, options.map(option => option.name));
   const canAddType = selectedValues.length < 2;
 
   function toggleType(nextValue: string) {
@@ -3975,38 +4280,36 @@ function BriefVideoTypeMultiSelect({
     onChange(nextValues.join(", "));
   }
 
+  if (options.length === 0) return <p className="paragraph-s">No video types are available for this Brief.</p>;
+
   return (
     <div className="brief-video-type-multi">
       <div
         className="brief-video-type-menu"
         aria-label="Choose video type"
-        aria-multiselectable="true"
-        role="listbox"
+        aria-multiselectable={projectEditor ? undefined : true}
+        role={projectEditor ? "group" : "listbox"}
       >
         {options.map((videoType) => {
-          const isSelected = selectedValues.includes(videoType.name);
-
-          return (
-            <button
-              className={`brief-video-type-option ${isSelected ? "selected" : ""}`}
-              key={videoType.name}
-              type="button"
-              disabled={!isSelected && !canAddType}
-              aria-selected={isSelected}
-              role="option"
-              onClick={() => toggleType(videoType.name)}
-            >
-              <span className="brief-video-type-option-icon" aria-hidden="true">
-                <DsIcon name={videoTypeIconMap[videoType.name] ?? "film-strip"} size={16} />
-              </span>
-              <strong className="label-s-semibold">{videoType.name}</strong>
-              {isSelected ? (
-                <span className="brief-video-type-option-check" aria-hidden="true">
-                  <DsIcon name="check-circle" size={16} />
-                </span>
-              ) : null}
-            </button>
-          );
+          const name = videoType.name;
+          const isSelected = selectedValues.includes(name);
+          return <button
+            key={name}
+            type="button"
+            className={`brief-video-type-option ${isSelected ? "selected" : ""}`}
+            data-video-type={name}
+            role={projectEditor ? undefined : "option"}
+            aria-selected={projectEditor ? undefined : isSelected}
+            aria-pressed={projectEditor ? isSelected : undefined}
+            disabled={!isSelected && !canAddType}
+            onClick={() => toggleType(name)}
+          >
+            <span className="brief-video-type-option-icon" aria-hidden="true">
+              <DsIcon name={videoType.iconId ?? videoTypeIconMap[name] ?? "film-strip"} size={16} />
+            </span>
+            <strong className="label-s-semibold">{name}</strong>
+            {isSelected && <span className="brief-video-type-option-check" aria-hidden="true"><DsIcon name="check-circle" size={16} /></span>}
+          </button>;
         })}
       </div>
     </div>
@@ -4020,16 +4323,14 @@ function parseMultiSelectValue(value: string) {
     .filter(Boolean);
 }
 
-function parseAudienceList(value: string, preserveEditingWhitespace = false) {
+function parseAudienceList(value: string) {
   if (!value.trim()) {
     return [""];
   }
 
   const audiences = value
     .split("\n")
-    .map((line) => preserveEditingWhitespace
-      ? line.replace(/^(Primary audience|Secondary audience|Audience \d+): ?/i, "")
-      : line.replace(/^(Primary audience|Secondary audience|Audience \d+):\s*/i, "").trim());
+    .map((line) => line.replace(/^(Primary audience|Secondary audience|Audience \d+):\s*/i, "").trim());
 
   if (!/^Primary audience:/i.test(value) && audiences.length === 1 && audiences[0].includes(". ")) {
     const splitAudience = audiences[0]
@@ -4068,17 +4369,6 @@ function getAudienceLabel(index: number) {
   return `Audience ${index + 1}`;
 }
 
-function getAudiencePlaceholder(index: number) {
-  if (index === 0) {
-    return "Primary audience";
-  }
-
-  if (index === 1) {
-    return "Secondary audience";
-  }
-
-  return `Audience ${index + 1}`;
-}
 
 function parseLiveFootageValue(value: string): [
   BriefFootageChoice[],
@@ -4154,43 +4444,8 @@ function parseVoiceoverValue(
   return [normalisedVoiceoverChoice, normalisedSoundChoice, artistChoice];
 }
 
-function parseReferenceVideos(value: string): ReferenceVideoCard[] {
-  if (!value.trim()) {
-    return [];
-  }
-
-  try {
-    const parsedValue: unknown = JSON.parse(value);
-
-    if (!Array.isArray(parsedValue)) {
-      return [];
-    }
-
-    return parsedValue.filter(isReferenceVideoCard);
-  } catch {
-    return [];
-  }
-}
-
 function serialiseReferenceVideos(videos: ReferenceVideoCard[]) {
   return videos.length > 0 ? JSON.stringify(videos) : "";
-}
-
-function isReferenceVideoCard(value: unknown): value is ReferenceVideoCard {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-
-  const maybeVideo = value as Partial<ReferenceVideoCard>;
-
-  return (
-    typeof maybeVideo.id === "string" &&
-    typeof maybeVideo.title === "string" &&
-    typeof maybeVideo.source === "string" &&
-    typeof maybeVideo.duration === "string" &&
-    Array.isArray(maybeVideo.tags) &&
-    maybeVideo.tags.every((tag) => typeof tag === "string")
-  );
 }
 
 function createReferenceVideoFromAttachment(attachment: InputAttachment): ReferenceVideoCard {
@@ -4236,7 +4491,12 @@ function getReferenceDisplayTitle(video: ReferenceVideoCard) {
   return getReadableTitleFromUrl(video.source) || `${host} reference video`;
 }
 
+function isLibraryVideoLink(source: string) {
+  return /^\/settings\/studio\/video-references\?studio=[a-f\d-]{36}&reference=([a-f\d-]{36})#reference-\1$/i.test(source);
+}
+
 function getReferenceExternalHref(source: string) {
+  if (isLibraryVideoLink(source)) return source;
   try {
     const url = new URL(source);
 
@@ -4264,38 +4524,6 @@ function getReadableTitleFromUrl(source: string) {
   } catch {
     return source.includes(".") ? "" : source;
   }
-}
-
-function getReferenceEmbedUrl(source: string) {
-  try {
-    const url = new URL(source);
-    const hostname = url.hostname.toLowerCase();
-
-    if (hostname.includes("youtube.com")) {
-      const videoId = url.searchParams.get("v") ?? url.pathname.split("/").filter(Boolean).pop();
-      return videoId ? `https://www.youtube.com/embed/${videoId}` : "";
-    }
-
-    if (hostname.includes("youtu.be")) {
-      const videoId = url.pathname.split("/").filter(Boolean)[0];
-      return videoId ? `https://www.youtube.com/embed/${videoId}` : "";
-    }
-
-    if (hostname.includes("vimeo.com")) {
-      const videoId = url.pathname.split("/").filter(Boolean).pop();
-      return videoId ? `https://player.vimeo.com/video/${videoId}` : "";
-    }
-
-    if (hostname.includes("loom.com")) {
-      const pathParts = url.pathname.split("/").filter(Boolean);
-      const videoId = pathParts[pathParts.length - 1];
-      return videoId ? `https://www.loom.com/embed/${videoId}` : "";
-    }
-  } catch {
-    return "";
-  }
-
-  return "";
 }
 
 function getReferenceVideoUrl(source: string) {
@@ -4360,24 +4588,24 @@ function formatDeliverableCaptionSummary(row: DeliverableRow) {
   return getDeliverableCaptionOptions(row).join(", ");
 }
 
-function parseDeliverables(value: string, legacyMainDeadline = ""): DeliverableRow[] {
+function parseDeliverables(value: string, legacyMainDeadline = "", mainPlatform = ""): DeliverableRow[] {
   if (!value.trim()) {
-    return [createMainDeliverableRow(legacyMainDeadline)];
+    return [createMainDeliverableRow(legacyMainDeadline, mainPlatform)];
   }
 
   try {
     const parsedValue: unknown = JSON.parse(value);
 
     if (!Array.isArray(parsedValue)) {
-      return [createMainDeliverableRow(legacyMainDeadline)];
+      return [createMainDeliverableRow(legacyMainDeadline, mainPlatform)];
     }
 
     const validRows = parsedValue.filter(isDeliverableRow);
     const parsedRows = validRows.map((row, rowIndex) => normaliseDeliverableRow(row, rowIndex, legacyMainDeadline));
 
-    return parsedRows.length > 0 ? parsedRows : [createMainDeliverableRow(legacyMainDeadline)];
+    return parsedRows.length > 0 ? parsedRows : [createMainDeliverableRow(legacyMainDeadline, mainPlatform)];
   } catch {
-    return [createMainDeliverableRow(legacyMainDeadline)];
+    return [createMainDeliverableRow(legacyMainDeadline, mainPlatform)];
   }
 }
 
@@ -4429,13 +4657,13 @@ function normaliseDeliverableRow(row: DeliverableRow, rowIndex = 0, legacyMainDe
   };
 }
 
-function createMainDeliverableRow(deadline = ""): DeliverableRow {
+function createMainDeliverableRow(deadline = "", platform = ""): DeliverableRow {
   return {
     id: "main-video",
     name: "Main Video",
     subtitle: "Primary campaign asset",
     notes: "",
-    platform: "YouTube (Main)",
+    platform: platform || "YouTube (Main)",
     format: "Landscape",
     customFormat: "",
     duration: "3m",
@@ -4477,6 +4705,7 @@ function getMockReferenceTags(source: string) {
 
 function BriefFieldRow({
   canEditOptions = false,
+  hideLabel = false,
   hideStatus = false,
   children,
   excludedFieldIds = [],
@@ -4488,6 +4717,7 @@ function BriefFieldRow({
   onToggleFieldExcluded,
 }: {
   canEditOptions?: boolean;
+  hideLabel?: boolean;
   hideStatus?: boolean;
   children: ReactNode;
   excludedFieldIds?: readonly BriefFieldId[];
@@ -4500,8 +4730,8 @@ function BriefFieldRow({
 }) {
   const rowRef = useRef<HTMLDivElement | null>(null);
   const fieldOrder = useContext(BriefFieldOrderContext);
+  const guidedReview = useContext(BriefDraftReviewContext);
   const isExcluded = excludedFieldIds.includes(field.id);
-
   function focusFieldControl() {
     onConfirm(field.id);
     const fieldControl = rowRef.current?.querySelector<HTMLElement>(".brief-field-control");
@@ -4515,7 +4745,7 @@ function BriefFieldRow({
   return (
     <div data-search-brief-field={field.id} className={`brief-field-row ${isExcluded ? "is-excluded" : ""}`} ref={rowRef} style={fieldOrder ? { order: fieldOrder.indexOf(field.id) } : undefined}>
       <div className="brief-field-meta">
-        <label className="label-s-semibold">{field.label}</label>
+        {hideLabel ? null : <label className="label-s-semibold">{field.label}</label>}
         <div className="brief-field-meta-side">
           {metaAction}
           {onToggleFieldExcluded ? (
@@ -4533,9 +4763,9 @@ function BriefFieldRow({
                 {isExcluded ? "Restore" : "Exclude"}
               </Button>
             </>
-          ) : hideStatus ? null : (
+          ) : !hideStatus && guidedReview === null ? (
             <BriefFieldStatusDot field={field} onEdit={focusFieldControl} onRegenerate={onRegenerate} />
-          )}
+          ) : null}
         </div>
       </div>
       <div className="brief-field-control" inert={isExcluded ? true : undefined}>{children}</div>
@@ -4616,7 +4846,174 @@ function BriefPlaceholderSection({ copy, stepLabel }: { copy: string; stepLabel:
   );
 }
 
+type ReviewQuestion = { field: BriefFieldId; text: string };
+
+function getBriefReviewQuestions(fields: BriefFields, steps: typeof briefSteps, excluded: readonly BriefFieldId[], needsDueDate: boolean) {
+  const questions: ReviewQuestion[] = [];
+  const prompts: Partial<Record<BriefFieldId, string>> = {
+    workingTitle: "What should we call the video?",
+    description: "What is the video about?",
+    platform: "Where will the video be shown?",
+    videoType: "What type of video are we making?",
+    callToAction: "What should viewers do after watching?",
+    deadline: "When is the video due?",
+  };
+  for (const step of steps) {
+    for (const id of briefStepFields[step.id] ?? []) {
+      if (excluded.includes(id)) continue;
+      const field = fields[id];
+      const missing = id === "deadline" ? needsDueDate : isBriefFieldMissing(field) && (field.required || Boolean(field.value.trim()));
+      if (missing) questions.push({ field: id, text: prompts[id] ?? field.label });
+    }
+  }
+  if (!excluded.includes("deliverables") && fields.deliverables.value.trim()) {
+    for (const version of parseDeliverables(fields.deliverables.value)) {
+      const missingSpecs = [
+        !version.name.trim() && "name", !version.platform.trim() && "platform",
+        !(version.format === "Custom" ? version.customFormat : version.format).trim() && "format",
+        (!version.duration || version.duration === "Custom" && !version.customMinutes && !version.customSeconds) && "duration",
+      ].filter((name): name is string => Boolean(name));
+      if (missingSpecs.length) questions.push({ field: "deliverables", text:
+        `Choose the ${joinWithAnd(missingSpecs)} for ${version.name || "the additional version"}.` });
+    }
+  }
+  return questions;
+}
+
+function BriefReviewRow({ title, count, action, children }: { title: string; count?: number; action?: ReactNode; children: ReactNode }) {
+  return <section className="brief-review-row" aria-label={title}>
+    <div className="brief-review-heading">
+      <h3 className="headings-2xs-bold">
+        {title}
+        {count !== undefined && <span className="brief-review-count label-xs-semibold">
+          {count}<span className="sr-only">{count === 1 ? " open decision" : " open decisions"}</span>
+        </span>}
+      </h3>
+      {action}
+    </div>
+    <div className="brief-review-values paragraph-s">{children}</div>
+  </section>;
+}
+
+function BriefReviewDetail({ action, children }: { action: ReactNode; children: ReactNode }) {
+  return <div className="brief-review-detail">
+    <div className="brief-review-values">{children}</div>
+    {action && <div className="brief-review-action">{action}</div>}
+  </div>;
+}
+
+function ProjectBriefReview({ fields, title, steps, excluded, logline, agreedDate, showDates, questions,
+  pendingProposal, versionAgreements, onEditStep, onReviewField }: {
+  fields: BriefFields;
+  title: string;
+  steps: typeof briefSteps;
+  excluded: readonly BriefFieldId[];
+  logline: Logline;
+  agreedDate?: string;
+  showDates: boolean;
+  questions: ReviewQuestion[];
+  pendingProposal?: DeliveryDateProposal | null;
+  versionAgreements: Record<string, ProjectDeliveryAgreement>;
+  onEditStep: (id: BriefStepId) => void;
+  onReviewField: (id: BriefFieldId) => void;
+}) {
+  const value = (id: BriefFieldId) => excluded.includes(id) ? "" : fields[id].value.trim();
+  const references = parseReferenceVideos(value("referenceVideos"));
+  const description = value("description");
+  const headline = value("workingTitle") || title;
+  const intro = logline.status !== "out_of_sync" && !excluded.length ? logline.text.trim() || description : description;
+  const rows = value("deliverables") ? parseDeliverables(value("deliverables"), value("deadline"), value("platform")) : [];
+  const mainDate = showDates && formatBriefDate(agreedDate ? deliveryDateParts(agreedDate).date : briefDeliveryDate(fields));
+  const creative = [
+    ["Tone", parseTones(value("feeling")).join(", ")], ["Purpose", value("purpose")],
+    ["Audience", joinWithAnd(parseAudienceList(value("audience")).filter(Boolean))],
+    ["Viewer action", value("callToAction")],
+  ].filter(([, answer]) => answer);
+  const production = [
+    ["Footage", formatLiveFootageSummary(value("liveFootage")) || value("liveFootage")],
+    ["Voiceover", parseVoiceoverValue(value("voiceover")).filter(Boolean).join(" · ") || value("voiceover")],
+  ].filter(([, answer]) => answer);
+  const hasStep = (id: BriefStepId) => steps.some(step => step.id === id);
+  const edit = (step: BriefStepId, label: string) => hasStep(step) ? (
+    <IconButton aria-label={label} tooltipAlign="end" onClick={() => onEditStep(step)}>
+      <DsIcon name="pencil-simple" size={14} />
+    </IconButton>
+  ) : null;
+  const hasVideoType = hasStep("videoType");
+  const hasDeliverables = hasStep("deliverablesTiming") && (!excluded.includes("deliverables") || showDates);
+  const platform = value("platform");
+  const firstQuestion = questions[0];
+
+  return <section className="brief-project-review" aria-labelledby="brief-summary-title">
+    <header className="brief-review-intro">
+      <BriefReviewDetail action={edit("basics", "Edit description")}>
+        <h2 id="brief-summary-title" className="headings-m-bold">{headline}</h2>
+        {intro && intro !== headline ? <p className="paragraph-m">{intro}</p> : null}
+        {description && description !== intro ? <p className="paragraph-s">{description}</p> : null}
+      </BriefReviewDetail>
+    </header>
+    {hasVideoType || hasDeliverables ? (
+      <BriefReviewRow title="What we’re making">
+        {hasVideoType ? <BriefReviewDetail action={edit("videoType", "Edit video type")}>
+          {value("videoType") ? <strong>{value("videoType")}</strong> : null}
+          {platform && (!value("videoType") || !rows.some(row => row.isMain && row.platform === platform))
+            ? <p>Platform · {formatPlatformForSentence(platform)}</p> : null}
+          {!value("videoType") && !platform ? <p>Video type and platform to be decided.</p> : null}
+        </BriefReviewDetail> : null}
+        {hasDeliverables ? <BriefReviewDetail action={edit("deliverablesTiming", excluded.includes("deliverables") ? "Edit delivery date" : "Edit deliverables")}>
+          {rows.map(row => {
+            const duration = row.duration === "Custom" ? formatCustomDuration(row) : formatDurationLabel(row.duration);
+            const agreement = versionAgreements[row.id];
+            const versionDate = agreement?.agreedDate ? deliveryDateParts(agreement.agreedDate).date : row.deadline;
+            const proposal = !row.isMain && agreement && getPendingDeliveryProposal(agreement);
+            return <div key={row.id}>
+              <strong>{[row.isMain ? "Main video" : row.name, duration, formatPlatformForSentence(row.platform)].filter(Boolean).join(" · ")}</strong>
+              <p>{[row.customFormat || row.format, formatDeliverableCaptionSummary(row),
+                showDates && !row.isMain && versionDate ? `Due ${formatBriefDate(versionDate)}` : ""].filter(Boolean).join(" · ")}</p>
+              {row.notes ? <p>{row.notes}</p> : null}
+              {showDates && proposal ? <BriefPendingDeliveryStatus proposal={proposal} /> : null}
+            </div>;
+          })}
+          {mainDate ? <p>Delivery date · {mainDate}</p> : null}
+          {showDates && pendingProposal ? <BriefPendingDeliveryStatus proposal={pendingProposal} /> : null}
+          {!rows.length && !mainDate && !(showDates && pendingProposal) ? <p>{excluded.includes("deliverables")
+            ? "Delivery date to be decided." : "Deliverables to be decided."}</p> : null}
+        </BriefReviewDetail> : null}
+      </BriefReviewRow>
+    ) : null}
+    {(["purposeAudience", "contentProduction", "similarVideos", "brandKit"] as const).some(hasStep) ? (
+      <BriefReviewRow title="Creative direction">
+        {hasStep("purposeAudience") ? <BriefReviewDetail action={edit("purposeAudience", "Edit audience and action")}>
+          {creative.length ? creative.map(([label, answer]) => <p key={label}><strong>{label}</strong> · {answer}</p>)
+            : <p>Audience and action to be decided.</p>}
+        </BriefReviewDetail> : null}
+        {hasStep("contentProduction") ? <BriefReviewDetail action={edit("contentProduction", "Edit footage and voiceover")}>
+          {production.length ? production.map(([label, answer]) => <p key={label}><strong>{label}</strong> · {answer}</p>)
+            : <p>Footage and voiceover to be decided.</p>}
+        </BriefReviewDetail> : null}
+        {hasStep("similarVideos") ? <BriefReviewDetail action={edit("similarVideos", references.length ? "Edit reference videos" : "Add reference videos")}>
+          {references.length ? references.map(reference => {
+            const href = getReferenceExternalHref(reference.source);
+            return <p key={reference.id}><strong>Reference video</strong> · {href
+              ? <a href={href} target="_blank" rel="noreferrer">{getReferenceDisplayTitle(reference)}</a>
+              : getReferenceDisplayTitle(reference)}</p>;
+          }) : <p>Reference videos</p>}
+        </BriefReviewDetail> : null}
+        {hasStep("brandKit") ? <BriefReviewDetail action={value("brandKit") ? edit("brandKit", "Edit brand kit") :
+          <button type="button" className="timing-review-deadline-link label-s-semibold" onClick={() => onEditStep("brandKit")}>Choose brand kit</button>}>
+          <p><strong>Brand kit</strong>{value("brandKit") ? ` · ${value("brandKit")}` : ""}</p>
+        </BriefReviewDetail> : null}
+      </BriefReviewRow>
+    ) : null}
+    {firstQuestion ? <BriefReviewRow title="Still to decide" count={questions.length} action={
+      <button type="button" className="timing-review-deadline-link label-s-semibold" onClick={() => onReviewField(firstQuestion.field)}>Review</button>}>
+      <ul>{questions.map((question, index) => <li key={`${question.field}-${index}`}>{question.text}</li>)}</ul>
+    </BriefReviewRow> : null}
+  </section>;
+}
+
 function BriefSummaryPage({
+  onReferenceFile,
   agreedDeadline,
   pendingProposal,
   versionAgreements,
@@ -4634,6 +5031,7 @@ function BriefSummaryPage({
   summaryMissingCount,
   approvalGuidance,
 }: {
+  onReferenceFile?: (id: string, file: File) => void;
   agreedDeadline?: string;
   pendingProposal?: DeliveryDateProposal | null;
   versionAgreements?: Record<string, ProjectDeliveryAgreement>;
@@ -4653,7 +5051,7 @@ function BriefSummaryPage({
 }) {
   const [editingFieldId, setEditingFieldId] = useState<BriefSummaryEditTarget | null>(null);
   const [editingDeliverableCell, setEditingDeliverableCell] = useState<string | null>(null);
-  const deliverableRows = parseDeliverables(fields.deliverables.value, fields.deadline.value);
+  const deliverableRows = parseDeliverables(fields.deliverables.value, fields.deadline.value, fields.platform.value);
   const primaryDeliverable = deliverableRows.find((row) => row.isMain) ?? deliverableRows[0] ?? createMainDeliverableRow();
   const summaryModel = createWrittenSummaryModel(fields, deliverableRows, primaryDeliverable, studioName, agreedDeadline);
   const summaryRef = useRef<HTMLElement | null>(null);
@@ -4718,6 +5116,7 @@ function BriefSummaryPage({
   return (
     <section className="brief-summary-page" aria-labelledby="brief-summary-title" ref={summaryRef}>
       <BriefSummaryLogline
+        onReferenceFile={onReferenceFile}
         intro={intro}
         deliverableRows={deliverableRows}
         editingFieldId={editingFieldId}
@@ -4745,6 +5144,7 @@ function BriefSummaryPage({
           deadlineReadOnly={deadlineReadOnly}
           showDeliveryDates={showDeliveryDates}
           legacyMainDeadline={briefDeliveryDate(fields)}
+          mainPlatform={fields.platform.value}
           editingCell={editingDeliverableCell}
           onChange={(value) => onFieldChange("deliverables", value)}
           onEditCell={setEditingDeliverableCell}
@@ -5240,9 +5640,9 @@ function createWrittenSummaryModel(
           },
           {
             id: "platform",
-            confidence: primaryDeliverable.platform ? fields.deliverables.confidence : fields.platform.confidence,
+            confidence: fields.deliverables.value && primaryDeliverable.platform ? fields.deliverables.confidence : fields.platform.confidence,
             value: platformDisplay,
-            target: primaryDeliverable.platform ? "deliverablesTiming" : "videoType",
+            target: fields.deliverables.value && primaryDeliverable.platform ? "deliverablesTiming" : "videoType",
           },
           {
             id: "format",
@@ -5399,51 +5799,6 @@ function formatDeadlineCountdown(value: string) {
   return `${Math.abs(dayDifference)} days ago`;
 }
 
-function getSummaryMissingCount(fields: BriefFields, logline: Logline, studioName: string, agreedDeadline?: string, showDeliveryDates = true) {
-  const deliverableRows = parseDeliverables(fields.deliverables.value, fields.deadline.value);
-  const primaryDeliverable = deliverableRows.find((row) => row.isMain) ?? deliverableRows[0] ?? createMainDeliverableRow();
-  const summaryModel = createWrittenSummaryModel(fields, deliverableRows, primaryDeliverable, studioName, agreedDeadline);
-
-  return countSummaryMissingSlots(summaryModel, deliverableRows, fields, logline, showDeliveryDates);
-}
-
-function countSummaryMissingSlots(
-  model: WrittenSummaryModel,
-  rows: DeliverableRow[],
-  fields: BriefFields,
-  _logline: Logline,
-  showDeliveryDates = true,
-) {
-  const loglineItems = [
-    { field: fields.deliverables, value: model.duration },
-    { field: fields.videoType, value: model.videoType },
-    { field: fields.audience, value: model.audience },
-    { field: fields.callToAction, value: model.callToAction },
-    { field: fields.referenceVideos, value: model.referenceTitle },
-  ];
-  const detailItems = model.specGroups
-    .flatMap((group) => group.specs)
-    .filter((spec) => !["duration", "video-type"].includes(spec.id) && (showDeliveryDates || spec.id !== "deadline"))
-    .map((spec) => !spec.value.trim() || spec.confidence !== "confident");
-  const deliverableItems = rows.filter((row) => !row.isMain).flatMap((row) => [
-    row.name,
-    row.platform,
-    row.format === "Custom" ? row.customFormat : row.format,
-    row.duration === "Custom" ? formatCustomDuration(row) : row.duration,
-    formatDeliverableCaptionSummary(row),
-  ]);
-
-  return (
-    [...loglineItems].filter(({ field, value }) => summaryValueNeedsConfirmation(value, field)).length +
-    detailItems.filter(Boolean).length +
-    deliverableItems.filter((value) => !value.trim() || value === "Custom").length
-  );
-}
-
-function summaryValueNeedsConfirmation(value: string, field: BriefField) {
-  return !value.trim() || field.confidence !== "confident";
-}
-
 function formatDeliverablesInline(rows: DeliverableRow[]) {
   const deliverableSummaries = rows.map((row) => {
     const platform = formatPlatformForSentence(row.platform);
@@ -5547,6 +5902,7 @@ function formatDurationPart(amount: string, singular: string, plural: string) {
 }
 
 function BriefSummaryLogline({
+  onReferenceFile,
   deliverableRows,
   editingFieldId,
   fields,
@@ -5559,6 +5915,7 @@ function BriefSummaryLogline({
   onStopEditing,
   primaryDeliverable,
 }: {
+  onReferenceFile?: (id: string, file: File) => void;
   deliverableRows: DeliverableRow[];
   editingFieldId: BriefSummaryEditTarget | null;
   fields: BriefFields;
@@ -5706,6 +6063,7 @@ function BriefSummaryLogline({
           <div id={referencesId}>
             {editingReferences ? (
               <BriefReferenceVideosField
+                onReferenceFile={onReferenceFile}
                 autoFocus
                 value={fields.referenceVideos.value}
                 onChange={(value) => onChange("referenceVideos", value)}
@@ -6061,6 +6419,7 @@ function BriefSummaryDeliverablesTable({
   deadlineReadOnly = false,
   showDeliveryDates,
   legacyMainDeadline,
+  mainPlatform,
   versionAgreements,
   onVersionDeadlineChange,
   editingCell,
@@ -6071,6 +6430,7 @@ function BriefSummaryDeliverablesTable({
   deadlineReadOnly?: boolean;
   showDeliveryDates: boolean;
   legacyMainDeadline: string;
+  mainPlatform: string;
   versionAgreements?: Record<string, ProjectDeliveryAgreement>;
   onVersionDeadlineChange?: (rowId: string, date: string) => void;
   editingCell: string | null;
@@ -6078,7 +6438,7 @@ function BriefSummaryDeliverablesTable({
   onEditCell: (cellId: string | null) => void;
   value: string;
 }) {
-  const rows = parseDeliverables(value, legacyMainDeadline);
+  const rows = parseDeliverables(value, legacyMainDeadline, mainPlatform);
   const additionalRows = rows.filter((row) => !row.isMain);
 
   function updateRows(nextRows: DeliverableRow[]) {
@@ -6518,15 +6878,20 @@ function createAttachmentsFromClipboard(clipboardData: DataTransfer): InputAttac
     .map(createAttachmentFromFile);
 }
 
+// Keep image bytes local to the lifetime of their draft or message attachment.
+const attachmentImages = new WeakMap<InputAttachment, File>();
+
 function createAttachmentFromFile(file: File): InputAttachment {
   const isImage = file.type.startsWith("image/");
 
-  return {
+  const attachment: InputAttachment = {
     id: `brief-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     kind: "document",
     label: file.name || (isImage ? "Pasted image" : "Uploaded document"),
     source: file.name || `mock-file-${Date.now()}`,
   };
+  if (isImage) attachmentImages.set(attachment, file);
+  return attachment;
 }
 
 function createMockAttachment(kind: InputAttachment["kind"], label: string): InputAttachment {
@@ -6564,7 +6929,7 @@ function isAcceptedLandingFile(file: File) {
 }
 
 function getAttachmentKey(attachment: InputAttachment) {
-  return attachment.source || attachment.label;
+  return attachmentImages.has(attachment) ? attachment.id : attachment.source || attachment.label;
 }
 
 function describeAttachmentsForPrompt(attachments: InputAttachment[]) {

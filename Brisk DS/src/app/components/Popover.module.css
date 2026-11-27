@@ -15,6 +15,9 @@
   font-family: var(--font-brisk);
 }
 
+.surface[data-variant="editor"],
+.surface[data-variant="actions"] { padding: var(--brisk-space-xs); }
+
 .header {
   display: flex;
   flex: 0 0 auto;

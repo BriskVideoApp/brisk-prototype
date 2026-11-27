@@ -271,6 +271,15 @@ export const navigationGroups: readonly NavigationGroup[] = [
         strictRoleVisibility: true,
       },
       {
+        id: "studio-video-references",
+        label: "Video References",
+        href: "/settings/studio/video-references",
+        icon: "film-strip",
+        roles: studioOnly,
+        sidebarHidden: true,
+        strictRoleVisibility: true,
+      },
+      {
         id: "studio-ai-playbook",
         label: "AI Playbook",
         href: "/settings/studio/ai-playbook",

@@ -1,5 +1,8 @@
 "use client";
 
+import { useRouter } from "next/navigation";
+import { usePrototypeRole } from "@/components/navigation/PrototypeRoleContext";
+import { stockConnectionsHref } from "@/data/stock-connections";
 import { useMemo } from "react";
 import { IconButton } from "../../../Brisk DS/src/app/components/IconButton";
 import { BriskSelect, type BriskActionContext } from "../../../Brisk DS/src/app/components/Select";
@@ -20,6 +23,8 @@ export const scriptMediaPickerOptions: Array<ScriptMediaPickerOption<ScriptMedia
 ];
 
 export function ScriptMediaPicker<T extends string>({
+  stockRowId,
+  stockFrameId,
   isOpen,
   options,
   triggerLabel,
@@ -34,6 +39,8 @@ export function ScriptMediaPicker<T extends string>({
   onOpenChange,
   onSelect,
 }: {
+  stockRowId?: string;
+  stockFrameId?: string;
   isOpen: boolean;
   options: Array<ScriptMediaPickerOption<T>>;
   triggerLabel: string;
@@ -50,6 +57,9 @@ export function ScriptMediaPicker<T extends string>({
   onOpenChange: (isOpen: boolean) => void;
   onSelect: (value: T) => void;
 }) {
+  const router = useRouter();
+  const { canManageStudio, hasLoadedRole } = usePrototypeRole();
+  const showConnections = Boolean(stockRowId || stockFrameId) && canManageStudio && hasLoadedRole;
   const actionContext = useMemo<BriskActionContext | undefined>(() => {
     if (!hideTrigger || !anchorElement) return undefined;
     return {
@@ -64,7 +74,7 @@ export function ScriptMediaPicker<T extends string>({
   if (hideTrigger && !actionContext) return null;
 
   return <div className="script-media-menu-wrap">
-    <BriskSelect<T>
+    <BriskSelect<T | "manage-stock-connections">
       mode="action"
       ariaLabel={triggerLabel}
       value=""
@@ -73,8 +83,15 @@ export function ScriptMediaPicker<T extends string>({
       open={isOpen}
       onOpenChange={onOpenChange}
       actionContext={actionContext}
-      options={options.map((option) => ({ value: option.value, label: option.label }))}
+      options={[
+        ...options.map(option => ({ value: option.value, label: option.label })),
+        ...(showConnections ? [{ value: "manage-stock-connections" as const, label: "Manage stock connections" }] : []),
+      ]}
       onChange={(value) => {
+        if (value === "manage-stock-connections" && showConnections) {
+          router.push(stockConnectionsHref(window.location, stockRowId, stockFrameId));
+          return;
+        }
         const option = options.find((candidate) => candidate.value === value);
         if (option) onSelect(option.value);
       }}

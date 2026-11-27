@@ -7,16 +7,17 @@ import { IconButton } from "../../../Brisk DS/src/app/components/IconButton";
 import { DsIcon } from "@/components/video-review/DsIcon";
 import { StudioProfileSummary } from "./StudioProfileSummary";
 import { StudioEditor } from "./StudioReviewEditors";
-import { readFileAsDataUrl } from "./studioLogoFiles";
+import { connectedStudioLogoError, connectedStudioLogoTypes, readFileAsDataUrl, validConnectedStudioLogo } from "./studioLogoFiles";
 import type { StudioReviewDraft } from "@/data/studio-onboard";
 
-export function StudioProfileReview({ draft, onChange, onBack, onContinue, onOpenSettings, canOpenSettings }: {
+export function StudioProfileReview({ draft, onChange, onBack, onContinue, onOpenSettings, canOpenSettings, connected = false }: {
   draft: StudioReviewDraft;
   onChange: (draft: StudioReviewDraft) => void;
   onBack: () => void;
   onContinue: () => void;
   onOpenSettings: () => void;
   canOpenSettings: boolean;
+  connected?: boolean;
 }) {
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
@@ -29,6 +30,10 @@ export function StudioProfileReview({ draft, onChange, onBack, onContinue, onOpe
     event.target.value = "";
     if (!file) return;
     setLogoError(null);
+    if (connected && !validConnectedStudioLogo(file)) {
+      setLogoError(connectedStudioLogoError);
+      return;
+    }
     try {
       const logoPreviewUrl = await readFileAsDataUrl(file);
       const current = draftRef.current;
@@ -45,7 +50,8 @@ export function StudioProfileReview({ draft, onChange, onBack, onContinue, onOpe
           <h1 className="headings-m-bold" id="studio-profile-review-heading">Does this look right?</h1>
           <StudioProfileSummary draft={draft} onLogoClick={() => logoInputRef.current?.click()}
             emptyLogoContent={<><DsIcon name="upload-simple" size={16} /><span className="label-xs">Add logo</span></>}
-            logoInput={<input ref={logoInputRef} className="studio-hidden-file-input" type="file" accept="image/*" onChange={updateLogo} />}
+            logoInput={<input ref={logoInputRef} className="studio-hidden-file-input" type="file"
+              accept={connected ? connectedStudioLogoTypes : "image/*"} onChange={updateLogo} />}
             editAction={<IconButton aria-label="Edit Studio profile" tooltip="Edit profile" tooltipAlign="end" onClick={() => setIsEditingProfile(true)}>
               <DsIcon name="pencil-simple" size={16} />
             </IconButton>} />
@@ -59,7 +65,7 @@ export function StudioProfileReview({ draft, onChange, onBack, onContinue, onOpe
           </footer>
         </div>
       </section>
-      {isEditingProfile ? <StudioEditor profileOnly draft={draft}
+      {isEditingProfile ? <StudioEditor profileOnly connected={connected} draft={draft}
         onCancel={() => setIsEditingProfile(false)} onSave={(nextDraft) => { onChange(nextDraft); setIsEditingProfile(false); }} /> : null}
     </main>
   );

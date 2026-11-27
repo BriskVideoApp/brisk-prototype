@@ -1,5 +1,6 @@
 "use client";
 
+import { useAskBriskStageSource } from "@/components/ai/BriskAiContext";
 import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/ConfirmationDialog";
 
 import Link from "next/link";
@@ -87,6 +88,12 @@ export function StoryboardPage({ project }: { project: Project }) {
   const record = getStoryboard(project.id);
   const currentVersion = record?.versions.find((version) => version.id === record.currentVersionId)
     ?? record?.versions.at(-1);
+  useAskBriskStageSource(project.id, "storyboard", () => currentVersion ? {
+    label: `Storyboard ${currentVersion.label}`, versionQuery: `?version=${encodeURIComponent(currentVersion.id)}`, text: JSON.stringify({
+      scriptVersion: currentVersion.sourceScriptVersionLabel, approved: currentVersion.approvedSnapshot,
+      frames: currentVersion.frames.map(({ words, visuals, durationSeconds }) => ({ words, visuals, durationSeconds })),
+    }),
+  } : null);
   const linkedVersionId = searchParams.get("version");
   const appliedLinkedVersionRef = useRef<string | null>(null);
   useEffect(() => {
@@ -776,6 +783,7 @@ function StoryboardBoard({
                 />
                 {frame.image ? <ScriptMediaPicker
                   isOpen={openMediaPicker?.frameId === frame.id && openMediaPicker.origin === "menu"}
+                  stockFrameId={frame.id}
                   options={scriptMediaPickerOptions}
                   triggerLabel={`Replace media for frame ${index + 1}`}
                   hideTrigger
@@ -808,6 +816,7 @@ function StoryboardBoard({
                 <div className="storyboard-image-placeholder">
                   <ScriptMediaPicker
                     isOpen={openMediaPicker?.frameId === frame.id && openMediaPicker.origin === "image"}
+                    stockFrameId={frame.id}
                     options={scriptMediaPickerOptions}
                     triggerLabel={`Add image or footage to frame ${index + 1}`}
                     triggerClassName="storyboard-image-empty-picker label-xs"
@@ -823,6 +832,7 @@ function StoryboardBoard({
                 <div className="storyboard-image-actions">
                   <ScriptMediaPicker
                     isOpen={openMediaPicker?.frameId === frame.id && openMediaPicker.origin === "image"}
+                    stockFrameId={frame.id}
                     options={scriptMediaPickerOptions}
                     triggerLabel={`Replace image for frame ${index + 1}`}
                     triggerClassName="storyboard-image-picker label-xs-semibold"

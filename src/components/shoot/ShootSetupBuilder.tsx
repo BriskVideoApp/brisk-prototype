@@ -229,7 +229,7 @@ export function ShootSetupBuilder({
         ...state,
         shotListSource: "ai",
         aiGenerated: true,
-        lastContributor: "Brisk AI",
+        lastContributor: "Brisk",
         updatedAt: new Date().toISOString(),
       });
       setIsGenerating(false);

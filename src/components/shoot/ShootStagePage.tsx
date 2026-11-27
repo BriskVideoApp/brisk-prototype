@@ -1,5 +1,6 @@
 "use client";
 
+import { useAskBriskStageSource } from "@/components/ai/BriskAiContext";
 import { EditingDialog } from "../../../Brisk DS/src/app/components/EditingDialog";
 
 import { ConfirmationDialog, useConfirmation } from "../../../Brisk DS/src/app/components/ConfirmationDialog";
@@ -1724,6 +1725,12 @@ export function ShootStagePage({ project }: { project: Project }) {
   const canManageShoot = accessLevel === "canManage";
   const isStudioInternal = selectedRole !== "Customer";
 
+  useAskBriskStageSource(project.id, "shoot", () => hasLoaded && callSheet.projectId === project.id && currentDay && workflowSetup.isComplete ? {
+    label: `Shoot plan · ${currentDay.label}`, versionQuery: `?day=${encodeURIComponent(currentDay.id)}`, text: JSON.stringify({
+      date: currentDay.date, call: currentDay.generalCallTime, wrap: currentDay.expectedWrapTime,
+      entries: dayEntries.map(({ startTime, durationMinutes, description, type }) => ({ startTime, durationMinutes, description, type })),
+    }),
+  } : null);
   if (hasCallSheet && !currentDay && workflowSetup.isComplete) return null;
 
   const showCallSheetShare = hasLoaded && workflowSetup.isComplete && (workflowSetup.mode === "simple" || activeSection === "call-sheet") && activeSection !== "quick-start";
@@ -3388,7 +3395,7 @@ function QuickStartQuestion({ children, existing, title }: {
 }
 
 function SuggestedByBriskChip() {
-  return <span className="shoot-shot-suggestion-chip label-xs-semibold" role="img" aria-label="Suggested by Brisk AI" data-tooltip="Suggested by Brisk AI" tabIndex={0}>
+  return <span className="shoot-shot-suggestion-chip label-xs-semibold" role="img" aria-label="Suggested by Brisk" data-tooltip="Suggested by Brisk" tabIndex={0}>
     <DsIcon name="sparkle" size={12} />
     <span className="shoot-shot-suggestion-text" aria-hidden="true">Suggested</span>
   </span>;
@@ -3402,7 +3409,7 @@ function ShootAiSuggestionBar({ callSheet, canEdit, onAcceptAll, scope = "all" }
   if (!suggestionCount) return null;
 
   return <div className="shoot-ai-suggestion-bar">
-    <span className="shoot-ai-suggestion-summary label-s-semibold"><DsIcon name="sparkle" size={16} />Created with Brisk AI <small className="label-xs">{[shotCount ? `${shotCount} ${shotCount === 1 ? "shot" : "shots"}` : "", questionCount ? `${questionCount} ${questionCount === 1 ? "question" : "questions"}` : "", groupCount ? `${groupCount} ${groupCount === 1 ? "group" : "groups"}` : ""].filter(Boolean).join(" · ")}</small></span>
+    <span className="shoot-ai-suggestion-summary label-s-semibold"><DsIcon name="sparkle" size={16} />Created with Brisk <small className="label-xs">{[shotCount ? `${shotCount} ${shotCount === 1 ? "shot" : "shots"}` : "", questionCount ? `${questionCount} ${questionCount === 1 ? "question" : "questions"}` : "", groupCount ? `${groupCount} ${groupCount === 1 ? "group" : "groups"}` : ""].filter(Boolean).join(" · ")}</small></span>
     <div className="shoot-ai-suggestion-actions">
       <details className="shoot-ai-suggestion-why">
         <summary className="shoot-text-action label-xs-semibold">Why these?</summary>
