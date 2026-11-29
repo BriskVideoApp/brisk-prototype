@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Input } from "../../../Brisk DS/src/app/components/Input";
 import { Button } from "../../../Brisk DS/src/app/components/Button";
-import { acceptWorkInvitation, inviteProjectTeammate, projectRoleLabels, readInvitedWork, type InvitedWork } from "@/backend/invited-work";
+import { acceptWorkInvitation, inviteProjectTeammate, projectRoleLabels, readClientProjectChat, readInvitedWork, sendClientProjectMessage, type InvitedWork } from "@/backend/invited-work";
 import type { TestSdkClient } from "@/backend/test-session";
+import { InternalProjectChat } from "@/components/test-connection/InternalProjectChat";
 import { StudioOnboardHeader } from "./StudioOnboardScreen";
 
 const fields = { workingTitle: "Working title", videoType: "Video type", description: "Description", platform: "Platform",
@@ -55,6 +56,9 @@ export function InvitedProjects({ client, onSignOut }: { client: TestSdkClient; 
         <h2>Brief</h2><dl>{Object.entries(fields).map(([key,label]) => p.brief[key] &&
           <div key={key}><dt>{label}</dt><dd>{p.brief[key]}</dd></div>)}</dl>
         {!Object.keys(p.brief).length && <p>No Brief details yet.</p>}
+        {(p.role === "client_owner" || p.role === "client_user") && <InternalProjectChat external disabled={false}
+          read={() => readClientProjectChat(client, p.id)}
+          send={(request, body) => sendClientProjectMessage(client, p.id, request, body)} />}
         {p.role === "client_owner" && <InviteTeammate client={client} project={p.id} />}
       </details>)}
       {work && !work.projects.length && !work.invitations.length && <p>You have no project invitations or assignments.</p>}

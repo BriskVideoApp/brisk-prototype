@@ -9,11 +9,12 @@ import { BriefAssistantPanel } from "./BriefAssistantPanel";
 
 type Attempt = { requestId: string; body: string };
 
-export function InternalProjectChat({ read, send, disabled, synthetic = false }: {
+export function InternalProjectChat({ read, send, disabled, synthetic = false, external = false }: {
   read: () => Promise<InternalProjectChatMessage[]>;
   send: (requestId: string, body: string) => Promise<void>;
   disabled: boolean;
   synthetic?: boolean;
+  external?: boolean;
 }) {
   const [messages, setMessages] = useState<InternalProjectChatMessage[] | null>(null);
   const [draft, setDraft] = useState("");
@@ -55,6 +56,14 @@ export function InternalProjectChat({ read, send, disabled, synthetic = false }:
       setDraft("");
       setMessages(null);
       setStatus("Message sent. Refresh to see the latest conversation.");
+      if (external) {
+        try {
+          setMessages(await read());
+          setStatus("Message sent.");
+        } catch {
+          setMessages(null);
+        }
+      }
     } catch (error) {
       setMessages(null);
       const rejected = error instanceof TestSessionError && ["22023", "PT409"].includes(error.code);
@@ -67,11 +76,14 @@ export function InternalProjectChat({ read, send, disabled, synthetic = false }:
     }
   }
 
-  return <BriefAssistantPanel label="Studio project chat" title="Studio project chat"
-    description={synthetic ? "Visible to Studio Admin and Staff in this test workspace. Use synthetic messages here." : "Visible to Studio Admin and Staff."}>
+  const title = external ? "Project Chat" : "Studio project chat";
+  const description = external ? "Shared with the Studio and clients on this project."
+    : synthetic ? "Visible to Studio Admin and Staff in this test workspace. Use synthetic messages here."
+    : "Visible to Studio Admin and Staff.";
+  return <BriefAssistantPanel label={title} title={title} description={description}>
     <Button size="S" variant="secondary" disabled={blocked} onClick={() => void refresh()}>Refresh messages</Button>
     {!disabled && messages?.length === 0 ? <p className="paragraph-s">No messages yet.</p> : null}
-    {!disabled && messages?.length ? <ul aria-label="Recent Studio messages">
+    {!disabled && messages?.length ? <ul aria-label="Recent messages">
       {messages.map(message => <li key={message.id}>
         <p className="label-s-semibold">{message.author} · <time dateTime={message.createdAt}>
           {new Intl.DateTimeFormat("en-AU", { dateStyle: "medium", timeStyle: "short" }).format(new Date(message.createdAt))}

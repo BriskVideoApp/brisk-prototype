@@ -13,6 +13,16 @@ insert into brisk_private.studio_work_records values
   (:'studio','project','two','{"id":"two","name":"Other film","clientId":"client"}'),
   (:'studio','brief','one-brief','{"id":"one-brief","projectId":"one","clientId":"client","fields":{"description":{"value":"Shared description","privateNote":"internal-note"},"cost":{"value":"internal-cost"}}}');
 
+insert into brisk_private.studio_work_records(studio_id,kind,id,data)
+select :'studio','chat',id,jsonb_build_object('id',id,'projectId',projectId,'channel',channel,'senderSystem','Studio producer',
+  'senderRole','team','body',body,'createdAt','2026-11-29T01:00:00.000Z','deletedAt',deletedAt,'attachments',jsonb_build_array('private-file-metadata'))
+from (values
+  ('staff-external','one','external','Shared with the client',null),
+  ('staff-internal','one','internal','Internal Chat note',null),
+  ('staff-deleted','one','external','Deleted Chat note','2026-11-29T01:01:00.000Z'),
+  ('other-project','two','external','Another project note',null)
+) as seed(id,projectId,channel,body,deletedAt);
+
 create function pg_temp.act(actor uuid) returns text language sql as $$
   select set_config('request.jwt.claims',jsonb_build_object('sub',actor,'role','authenticated')::text,true)
 $$;
@@ -50,6 +60,21 @@ select brisk_test_api.accept_work_invitation(:'invitation');
 select pg_temp.check_true(jsonb_array_length(brisk_test_api.read_invited_work()->'projects')=1
   and brisk_test_api.read_invited_work()#>>'{projects,0,brief,description}'='Shared description'
   and brisk_test_api.read_invited_work()::text not like '%internal-%');
+select (brisk_test_api.read_invited_work()#>>'{projects,0,id}')::uuid chat_project,gen_random_uuid() chat_message \gset
+select pg_temp.check_true(jsonb_array_length(brisk_test_api.read_client_project_chat(:'chat_project'))=1
+  and brisk_test_api.read_client_project_chat(:'chat_project')#>>'{0,body}'='Shared with the client'
+  and not (brisk_test_api.read_client_project_chat(:'chat_project')->0 ? 'attachments'));
+select brisk_test_api.send_client_project_message(:'chat_project',:'chat_message','Client reply');
+select brisk_test_api.send_client_project_message(:'chat_project',:'chat_message','Client reply');
+select pg_temp.check_true(jsonb_array_length(brisk_test_api.read_client_project_chat(:'chat_project'))=2);
+select pg_temp.act(:'stranger');
+select pg_temp.check_true(brisk_test_api.read_client_project_chat(:'chat_project') is null);
+select pg_temp.denied(format('select brisk_test_api.send_client_project_message(%L,gen_random_uuid(),''Unrelated reply'')',:'chat_project'));
+select pg_temp.act(:'admin');
+select pg_temp.check_true(exists(select from jsonb_array_elements(brisk_test_api.studio_work_sync(:'studio')) r
+  where r->'data'->>'id'=:'chat_message' and r->'data'->>'body'='Client reply'
+    and r->'data'->>'senderId'=:'guest' and r->'data'->>'channel'='external'));
+select pg_temp.act(:'guest');
 select pg_temp.denied(format('select brisk_test_api.studio_work_sync(%L)',:'studio'));
 select pg_temp.denied(format('select brisk_test_api.invite_work_projects(%L,array[''one''],''stranger@invite.invalid'',''client_user'')',:'studio'));
 select pg_temp.act(:'owner');
@@ -80,5 +105,7 @@ select pg_temp.act(:'admin');
 select brisk_test_api.change_work_project_access(:'studio','client',array['one'],'client@invite.invalid',array[]::text[],'client_user');
 select pg_temp.act(:'guest');
 select pg_temp.check_true(jsonb_array_length(brisk_test_api.read_invited_work()->'projects')=0);
+select pg_temp.check_true(brisk_test_api.read_client_project_chat(:'chat_project') is null);
+select pg_temp.denied(format('select brisk_test_api.send_client_project_message(%L,gen_random_uuid(),''Revoked reply'')',:'chat_project'));
 select pg_temp.denied(format('select brisk_test_api.accept_work_invitation(%L)',:'invitation'));
 rollback;

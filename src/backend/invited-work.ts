@@ -1,4 +1,5 @@
-import type { TestSdkClient } from "./test-session";
+import { TestSessionError, type TestSdkClient } from "./test-session";
+import type { InternalProjectChatMessage } from "./studio-review-actions";
 import { withTestRequestDeadline } from "./test-request-deadline";
 
 export const projectRoleLabels = {
@@ -16,6 +17,7 @@ async function command(client: TestSdkClient, name: string, params: Record<strin
   const result = await withTestRequestDeadline(signal => client.schema("brisk_test_api")
     .rpc(name, params).retry(false).abortSignal(signal));
   if (result.error) {
+    if (result.error.code === "22023" || result.error.code === "PT409") throw new TestSessionError(result.error.code);
     if (result.error.code === "42501") throw new Error("This account doesn't have access to that invitation or project.");
     if (result.error.code === "23505") throw new Error("Check existing access. This person already has a membership or a different invitation.");
     throw new Error("Brisk couldn’t update project access. Please try again.");
@@ -44,4 +46,15 @@ export function inviteProjectTeammate(client: TestSdkClient, project: string, em
 }
 export function acceptWorkInvitation(client: TestSdkClient, invitation: string) {
   return command(client, "accept_work_invitation", { p_invitation: invitation });
+}
+
+
+export async function readClientProjectChat(client: TestSdkClient, project: string): Promise<InternalProjectChatMessage[]> {
+  const data = await command(client, "read_client_project_chat", { p_project: project });
+  if (!Array.isArray(data)) throw new Error("This conversation is unavailable.");
+  return data;
+}
+
+export async function sendClientProjectMessage(client: TestSdkClient, project: string, request: string, body: string) {
+  await command(client, "send_client_project_message", { p_project: project, p_request: request, p_body: body });
 }

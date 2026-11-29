@@ -284,7 +284,8 @@ docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_E
 echo "Shared Studio references acceptance passed"
 
 for file in supabase/migrations/202611290001_shared_studio_work.sql \
-  supabase/migrations/20261129091702_work_project_invitations.sql supabase/tests/work_invitations_test.sql; do
+  supabase/migrations/20261129091702_work_project_invitations.sql \
+  supabase/migrations/20261129094721_client_project_chat.sql supabase/tests/work_invitations_test.sql; do
   docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/$file"
 done
-echo "Studio and project invitation acceptance passed"
+echo "Studio invitations and Client Chat acceptance passed"
