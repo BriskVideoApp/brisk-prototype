@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 
 export async function POST(request: Request, context: { params: Promise<{ surface: string }> }) {
   const { surface } = await context.params;
-  if (surface !== "brief-draft" && surface !== "mcp" && surface !== "stage" && surface !== "brief-rewrite" && surface !== "draft-rewrite" && surface !== "reference-analysis") return new Response(null, { status: 404 });
+  if (surface !== "studio" && surface !== "brief-draft" && surface !== "mcp" && surface !== "stage" && surface !== "brief-rewrite" && surface !== "draft-rewrite" && surface !== "reference-analysis") return new Response(null, { status: 404 });
   return createAskBriskDraftApi(httpTestEnvironment(), {
     enabled: askBriskBriefDraftEnabled(),
     budgetId: process.env.BRISK_TEST_ASK_BRISK_BUDGET_ID ?? "",

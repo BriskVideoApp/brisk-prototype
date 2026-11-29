@@ -1,3 +1,4 @@
+import { studioModelContext, studioOutput, studioReads } from "./ask-brisk-studio";
 import { referenceAnalysisContext, parseReferenceFeatures } from "./reference-analysis";
 import { passageRewriteContext } from "./ask-brisk-rewrite";
 import { stageModelContext, stageReadRpcs, parseStageOutput } from "./ask-brisk-stage";
@@ -133,7 +134,8 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
   const requestProvider = options.fetcher ?? fetch;
   const model = options.model ?? "gpt-6.2-sol";
 
-  return async function handle(request: Request, surface: "brief-draft" | "mcp" | "stage" | "brief-rewrite" | "draft-rewrite" | "reference-analysis" = "brief-draft") {
+  return async function handle(request: Request, surface: "brief-draft" | "mcp" | "stage" | "brief-rewrite" | "draft-rewrite" | "reference-analysis" | "studio" = "brief-draft") {
+    const studio = surface === "studio";
     const analyse = surface === "reference-analysis";
     const mcp = surface === "mcp";
     const stage = surface === "stage";
@@ -153,12 +155,12 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
       if (!bearer) throw new HttpError(401, "AUTH_REQUIRED");
       const port = verifiedPort(config.url!, config.publishableKey!, bearer, command => analyse
         ? ["reference_analysis_budget", "read_session_access"].includes(command)
-        : budgetRpcs.includes(command) || (stage && stageReadRpcs.includes(command)));
+        : budgetRpcs.includes(command) || (stage && stageReadRpcs.includes(command)) || (studio && studioReads.includes(command)));
       return await withTestRequestDeadline(async deadline => {
         const signal = AbortSignal.any([deadline, request.signal]);
         const user = await port.getUser();
         if (!user) throw new HttpError(401, "AUTH_REQUIRED");
-        const input = await readTestJsonBody(request, (stage ? 256 : 128) * 1024);
+        const input = await readTestJsonBody(request, (stage || studio ? 256 : 128) * 1024);
         const rpcId = input.id;
         const rpc = (payload: object) => response({ jsonrpc: "2.0", id: rpcId ?? null, ...payload });
         if (mcp) {
@@ -175,12 +177,14 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
           }
         }
         try {
-          const maxOutput = analyse ? 1024 : stage || rewrite ? 2048 : maxBriefOutputTokens;
+          const maxOutput = analyse ? 1024 : studio || stage || rewrite ? 2048 : maxBriefOutputTokens;
           const revision = rewrite ? passageRewriteContext(input, model, surface === "draft-rewrite") : null;
           const analysis = analyse ? await referenceAnalysisContext(input, model, port, user.id, signal) : null;
-          const args = analysis || stage || rewrite ? null : parseBriefDraftRequest(mcp ? record(input.params)?.arguments : input);
-          if (!analysis && !stage && !revision && !args) throw new HttpError(422, "INVALID_NOTES");
+          const args = analysis || studio || stage || rewrite ? null : parseBriefDraftRequest(mcp ? record(input.params)?.arguments : input);
+          if (!analysis && !studio && !stage && !revision && !args) throw new HttpError(422, "INVALID_NOTES");
           signal.throwIfAborted();
+          const studioResult = studio ? await studioModelContext(input, model, port, user.id, signal) : null;
+          if (studioResult?.immediate) return response(studioResult.immediate);
           const budgetCall = (action: "read" | "reserve" | "settle", parameters: Record<string, unknown>) => analyse
             ? port.rpc("reference_analysis_budget", {...parameters, p_studio: input.studioId, p_action: action}, signal)
             : port.rpc({read: readBudgetRpc, reserve: reserveBudgetRpc, settle: settleBudgetRpc}[action], parameters, signal);
@@ -196,7 +200,7 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
           const serverKey = options.getServerKey();
           if (!/^[A-Za-z0-9_-]+$/.test(serverKey)) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
           const stageResult = stage ? await stageModelContext(input, model, port, user.id, signal) : null;
-          const context = analysis ?? revision ?? stageResult?.context ?? briefModelContext(args!, model);
+          const context = studioResult?.context ?? analysis ?? revision ?? stageResult?.context ?? briefModelContext(args!, model);
           const providerRequest = {
             method: "POST", redirect: "error", cache: "no-store", credentials: "omit", signal,
             headers: { Authorization: `Bearer ${serverKey}`, "Content-Type": "application/json" },
@@ -205,7 +209,7 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
             ...providerRequest, body: JSON.stringify(context),
           });
           if (!counted.ok || counted.redirected) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
-          const inputTokens = readInputCount(await readTestJsonBody(counted, 4096), stage || rewrite ? 16384 : maxBriefInputTokens);
+          const inputTokens = readInputCount(await readTestJsonBody(counted, 4096), studio || stage || rewrite ? 16384 : maxBriefInputTokens);
           if (!inputTokens) throw new HttpError(422, "INVALID_NOTES");
           signal.throwIfAborted();
           const requestArgs = { ...budgetArgs, p_request_id: crypto.randomUUID() };
@@ -240,6 +244,7 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
             return message?.type === "message" && Array.isArray(message.content) ? message.content : [];
           }).map(record).find(part => part?.type === "output_text")?.text;
           const parsed = typeof text === "string" ? record(JSON.parse(text)) : null;
+          if (studioResult?.labels) return response({ ...studioOutput(parsed, studioResult.labels), budget });
           if (analysis) return response({ features: parseReferenceFeatures(parsed), budget });
           if (rewrite) {
             const replacement = parsed?.replacement;

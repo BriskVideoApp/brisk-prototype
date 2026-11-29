@@ -5,6 +5,12 @@ import { useProjectReferenceSources } from "@/components/studio-references/useSt
 import { maxPlaybookCharacters } from "@/data/studio-ai-playbook";
 import { briefReferenceImageLimit } from "@/backend/ask-brisk-draft";
 import { selectProjectBrief } from "@/data/prototype-state";
+import { askStudio, wantsMail, type StudioSource } from "./studio-question";
+import { StudioVideoProposal } from "./StudioVideoProposal";
+import { prepareGmail, connectGmail, disconnectGmail, type GmailSession } from "./studio-gmail";
+import { useProjectTiming } from "@/components/project-timing/ProjectTimingContext";
+import { studioDay } from "@/data/today/studio-schedule";
+import { Fragment } from "react";
 import { AskBriskSendButton } from "./AskBriskSendButton";
 import { useConfirmation } from "../../../Brisk DS/src/app/components/ConfirmationDialog";
 
@@ -115,8 +121,9 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const { selectedRole } = usePrototypeRole();
   const { studioPreviewAccess, getOnboardedBearer } = usePrototypeState();
   const { studio } = useStudioSettings();
+  const {messages:timing, getDeliveryAgreement} = useProjectTiming();
   const {
-    assistantName, getStageExcerpt, model, insights: workloadInsights, markInsightsSeen, briefStates, setBriefState, getBriefHandler,
+    sessionKey, assistantName, getStageExcerpt, model, insights: workloadInsights, markInsightsSeen, briefStates, setBriefState, getBriefHandler,
     handoffToBrief, setAssistantView, dismissedInsightKeys,
     applyResponseDraft,
     closeAssistant,
@@ -176,7 +183,9 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     studioName: studio.details.name,
   }), [conversationContext.clientName, conversationContext.projectName, conversationContext.stage, scope, studio.details.name]);
   const contextProject = model.projects.find((project) => project.id === conversationContext.projectId);
-  const scopedProjects = scope === "everywhere" ? model.projects : scope === "workload" || !conversationContext.projectId ? model.workloadProjects : contextProject ? [contextProject] : [];
+  const studioAccess = studioPreviewAccess === "ready" && selectedRole === "Studio Staff";
+  const studioScope = studioAccess && (scope === "everywhere" || (!conversationContext.projectId && scope !== "workload" && pathname !== "/today"));
+  const scopedProjects = studioScope || scope === "everywhere" ? model.projects : scope === "workload" || !conversationContext.projectId ? model.workloadProjects : contextProject ? [contextProject] : [];
   const allScopedInsights = getAskInsights(scopedProjects, selectedRole === "Customer", model.priorities);
   const scopedInsights = allScopedInsights.filter((insight) => !dismissedInsightKeys.includes(`${insight.id}:${insight.fingerprint}`));
   const workloadSource: BriskAiSource = { id: "permitted-projects", label: "Project statuses", kind: "record", context: "automatic", required: true,
@@ -207,7 +216,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const briefProgress = sharedBrief?.progress;
   const isBriefReplyPending = Boolean(briefProgress);
   const lastBriefTurn = briefMessages.filter(message => !message.scope).at(-1);
-  const scopeLabel = scope === "everywhere" ? "All permitted projects" : scope === "workload" || !conversationContext.projectId
+  const scopeLabel = studioScope ? "Your Studio" : scope === "everywhere" ? "All permitted projects" : scope === "workload" || !conversationContext.projectId
     ? selectedRole === "Customer" ? "Your projects" : "Your workload" : contextProject
       ? `${contextProject.clientName} · ${contextProject.name} · ${conversationContext.stage === "edit" && contextProject.videoType === "animation" ? "Animation" : contextProject.assistantStages.find((stage) => stage.key === conversationContext.stage)?.label ?? "Project"}` : "Project unavailable";
   const insightSeenKeys = scopedInsights.slice(0, 6).map((insight) => `${insight.id}:${insight.fingerprint}`).join("\n");
@@ -234,14 +243,33 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const stage = conversationContext.stage;
   const isProductionStage = stage === "script" || stage === "storyboard" || stage === "shoot" || stage === "edit" || stage === "masters";
   const connectedStage = studioPreviewAccess === "ready" && scope === "current" && isProductionStage && Boolean(contextProject);
+  const connectedStudio = studioAccess && !connectedStage && !isSharedBrief;
+  const [mailSession,setMailSession] = useState<{key:string; session:GmailSession}|null>(null);
+  const emailContext=useRef<{key:string; sources:StudioSource[]}|null>(null);
+  const gmail = mailSession?.key===sessionKey ? mailSession.session : null;
+  const [mailError,setMailError]=useState("");
+  const [googleReady,setGoogleReady]=useState(false);
+  const [mailPending,setMailPending]=useState(false);
+  useEffect(()=>{
+    if (!connectedStudio || view==="closed" || !messages.some(m=>m.role==="assistant" && m.response.connectMail)) return;
+    let active=true;
+    prepareGmail().then(()=>{if(active)setGoogleReady(true);}).catch(()=>{if(active)setMailError("Google sign-in could not load.");});
+    return ()=>{active=false;};
+  },[connectedStudio,view,messages]);
+  useEffect(()=>()=>{ stageRequest.current?.abort(); emailContext.current=null; setMailSession(null); setMailError(""); },[sessionKey]);
   const pendingBriefSources = visibleManualSources.filter(source => source.selected && source.available
     && !briefMessages.some(message => message.attachments?.some(attachment => attachment.id === source.id)));
   const canSendBriefSources = isConnectedBrief && canEditBrief && pendingBriefSources.length > 0;
-  const submitPrompt = useCallback((requestedPrompt?: string, draft = false) => {
+  const [studioHandoff,setStudioHandoff]=useState<{key:string;prompt:string}|null>(null);
+  const submitPrompt = useCallback((requestedPrompt?: string, draft = false, connectedMail?:GmailSession) => {
     const prompt = (requestedPrompt ?? inputValue).trim();
     if (conversationContext.projectId && !contextProject) return;
     if ((!prompt && !draft && !canSendBriefSources) || isProcessing || isBriefReplyPending) return;
 
+    if (studioAccess && contextProject && scope==="current" && !draft &&
+      (wantsMail(prompt) || /\b(across (?:the |my |our )?(?:studio|projects)|whole studio|how many videos|(?:project|studio) chat|what (?:do we have|needs me) today)\b/i.test(prompt))) {
+      setScope("everywhere"); setStudioHandoff({key:sessionKey,prompt}); return;
+    }
     setAssistantView("panel");
     setShowBriefing(false);
     const briefHandler = isSharedBrief && contextProject ? getBriefHandler(contextProject.id) : null;
@@ -327,6 +355,33 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
       setChatHistory((history) => history.map((chat) => chat.id === chatId ? { ...chat, messages: [...chat.messages, assistantMessage] } : chat));
       setIsProcessing(false);
     };
+    if (connectedStudio) {
+      stageRequest.current?.abort();
+      const controller=new AbortController();
+      stageRequest.current=controller;
+      const run=async()=>{
+        const token=await getOnboardedBearer();
+        if(!token) throw new Error("Sign in to Brisk to ask about your Studio.");
+        const history=messages.slice(-6).map(m=>({role:m.role,text:(m.role==="user"?m.body:m.response.body).slice(0,1600)}));
+        const lastQuestion=history.filter(h=>h.role==="user").at(-1)?.text ?? "";
+        const mailKey=sessionKey+":"+chatId+":"+(connectedMail ?? gmail)?.account;
+        const previousMail=emailContext.current?.key===mailKey ? emailContext.current.sources : [];
+        const priorMail=(wantsMail(lastQuestion) || previousMail.length>0) && /\b(that|this|it|her|his|their|those|one|same|yes|from it)\b/i.test(prompt);
+        const personal = (scope==="workload" || pathname==="/today" || /\b(my (?:videos?|tasks?|schedule|workload)|assigned to me)\b/i.test(prompt)) && !/\b(studio|team|we)\b/i.test(prompt);
+        const response=await askStudio({state:model.state,projects: !conversationContext.projectId && /\b(we|our studio|our team)\b/i.test(prompt) ? model.projects : scopedProjects,
+          chatUserId:model.viewer?.chatUserId, studioWide:studioScope,
+          personal,person:model.viewer?.personId ?? undefined,day:studioDay(studio.details.timezone),prompt,history,
+          timing,delivery:p=>{
+            const value=getDeliveryAgreement(p).agreedDate || p.deadlineAt;
+            if(!value || /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+            const instant=new Date(value);
+            return Number.isFinite(instant.getTime()) ? studioDay(studio.details.timezone,instant) : "";
+          },token,signal:controller.signal,gmail:connectedMail ?? gmail,priorMail,previousMail,rememberMail:sources=>{if (!controller.signal.aborted) emailContext.current={key:mailKey,sources};}});
+        if(!controller.signal.aborted) finishReply(response);
+      };
+      void run().catch(e=>{if(!controller.signal.aborted) finishReply({title:"",body:e instanceof Error?e.message:"Brisk could not check these sources.",citations:[]});});
+      return;
+    }
     if (connectedStage && isProductionStage && contextProject) {
       stageRequest.current?.abort();
       const controller = new AbortController();
@@ -422,7 +477,12 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
           : getAskProjectResponse(prompt, scopedProjects, allScopedInsights, selectedRole === "Customer");
       finishReply(response);
     }, 720);
-  }, [activeChatId, conversationContext, inputValue, isProcessing, isBriefReplyPending, manualSources, messages, selectedApproach, selectedRole, selectedSources, scopedProjects, scopedInsights, contextProject, isSharedBrief, getBriefHandler, handoffToBrief, router, setAssistantView, canEditBrief, visibleManualSources, setBriefState, briefStates, briefMessages, allScopedInsights, scope, studioPreviewAccess, getOnboardedBearer, getStageExcerpt, model.state, playbook, standardInstructions, composerSources, referenceSources, pendingBriefSources, canSendBriefSources, connectedStage, isProductionStage, stage]);
+  }, [activeChatId, conversationContext, inputValue, isProcessing, isBriefReplyPending, manualSources, messages, selectedApproach, selectedRole, selectedSources, scopedProjects, scopedInsights, contextProject, isSharedBrief, getBriefHandler, handoffToBrief, router, setAssistantView, canEditBrief, visibleManualSources, setBriefState, briefStates, briefMessages, allScopedInsights, scope, studioPreviewAccess, getOnboardedBearer, getStageExcerpt, model.state, playbook, standardInstructions, composerSources, referenceSources, pendingBriefSources, canSendBriefSources, connectedStage, isProductionStage, stage, connectedStudio, gmail, timing, getDeliveryAgreement, studio.details.timezone, model.viewer, model.workloadProjects, studioAccess, studioScope, model.projects,sessionKey,setScope,pathname]);
+  useEffect(()=>{
+    if (!studioHandoff || scope!=="everywhere") return;
+    setStudioHandoff(null);
+    if(studioHandoff.key===sessionKey) submitPrompt(studioHandoff.prompt);
+  },[studioHandoff,scope,sessionKey,submitPrompt]);
 
   useEffect(() => {
     if (!openRequest || handledRequestIdRef.current === openRequest.id) return;
@@ -907,7 +967,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
             rows={2}
             value={inputValue}
             onChange={(event) => handlePromptChange(event.target.value)}
-            onKeyDown={(event) => handleComposerKeyDown(event, () => submitPrompt(), isConnectedBrief)}
+            onKeyDown={(event) => handleComposerKeyDown(event, () => submitPrompt(), isConnectedBrief || connectedStudio)}
           />
         </label>
         <div className="brisk-ai-composer-actions">
@@ -1123,7 +1183,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
                   <p className="paragraph-s">{message.body}</p>
                 </article>
               ) : (
-                <AssistantResponse
+                <Fragment key={message.id}><AssistantResponse
                   canApplyStageScript={canUseScriptDraft(message.response)}
                   canApplyVisuals={stage === "script" && Boolean(scriptVisuals(message.response).length) && canUseVisuals(message.response)}
                   key={message.id}
@@ -1140,12 +1200,22 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
                   onDraftChange={(draft) => updateMessage(message.id, (current) => ({ ...current, editableDraft: draft }))}
                   onAction={(action) => runResponseAction(message.id, action)}
                 />
+                  {connectedStudio && message.response.videoProposal && <StudioVideoProposal proposal={message.response.videoProposal}/>}
+                  {connectedStudio && message.response.connectMail && !gmail && <Button size="S" variant="secondary" disabled={mailPending || !googleReady}
+                    onClick={()=>{setMailPending(true);setMailError("");void connectGmail().then(session=>{
+                      setMailSession({key:sessionKey,session});
+                      const request=messages.slice(0,messages.indexOf(message)).reverse().find(m=>m.role==="user");
+                      if(request?.role==="user") submitPrompt(request.body,false,session);
+                    }).catch(e=>setMailError(e.message)).finally(()=>setMailPending(false));}}>Connect Gmail</Button>}
+                </Fragment>
               ))
             )}
             {isProcessing ? <ProcessingState assistantName={assistantName} /> : null}
             </> : null}
           </div>
-          {hasConversationContent && !isConnectedBrief && !connectedStage ? <p className="ask-brisk-demo-note label-xs">Prototype assistant · mock answers</p> : null}
+          {connectedStudio && gmail && <Button size="S" variant="ghost" onClick={()=>{disconnectGmail(gmail);emailContext.current=null;setMailSession(null);}}>Disconnect Gmail · {gmail.account}</Button>}
+          {connectedStudio && mailError && <p role="alert">{mailError}</p>}
+          {hasConversationContent && !connectedStudio && !isConnectedBrief && !connectedStage ? <p className="ask-brisk-demo-note label-xs">Prototype assistant · mock answers</p> : null}
           {composer}
         </aside>
       ) : null}

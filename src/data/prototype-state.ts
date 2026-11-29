@@ -82,6 +82,7 @@ export type PrototypeWorkspace = {
 
 export type ScopedClient = Client & { workspaceId: string; shadeFolderPreviewName?: string };
 export type ScopedProject = Project & {
+  intakeKey?:string;
   workspaceId: string;
   shadeFolderPreviewName?: string;
   briefStatus: PrototypeBriefStatus;
@@ -459,10 +460,13 @@ export function createProjectFromStudioTemplateState(
     fields?: BriefFields;
     configuration?: StudioBriefConfiguration;
     requestedId?: string;
+    intakeKey?:string;
     previewShadeFolders?: boolean;
   },
 ): { state: PrototypeState; project: ScopedProject } | null {
   const workspaceId = state.session.activeWorkspaceId;
+  const existing = input.intakeKey && state.projects.find(p=>p.workspaceId===workspaceId && p.intakeKey===input.intakeKey);
+  if(existing) return {state,project:existing};
   const client = selectScopedClient(state, workspaceId, input.clientId);
   const template = state.studioBriefTemplates.find((candidate) => candidate.workspaceId === workspaceId);
   if (!client || !template) return null;
@@ -473,6 +477,7 @@ export function createProjectFromStudioTemplateState(
   const now = "2026-09-02T09:00:00+10:00";
   const project: ScopedProject = {
     id: projectId,
+    ...(input.intakeKey ? {intakeKey:input.intakeKey} : {}),
     code,
     workspaceId,
     clientId: client.id,

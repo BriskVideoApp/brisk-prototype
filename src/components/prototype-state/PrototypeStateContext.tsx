@@ -53,6 +53,7 @@ import { studioPrototypeDraft } from "@/backend/studio-onboarding";
 import { shadeFolderPreviewEnabled } from "@/data/shade-folder-templates";
 
 type CreateProjectInput = {
+  intakeKey?:string;
   clientId: string;
   name: string;
   fields?: BriefFields;

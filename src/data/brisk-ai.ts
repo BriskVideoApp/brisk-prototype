@@ -89,6 +89,8 @@ export type StoryboardSketch = {
 };
 
 export type BriskAiResponse = {
+  connectMail?: boolean;
+  videoProposal?: import("@/components/ai/studio-question").VideoProposal;
   storyboardFrames?: StoryboardSketch[];
   scriptRowIds?: string[];
   visualVersionQuery?: string;

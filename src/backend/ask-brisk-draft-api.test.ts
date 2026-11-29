@@ -351,3 +351,43 @@ it("checks Studio membership and rejects remote images before spending on video 
   expect((await h.api(request({studioId, referenceImage: "https://example.test/image.jpg"}), "reference-analysis")).status).toBe(422);
   expect(h.fetcher).not.toHaveBeenCalled();
 });
+
+const studioQuestion = {
+  workspaceId:"c123b176-e32d-4897-916d-847a9e5cfca0", prompt:"What needs me today?",
+  history:[], hostedProjects:[], records:[{label:"To Do",text:"Two planned videos."}]
+};
+it("denies Studio questions before exposing any source to the model when the signed-in user is outside this Studio", async () => {
+  const h=harness();
+  h.rpc.mockImplementation(async command=>({data:command==="read_session_access"
+    ? {user_id:"studio-fixture",studio_memberships:[{studio_id:"other",access_level:"studio_admin"}]}
+    : {remaining_nano_usd:9e9},error:null}));
+  expect((await h.api(request(studioQuestion),"studio")).status).toBe(403);
+  expect(h.fetcher).not.toHaveBeenCalled();
+  expect(h.rpc.mock.calls.some(([command])=>command==="reserve_ask_brisk_budget")).toBe(false);
+});
+
+it("checks project access against the Studio before retrieving internal messages", async () => {
+  const h=harness();
+  const projectId="f9787a44-5678-4123-9876-123456789012";
+  h.rpc.mockImplementation(async command=>({data:command==="read_project_access"
+    ? {studio_id:"another studio",user_id:"studio-fixture",side:"studio",project_id:projectId}
+    : command==="read_session_access" ? {user_id:"studio-fixture",studio_memberships:[{studio_id:studioQuestion.workspaceId,access_level:"studio_staff"}]}
+    : {remaining_nano_usd:9e9},error:null}));
+  expect((await h.api(request({...studioQuestion,hostedProjects:[projectId]}),"studio")).status).toBe(403);
+  expect(h.rpc.mock.calls.some(([command])=>command==="read_internal_project_chat")).toBe(false);
+  expect(h.fetcher).not.toHaveBeenCalled();
+});
+
+it("answers the daily work count from the schedule without a model request or budget charge", async () => {
+  const h=harness();
+  h.rpc.mockResolvedValue({data:{user_id:"studio-fixture",studio_memberships:[
+    {studio_id:studioQuestion.workspaceId,access_level:"studio_staff"}]},error:null});
+  const response=await h.api(request({...studioQuestion,prompt:"How many videos do we have to do today?", records:[
+    {label:"To Do",text:JSON.stringify({date:"2026-11-29",distinctVideos:2})},
+    {label:"Videos",text:JSON.stringify({date:"2026-11-29",finalDeliveriesDue:1})}
+  ]}),"studio");
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({answer:expect.stringContaining("2 videos"),sourceLabels:["To Do","Videos"]});
+  expect(h.fetcher).not.toHaveBeenCalled();
+  expect(h.rpc.mock.calls.map(([name])=>name)).toEqual(["read_session_access"]);
+});

@@ -18,6 +18,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { activeVideoProjects } from "@/data/active-videos/mockData";
 import { formatHours, getAcceptedPerson, mockTeamPeople, snapToQuarter, stageLabels } from "@/data/active-videos/teamDefaults";
+import { studioDay, readStudioSchedule, saveStudioEntry, removeStudioEntry } from "@/data/today/studio-schedule";
+import { useStudioSettings } from "@/components/settings/StudioSettingsContext";
 import { todayCurrentUserId, todayReferenceDate, todayTimeEntries } from "@/data/today/mockData";
 import { readSharedTimeEntries, sharedTimeEntriesEventName, toTodayTimeEntry } from "@/data/timeEntries/sharedTimeEntries";
 import { usePrototypeRole } from "@/components/navigation/PrototypeRoleContext";
@@ -97,14 +99,19 @@ function StudioTodayPage() {
   const searchParams = useSearchParams();
   const previewState = searchParams.get("preview");
   const showOnboardingClientPrompt = searchParams.get("onboarding") === "add-client";
-  const effectivePreviewState = activeScenario?.state === "new" ? "empty" : previewState;
-  const { state } = usePrototypeState();
+
+  const { state, studioPreviewAccess } = usePrototypeState();
+  const connected = studioPreviewAccess === "ready";
+  const effectivePreviewState = !connected && activeScenario?.state === "new" ? "empty" : previewState;
+  const { studio } = useStudioSettings();
+  const day = connected ? studioDay(studio.details.timezone) : todayReferenceDate;
+  const workspaceId = state.session.activeWorkspaceId;
   const { getDeliveryAgreement } = useProjectTiming();
-  const scenarioProjects = useMemo(() => activeScenario?.state === "new" ? [] : activeVideoProjects.map((project) => {
+  const scenarioProjects = useMemo(() => (connected ? state.projects.filter(p => p.workspaceId === workspaceId) : activeScenario?.state === "new" ? [] : activeVideoProjects).map((project) => {
     const scoped = state.projects.find((entry) => entry.id === project.id && entry.workspaceId === state.session.activeWorkspaceId);
     const agreed = scoped ? getDeliveryAgreement(scoped).agreedDate : null;
     return agreed ? { ...project, deadlineAt: deliveryDateParts(agreed).date } : project;
-  }), [activeScenario?.state, getDeliveryAgreement, state.projects, state.session.activeWorkspaceId]);
+  }), [activeScenario?.state, connected, workspaceId, getDeliveryAgreement, state.projects, state.session.activeWorkspaceId]);
   const [weekOffset, setWeekOffset] = useState(0);
   const [viewerSelection, setViewerSelection] = useState("me");
   const viewedPersonId = viewerSelection === "me" ? currentPersonId : viewerSelection;
@@ -116,20 +123,22 @@ function StudioTodayPage() {
   useEffect(() => {
     const syncSharedEntries = () => {
       const sharedEntries = readSharedTimeEntries().map(toTodayTimeEntry);
-      setEntries(mergeTodayEntries(todayTimeEntries, sharedEntries));
+      setEntries(mergeTodayEntries(connected ? [] : todayTimeEntries, [...sharedEntries, ...(connected ? readStudioSchedule(workspaceId) : [])]));
     };
 
     syncSharedEntries();
+    window.addEventListener("brisk:studio-schedule", syncSharedEntries);
     window.addEventListener(sharedTimeEntriesEventName, syncSharedEntries);
     window.addEventListener("storage", syncSharedEntries);
 
     return () => {
+      window.removeEventListener("brisk:studio-schedule", syncSharedEntries);
       window.removeEventListener(sharedTimeEntriesEventName, syncSharedEntries);
       window.removeEventListener("storage", syncSharedEntries);
     };
-  }, []);
+  }, [connected, workspaceId]);
 
-  const weekDays = useMemo(() => getWeekDays(weekOffset), [weekOffset]);
+  const weekDays = useMemo(() => getWeekDays(weekOffset,day), [weekOffset,day]);
   const studioTeamMembers = useMemo(() => mockTeamPeople, []);
   const visibleEntries = useMemo(
     () => entries.filter((entry) => entry.personId === viewedPersonId),
@@ -151,6 +160,11 @@ function StudioTodayPage() {
   const editorEntry = editorState ? visibleEntries.find((entry) => entry.id === editorState.entryId) ?? null : null;
 
   const updateEntry = (entryId: string, updater: (entry: TodayTimeEntry) => TodayTimeEntry) => {
+    if (connected) {
+      const row = entries.find(e=>e.id===entryId);
+      if (row) saveStudioEntry(workspaceId, {...updater(row), updatedAt:new Date().toISOString()});
+      return;
+    }
     setEntries((currentEntries) =>
       currentEntries.map((entry) => (entry.id === entryId ? { ...updater(entry), updatedAt: new Date().toISOString() } : entry)),
     );
@@ -167,7 +181,7 @@ function StudioTodayPage() {
 
   const createEntry = (projectCard: TodayProjectCard, date: string) => {
     const nextEntry: TodayTimeEntry = {
-      id: `today-entry-new-${entryCounterRef.current}`,
+      id: connected ? crypto.randomUUID() : `today-entry-new-${entryCounterRef.current}`,
       projectId: projectCard.projectId,
       personId: projectCard.currentUserId,
       date,
@@ -178,6 +192,7 @@ function StudioTodayPage() {
       createdAt: new Date().toISOString(),
     };
 
+    if (connected) { saveStudioEntry(workspaceId, nextEntry); return; }
     entryCounterRef.current += 1;
     setEntries((currentEntries) => [...currentEntries, nextEntry]);
   };
@@ -202,7 +217,7 @@ function StudioTodayPage() {
   return (
     <main className="today-shell">
       <section className="today-main" aria-label="To Do workspace">
-        <TodayHeader
+        <TodayHeader day={day}
           weekDays={weekDays}
           weekTotals={weekTotals}
           onPreviousWeek={() => setWeekOffset((currentOffset) => currentOffset - 1)}
@@ -233,13 +248,13 @@ function StudioTodayPage() {
           </section>
         ) : (
           <div className="today-workspace">
-            <ProjectRail projectCards={projectCards} />
+            <ProjectRail day={day} projectCards={projectCards} />
             {effectivePreviewState === "no-results" || effectivePreviewState === "complete" ? (
               <section className="today-page-empty is-workspace">
                 <span className="today-page-empty-icon" aria-hidden="true"><DsIcon name={effectivePreviewState === "complete" ? "check-circle" : "clock-clockwise"} size={28} /></span>
                 <h2 className="headings-xs-bold">{effectivePreviewState === "complete" ? "You’re clear for today" : "Plan your day"}</h2>
                 <p className="paragraph-s">{effectivePreviewState === "complete" ? "Everything you planned for today is complete." : "Drag an active video here, or add a time entry to get started."}</p>
-                <Button size="S" variant="primary" className="today-page-empty-button" type="button" onClick={() => addPreviewEntry(effectivePreviewState === "complete" ? weekDays.find((day) => day.date > todayReferenceDate)?.date ?? todayReferenceDate : todayReferenceDate)}>{effectivePreviewState === "complete" ? "Plan tomorrow" : "Add time"}</Button>
+                <Button size="S" variant="primary" className="today-page-empty-button" type="button" onClick={() => addPreviewEntry(effectivePreviewState === "complete" ? weekDays.find((d) => d.date > day)?.date ?? day : day)}>{effectivePreviewState === "complete" ? "Plan tomorrow" : "Add time"}</Button>
               </section>
             ) : (
               <WeekGrid
@@ -267,6 +282,7 @@ function StudioTodayPage() {
             projectCards={projectCards}
             onClose={closeEditor}
             onDelete={() => {
+              if (connected) removeStudioEntry(workspaceId,editorEntry.id);
               setEntries((currentEntries) => currentEntries.filter((entry) => entry.id !== editorEntry.id));
               setEditorState(null);
             }}
@@ -282,6 +298,7 @@ function StudioTodayPage() {
 }
 
 function TodayHeader({
+  day,
   weekDays,
   weekTotals,
   onPreviousWeek,
@@ -293,6 +310,7 @@ function TodayHeader({
   onViewedPersonChange,
 }: {
   weekDays: WeekDay[];
+  day?: string;
   weekTotals: EntryTotals;
   onPreviousWeek: () => void;
   onNextWeek: () => void;
@@ -306,7 +324,7 @@ function TodayHeader({
   const lastDay = weekDays[weekDays.length - 1];
 
   return (
-    <WorkspacePageHeader title="To Do" supportingText={formatLongDate(todayReferenceDate)} actions={
+    <WorkspacePageHeader title="To Do" supportingText={formatLongDate(day ?? todayReferenceDate)} actions={
       <div className="today-header-actions">
         <div className="today-week-nav" aria-label="Week navigator">
           <button className="today-icon-button" type="button" aria-label="Previous week" onClick={onPreviousWeek}>
@@ -331,7 +349,7 @@ function TodayHeader({
   );
 }
 
-function ProjectRail({ projectCards }: { projectCards: TodayProjectCard[] }) {
+function ProjectRail({ projectCards,day }: { day:string; projectCards: TodayProjectCard[] }) {
   return (
     <aside className="today-stage-rail" aria-label="To do projects">
       <header className="today-stage-rail-header">
@@ -343,14 +361,14 @@ function ProjectRail({ projectCards }: { projectCards: TodayProjectCard[] }) {
       </header>
       <div className="today-project-list">
         {projectCards.map((projectCard) => (
-          <ProjectCard key={projectCard.id} projectCard={projectCard} />
+          <ProjectCard day={day} key={projectCard.id} projectCard={projectCard} />
         ))}
       </div>
     </aside>
   );
 }
 
-function ProjectCard({ projectCard }: { projectCard: TodayProjectCard }) {
+function ProjectCard({ projectCard,day }: {day:string; projectCard: TodayProjectCard }) {
   const handleDragStart = (event: ReactDragEvent<HTMLDivElement>) => {
     event.dataTransfer.effectAllowed = "copy";
     event.dataTransfer.setData("text/plain", `project-card:${projectCard.id}`);
@@ -368,7 +386,7 @@ function ProjectCard({ projectCard }: { projectCard: TodayProjectCard }) {
         {projectCard.isCritical ? <DsIcon name="fire-simple" size={15} /> : null}
       </div>
       <div className="today-project-card-meta label-xs-semibold">
-        <span>{formatDeadlineDistance(projectCard.deadlineAt)}</span>
+        <span>{formatDeadlineDistance(projectCard.deadlineAt,day)}</span>
         <span>{formatWholeHours(projectCard.loggedHours)} / {formatWholeHours(projectCard.assignedHours)}</span>
       </div>
     </div>
@@ -936,8 +954,8 @@ function sortTodayEntries(firstEntry: TodayTimeEntry, secondEntry: TodayTimeEntr
   return firstEntry.createdAt.localeCompare(secondEntry.createdAt);
 }
 
-function getWeekDays(weekOffset: number): WeekDay[] {
-  const referenceDate = parseDateKey(todayReferenceDate);
+function getWeekDays(weekOffset: number, day:string): WeekDay[] {
+  const referenceDate = parseDateKey(day);
   const monday = getMonday(referenceDate);
   monday.setDate(monday.getDate() + weekOffset * 7);
 
@@ -950,7 +968,7 @@ function getWeekDays(weekOffset: number): WeekDay[] {
       date: dateKey,
       dayLabel: new Intl.DateTimeFormat("en-AU", { weekday: "short" }).format(date),
       dateLabel: new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short" }).format(date),
-      isToday: dateKey === todayReferenceDate,
+      isToday: dateKey === day,
     };
   });
 }
@@ -991,9 +1009,10 @@ function formatWholeHours(hours: number) {
   return `${Math.round(hours)}h`;
 }
 
-function formatDeadlineDistance(deadlineAt: string) {
+function formatDeadlineDistance(deadlineAt: string,day:string) {
+  if (!deadlineAt) return "No delivery date";
   const deadline = parseDateKey(deadlineAt);
-  const today = parseDateKey(todayReferenceDate);
+  const today = parseDateKey(day);
   const daysLeft = getWorkingDayDistance(today, deadline);
 
   if (daysLeft < 0) {
