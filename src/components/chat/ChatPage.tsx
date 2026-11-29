@@ -58,7 +58,8 @@ import {
   recentCalls,
 } from "@/data/chat";
 import { appendMessageOnce, resolveOutboundSource } from "@/components/chat/chat-utils";
-import { isStoredChatState, mergeChatState, storedProjectChatMessageEvent, type StoredChatState } from "@/components/chat/chat-persistence";
+import { workFor, workChatEvent } from "@/data/studio-work";
+import { privateChatKey, withSharedProjectMessages, syncProjectMessage, isStoredChatState, mergeChatState, storedProjectChatMessageEvent, type StoredChatState } from "@/components/chat/chat-persistence";
 import { usePrototypeScenario } from "@/components/prototype-scenarios/PrototypeScenarioContext";
 import { useProjectTiming } from "@/components/project-timing/ProjectTimingContext";
 
@@ -75,7 +76,8 @@ export function ChatPage({ initialProjectId, initialMessageId, embedded = false,
   const viewer = usePrototypeViewer();
   const { state: prototypeState, hasHydrated: hasHydratedPrototypeState } = usePrototypeState();
   const chatUsers = useMemo(() => getChatUsers(prototypeState), [prototypeState]);
-  const chatStorageKey = `brisk-chat-v1:${prototypeState.session.activeWorkspaceId}`;
+  const work = workFor(prototypeState.session.activeWorkspaceId);
+  const chatStorageKey = privateChatKey(prototypeState.session.activeWorkspaceId, work ? prototypeState.session.activeUserId : undefined);
   const { studio } = useStudioSettings();
   const { activeScenario } = usePrototypeScenario();
   const searchParams = useSearchParams();
@@ -158,8 +160,18 @@ export function ChatPage({ initialProjectId, initialMessageId, embedded = false,
       dmConversations: directConversations,
       groupConversations: initialGroupConversations,
     };
+    const refresh = () => {
+      const saved = savedChatRef.current;
+      if (!work?.ready || !saved) return;
+      const messages = withSharedProjectMessages(work, saved.messages);
+      savedChatRef.current = { ...saved, messages };
+      setMessages(messages);
+    };
+    refresh();
+    window.addEventListener(workChatEvent,refresh);
     setLoadedChatKey(chatStorageKey);
-  }, [chatStorageKey]);
+    return () => window.removeEventListener(workChatEvent,refresh);
+  }, [chatStorageKey,work]);
 
   useEffect(() => {
     if (!hasHydratedPrototypeState || loadedChatKey !== chatStorageKey) return;
@@ -184,8 +196,18 @@ export function ChatPage({ initialProjectId, initialMessageId, embedded = false,
       const stored = window.localStorage.getItem(chatStorageKey);
       const parsed: unknown = stored ? JSON.parse(stored) : null;
       const latest = isStoredChatState(parsed) ? parsed : base;
-      const merged = mergeChatState(base, current, latest);
-      window.localStorage.setItem(chatStorageKey, JSON.stringify(merged));
+      const local = mergeChatState(base, current, latest);
+      if (work) {
+        const previous = new Map(base.messages.map(m => [m.id,m]));
+        const privateThreads = new Set([...current.dmConversations,...current.groupConversations].map(c => c.id));
+        for (const message of current.messages) {
+          if (!privateThreads.has(message.projectId) && work.hasProject(message.projectId) && previous.get(message.id) !== message)
+            syncProjectMessage(work,message);
+        }
+      }
+      const merged = work ? {...local, messages:withSharedProjectMessages(work,current.messages)} : local;
+      const browserCopy = work ? {...merged,messages:merged.messages.filter(m => !work.hasProject(m.projectId))} : merged;
+      window.localStorage.setItem(chatStorageKey, JSON.stringify(browserCopy));
       savedChatRef.current = merged;
       if (JSON.stringify(current) !== JSON.stringify(merged)) {
         setProjects(merged.projects);
@@ -196,7 +218,7 @@ export function ChatPage({ initialProjectId, initialMessageId, embedded = false,
     } catch {
       setToast("This browser could not save Chat changes.");
     }
-  }, [chatStorageKey, dmConversations, groupConversationList, isEmptyPreview, loadedChatKey, storedMessages, projects]);
+  }, [chatStorageKey, dmConversations, groupConversationList, isEmptyPreview, loadedChatKey, storedMessages, projects, work]);
 
   const effectiveCurrentUserId = viewer?.chatUserId ?? chatWorkspace.currentUserId;
   const isCustomer = selectedRole === "Customer";
@@ -893,12 +915,12 @@ export function ChatPage({ initialProjectId, initialMessageId, embedded = false,
     });
     const createdAt = new Date().toISOString();
     const newMessage: ChatMessage = {
-      id: `message-${Date.now()}`,
+      id: work ? crypto.randomUUID() : `message-${Date.now()}`,
       projectId: activeProjectChat.id,
       channel: activeChannel,
       threadId,
       senderId: effectiveCurrentUserId,
-      senderSystem: null,
+      senderSystem: work ? viewer?.name ?? null : null,
       senderRole: isCustomer ? "client" : "team",
       body: submission.body,
       attachments: [...submission.attachments, ...automaticLoomAttachments],

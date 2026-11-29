@@ -33,7 +33,7 @@ export function createTestClient(config: { enabled?: string; url?: string; publi
 
 type Reply = { data: unknown; error: { code?: string; revalidate?: boolean } | null };
 export type TestSessionPort = {
-  getUser(): Promise<{ id: string } | null>;
+  getUser(): Promise<{ id: string; email?: string } | null>;
   rpc(command: string, parameters: Readonly<Record<string, unknown>>, signal?: AbortSignal): PromiseLike<Reply>;
   onIdentityChange(callback: (id: string | null, event?: string) => void): () => void;
 };
@@ -50,7 +50,7 @@ export function supabaseSessionPort(client: TestSdkClient): TestSessionPort {
           || ["bad_jwt", "session_not_found", "user_not_found", "refresh_token_not_found", "refresh_token_already_used"].includes(error.code ?? "")) return null;
         throw new TestSessionError("ACCESS_UNVERIFIED");
       }
-      return data.user ? { id: data.user.id } : null;
+      return data.user ? { id: data.user.id, ...(data.user.email_confirmed_at ? { email: data.user.email } : {}) } : null;
     },
     rpc(command, parameters, signal) {
       const call = client.schema("brisk_test_api").rpc(command, parameters);

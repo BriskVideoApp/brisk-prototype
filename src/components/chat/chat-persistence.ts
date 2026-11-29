@@ -1,3 +1,4 @@
+import { workFor, workChatEvent, type StudioWork } from "@/data/studio-work";
 import type { ChatMessage, ChatProject, ConversationPreview } from "@/components/chat/types";
 import {
   chatMessages,
@@ -15,6 +16,9 @@ export type StoredChatState = {
   groupConversations: ConversationPreview[];
 };
 
+export const privateChatKey = (studio: string, userId?: string) =>
+  `brisk-chat-v1:${studio}${userId ? ":" + userId : ""}`;
+
 export const storedProjectChatMessageEvent = "brisk:stored-project-chat-message";
 
 export function isStoredChatState(value: unknown): value is StoredChatState {
@@ -24,7 +28,25 @@ export function isStoredChatState(value: unknown): value is StoredChatState {
     && Array.isArray(chat.dmConversations) && Array.isArray(chat.groupConversations);
 }
 
+export function syncProjectMessage(work: StudioWork, message: ChatMessage) {
+  if (!work.hasProject(message.projectId)) return;
+  const { readBy: _readBy, ...shared } = message;
+  work.set("chat", message.id, shared);
+}
+
+export function withSharedProjectMessages(work: StudioWork, messages: ChatMessage[]) {
+  const privateRows = messages.filter(m => !work.hasProject(m.projectId));
+  const receipts = new Map(messages.map(m => [m.id, m.readBy]));
+  return [...privateRows, ...work.rows("chat").map(m => ({ ...m, readBy: receipts.get(m.id) ?? [] }))];
+}
+
 export function appendStoredProjectChatMessage(workspaceId: string, message: ChatMessage) {
+  const shared = workFor(workspaceId);
+  if (shared?.hasProject(message.projectId)) {
+    syncProjectMessage(shared,message);
+    window.dispatchEvent(new Event(workChatEvent));
+    return true;
+  }
   const storageKey = `brisk-chat-v1:${workspaceId}`;
   const fixtureState: StoredChatState = {
     projects: [...chatProjects],

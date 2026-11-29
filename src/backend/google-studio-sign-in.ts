@@ -1,6 +1,6 @@
 import { testConnectionReady, testStudioId, type TestConnectionConfig } from "./connected-test-workflow";
 import type { FirstStudio } from "./first-studio";
-import { requestFirstStudio, requestStudioOnboarding, requestStudioOwnerName, StudioOnboardingAccessDenied } from "./first-studio-client";
+import { requestMemberWorkSetup, requestFirstStudio, requestStudioOnboarding, requestStudioOwnerName, StudioOnboardingAccessDenied } from "./first-studio-client";
 import type { StudioOnboardingState } from "./studio-onboarding";
 import { withTestRequestDeadline } from "./test-request-deadline";
 import { createTestClient, type TestSdkClient } from "./test-session";
@@ -15,6 +15,7 @@ type StudioEntryOptions = { signupEnabled?: boolean; ownerNameEnabled?: boolean;
 
 export type StudioSignInDestination = "workspace" | "setup" | "references" | "unavailable" | {
   firstStudio: FirstStudio | null;
+  memberEntry?: boolean;
   needsOwnerName: boolean;
   setup: StudioOnboardingState | null;
 } | null;
@@ -148,7 +149,11 @@ async function openStudioSignIn(client: TestSdkClient, userId: string, {
   }
 
   const access = await verifyStudioSignIn(client, userId);
-  if (access === "references") return fullFlowEnabled ? access : "unavailable";
+  if (access === "references") {
+    if (!fullFlowEnabled) return "unavailable";
+    const member = await requestMemberWorkSetup(client);
+    return member ? {firstStudio:member.studio, setup:member, needsOwnerName:false, memberEntry:true} : access;
+  }
   if (!signupEnabled || access === "workspace") return access;
   if (setupDenied) throw setupDenied;
   const firstStudio = fullFlowEnabled ? setup?.studio ?? null : await requestFirstStudio(client);

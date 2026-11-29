@@ -107,7 +107,7 @@ export function GoogleStudioOnboard({ config, signupEnabled = false, ownerNameEn
         router.replace("/settings/studio/video-references");
         return;
       }
-      if (result && typeof result === "object" && result.setup?.finished) setSelectedAccessLevel("studio-admin");
+      if (result && typeof result === "object" && result.setup?.finished) setSelectedAccessLevel(result.memberEntry ? "studio-staff" : "studio-admin");
       setDestination(result);
     }, () => {
       if (!mounted) return;

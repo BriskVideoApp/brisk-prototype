@@ -1,5 +1,5 @@
 import { parseFirstStudio } from "./first-studio";
-import { studioOnboardingFinish, studioOnboardingSave, type StudioOnboardingState } from "./studio-onboarding";
+import { parseStudioOnboardingState, studioOnboardingFinish, studioOnboardingSave, type StudioOnboardingState } from "./studio-onboarding";
 import type { TestSdkClient } from "./test-session";
 import { withTestRequestDeadline } from "./test-request-deadline";
 
@@ -57,4 +57,11 @@ export async function requestStudioOnboarding(client: TestSdkClient, update?: {
     throw new Error("Studio setup could not be confirmed. Try again.");
   }
   return data as StudioOnboardingState;
+}
+
+export async function requestMemberWorkSetup(client: TestSdkClient) {
+  const result = await withTestRequestDeadline(signal => client.schema("brisk_test_api")
+    .rpc("read_member_studio_work_setup", {}).retry(false).abortSignal(signal));
+  if (result.error) throw new Error("The shared Studio could not be opened. Try again.");
+  return result.data ? parseStudioOnboardingState(result.data) : null;
 }

@@ -102,7 +102,7 @@ export function createScopedBearerSessionPort(url: string, publishableKey: strin
           || ["bad_jwt", "session_not_found", "user_not_found", "refresh_token_not_found", "refresh_token_already_used"].includes(error.code ?? "")) return null;
         throw new TestSessionError("ACCESS_UNVERIFIED");
       }
-      return data.user ? { id: data.user.id } : null;
+      return data.user ? { id: data.user.id, ...(data.user.email_confirmed_at ? { email: data.user.email } : {}) } : null;
     },
     rpc(command, parameters, signal) {
       if (!permittedRpc(command)) throw new TestSessionError("42501");

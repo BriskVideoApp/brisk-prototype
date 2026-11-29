@@ -1,4 +1,5 @@
 "use client";
+import { workFor } from "@/data/studio-work";
 import { useState } from "react";
 import Link from "next/link";
 import { Button } from "../../../Brisk DS/src/app/components/Button";
@@ -12,6 +13,7 @@ export function StudioVideoProposal({ proposal }: { proposal: VideoProposal }) {
   const [projectId, setProjectId] = useState("");
   const [saving, setSaving] = useState(false);
   async function save() {
+    setError("");
     setSaving(true);
     try {
       const template = state.studioBriefTemplates.find((t) => t.workspaceId === state.session.activeWorkspaceId);
@@ -27,6 +29,7 @@ export function StudioVideoProposal({ proposal }: { proposal: VideoProposal }) {
       }
       const p = createProject({ clientId: proposal.clientId, name: proposal.title, fields, intakeKey });
       if (!p) throw new Error("Brisk could not create this video for the selected client.");
+      await workFor(state.session.activeWorkspaceId)?.sync();
       setProjectId(p.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Please try again.");

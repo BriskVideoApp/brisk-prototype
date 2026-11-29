@@ -53,7 +53,7 @@ export function usePrototypeViewer(): PrototypeViewer | null {
     if (selectedRole === "Studio Staff") {
       const user = state.users.find((candidate) => candidate.id === state.session.activeUserId && candidate.role === "Studio Staff")
         ?? state.users.find((candidate) => candidate.role === "Studio Staff" && candidate.workspaceId === workspaceId);
-      return user ? { role: selectedRole, id: user.id, name: user.name, email: user.email, workspaceId, clientId: null, personId: "te", chatUserId: user.id } : null;
+      return user ? { role: selectedRole, id: user.id, name: user.name, email: user.email, workspaceId, clientId: null, personId: /^[0-9a-f-]{36}$/i.test(user.id) ? user.id : "te", chatUserId: user.id } : null;
     }
     if (selectedRole === "Studio Freelancer") {
       const freelancer = getPrototypeFreelancerViewer(workspaceId,

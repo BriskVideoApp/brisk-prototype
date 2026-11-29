@@ -1,10 +1,11 @@
 import { getChatUsers } from "@/data/chat-access";
-import { isStoredChatState } from "@/components/chat/chat-persistence";
+import { workFor } from "@/data/studio-work";
+import { privateChatKey, withSharedProjectMessages, isStoredChatState } from "@/components/chat/chat-persistence";
 import type { ChatMessage } from "@/components/chat/types";
 import type { PrototypeState } from "@/data/prototype-state";
 import type { AskProject } from "@/data/ask-brisk";
 import { readStudioSchedule } from "@/data/today/studio-schedule";
-import { searchGmail, type GmailSession } from "./studio-gmail";
+import type { GmailSession } from "./studio-gmail";
 import type { BriskAiResponse } from "@/data/brisk-ai";
 
 export type StudioSource = { label: string; text: string; href: string; threadId?: string };
@@ -40,6 +41,8 @@ export const wantsMail = (text: string) => /\b(?:gmail|e-?mails?|inbox|mailbox)\
 export async function askStudio(input: StudioInput): Promise<BriskAiResponse> {
   const { state, projects, day, prompt, signal, history } = input;
   const workspaceId = state.session.activeWorkspaceId;
+  const shared = workFor(workspaceId);
+  if (shared && !shared.ready) throw new Error("Shared Studio work is still loading.");
   const clients = state.clients.filter((c) => c.workspaceId === workspaceId);
   const ids = new Map(projects.map((p) => [p.id, p.name]));
   const work = readStudioSchedule(workspaceId).filter(
@@ -58,7 +61,7 @@ export async function askStudio(input: StudioInput): Promise<BriskAiResponse> {
       label: "To Do",
       text: JSON.stringify({
         date: day,
-        coverage: "Planned work saved in this preview browser",
+        coverage: "Planned work in the shared Studio schedule",
         distinctVideos: new Set(work.map((e) => e.projectId)).size,
         videos: planned.slice(0, 35),
         plannedEntries: work.length,
@@ -109,7 +112,7 @@ export async function askStudio(input: StudioInput): Promise<BriskAiResponse> {
         stages: p.assistantStages.map((s) => [s.label, s.status.state, s.status.assignedTo]),
       }),
     });
-  const raw = localStorage.getItem("brisk-chat-v1:" + workspaceId);
+  const raw = localStorage.getItem(privateChatKey(workspaceId, shared ? state.session.activeUserId : undefined));
   const chat = raw ? JSON.parse(raw) : null;
   if (raw && !isStoredChatState(chat)) throw new Error("Brisk could not read this workspace’s saved Chat.");
   const conversations = new Map(ids);
@@ -120,7 +123,8 @@ export async function askStudio(input: StudioInput): Promise<BriskAiResponse> {
     }
   }
   const messages = new Map<string, ChatMessage>();
-  for (const m of [...input.timing, ...(chat?.messages ?? [])]) messages.set(m.id, m);
+  const chatMessages = shared ? withSharedProjectMessages(shared,chat?.messages ?? []) : chat?.messages ?? [];
+  for (const m of [...input.timing, ...chatMessages]) messages.set(m.id, m);
   const authors = new Map(getChatUsers(state).map((u) => [u.id, u.name]));
   const visible = [...messages.values()].filter((m) => conversations.has(m.projectId) && !m.deletedAt && m.body);
   const rank = (m: ChatMessage) =>
@@ -179,7 +183,7 @@ export async function askStudio(input: StudioInput): Promise<BriskAiResponse> {
   if (
     !reuseMail &&
     result.gmailQuery &&
-    (wantsMail(prompt) || input.priorMail) &&
+    (wantsMail(prompt) || (input.priorMail && /\b(search again|another thread|find another|check again)\b/i.test(prompt))) &&
     !/\b(?:without|skip|exclude|ignore|don.t (?:use|search|read))\s+(?:my |the )?(?:gmail|inbox|emails?)/i.test(
       prompt,
     )
@@ -191,7 +195,14 @@ export async function askStudio(input: StudioInput): Promise<BriskAiResponse> {
         citations: [],
         connectMail: true,
       };
-    const found = await searchGmail(input.gmail, String(result.gmailQuery).slice(0, 300), signal);
+    const mailResponse = await fetch("/api/test/ask-brisk/studio", {
+      method: "POST", mode: "same-origin", cache: "no-store", redirect: "error", signal,
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + input.token },
+      body: JSON.stringify({ action: "searchGmail", workspaceId, googleToken: input.gmail.token, query: result.gmailQuery }),
+    });
+    if (!mailResponse.ok) throw new Error(mailResponse.status === 403
+      ? "Sign in to Brisk and Gmail with your pilot account." : "Brisk could not read Gmail. Reconnect and try again.");
+    const { messages: found }: { messages: StudioSource[] } = await mailResponse.json();
     input.rememberMail(found);
     sources.push(
       {

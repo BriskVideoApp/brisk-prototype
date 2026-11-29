@@ -5,6 +5,25 @@ import type { TestSessionPort } from "./test-session";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const studioReads = ["read_session_access", "read_project_access", "read_internal_project_chat"];
 
+export async function studioReader(port: TestSessionPort, actor: string, workspaceId: unknown, signal: AbortSignal) {
+  const read = async (command: string, args: Record<string, unknown>) => {
+    const result = await port.rpc(command, args, signal);
+    if (result.error) throw new HttpError(result.error.code === "42501" ? 403 : 503, "STUDIO_SOURCE_UNAVAILABLE");
+    return record(result.data);
+  };
+  const access = await read("read_session_access", {});
+  if (
+    access?.user_id !== actor ||
+    !Array.isArray(access.studio_memberships) ||
+    !access.studio_memberships.some((raw) => {
+      const m = record(raw);
+      return m && m.studio_id === workspaceId && ["studio_admin", "studio_staff"].includes(String(m.access_level));
+    })
+  )
+    throw new HttpError(403, "ACCESS_DENIED");
+  return read;
+}
+
 export async function studioModelContext(
   input: Record<string, unknown>,
   model: string,
@@ -29,22 +48,7 @@ export async function studioModelContext(
   ) {
     throw new HttpError(422, "INVALID_CONTEXT");
   }
-  const read = async (command: string, args: Record<string, unknown>) => {
-    const result = await port.rpc(command, args, signal);
-    if (result.error) throw new HttpError(result.error.code === "42501" ? 403 : 503, "STUDIO_SOURCE_UNAVAILABLE");
-    return record(result.data);
-  };
-  const access = await read("read_session_access", {});
-  if (
-    access?.user_id !== actor ||
-    !Array.isArray(access.studio_memberships) ||
-    !access.studio_memberships.some((raw) => {
-      const m = record(raw);
-      return m?.studio_id === workspaceId && ["studio_admin", "studio_staff"].includes(String(m.access_level));
-    })
-  )
-    throw new HttpError(403, "ACCESS_DENIED");
-
+  const read = await studioReader(port, actor, workspaceId, signal);
   const sources = records.map((raw) => {
     const r = record(raw);
     if (
@@ -106,7 +110,7 @@ export async function studioModelContext(
             : `${due} final deliveries are due today.`;
       return {
         immediate: {
-          answer: planned + " in this browser’s To Do schedule. " + delivery,
+          answer: planned + " in the Studio’s To Do schedule. " + delivery,
           sourceLabels: ["To Do", "Videos"],
           gmailQuery: "",
           proposal: null,

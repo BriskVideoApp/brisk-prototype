@@ -1,4 +1,5 @@
-import { studioModelContext, studioOutput, studioReads } from "./ask-brisk-studio";
+import { pilotMailbox, readPilotMailbox } from "./pilot-mailbox";
+import { studioReader, studioModelContext, studioOutput, studioReads } from "./ask-brisk-studio";
 import { referenceAnalysisContext, parseReferenceFeatures } from "./reference-analysis";
 import { passageRewriteContext } from "./ask-brisk-rewrite";
 import { stageModelContext, stageReadRpcs, parseStageOutput } from "./ask-brisk-stage";
@@ -161,6 +162,17 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
         const user = await port.getUser();
         if (!user) throw new HttpError(401, "AUTH_REQUIRED");
         const input = await readTestJsonBody(request, (stage || studio ? 256 : 128) * 1024);
+        const pilot = user.email?.toLowerCase() === pilotMailbox;
+        if (studio && input.action === "searchGmail") {
+          if (!pilot) throw new HttpError(403, "ACCESS_DENIED");
+          await studioReader(port, user.id, input.workspaceId, signal);
+          if (typeof input.googleToken !== "string" || !/^[a-zA-Z0-9._~+-]{1,8192}$/.test(input.googleToken)
+            || typeof input.query !== "string" || !input.query.trim() || input.query.length > 300) throw new HttpError(422, "INVALID_CONTEXT");
+          return response({ messages: await readPilotMailbox(input.googleToken, input.query, signal) });
+        }
+        if (studio && !pilot && Array.isArray(input.records) && input.records.some(r => /^Gmail(?: ·| search)/.test(String(record(r)?.label)))) {
+          throw new HttpError(403, "ACCESS_DENIED");
+        }
         const rpcId = input.id;
         const rpc = (payload: object) => response({ jsonrpc: "2.0", id: rpcId ?? null, ...payload });
         if (mcp) {
@@ -244,7 +256,11 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
             return message?.type === "message" && Array.isArray(message.content) ? message.content : [];
           }).map(record).find(part => part?.type === "output_text")?.text;
           const parsed = typeof text === "string" ? record(JSON.parse(text)) : null;
-          if (studioResult?.labels) return response({ ...studioOutput(parsed, studioResult.labels), budget });
+          if (studioResult?.labels) {
+            const output = studioOutput(parsed, studioResult.labels);
+            if (!pilot && output.gmailQuery) return response({ ...output, gmailQuery: "", proposal: null, answer: "Gmail search is currently available only to the Studio pilot account.", budget });
+            return response({ ...output, proposal: pilot ? output.proposal : null, budget });
+          }
           if (analysis) return response({ features: parseReferenceFeatures(parsed), budget });
           if (rewrite) {
             const replacement = parsed?.replacement;

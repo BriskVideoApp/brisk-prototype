@@ -139,7 +139,7 @@ it.each([
   { stage: "new", expected: "name", paths: ["/auth/v1/token", "/api/test/studio-onboarding/flow",
     "/auth/v1/user", "/rest/v1/rpc/read_session_access", "/api/test/studio-onboarding/owner-name"] },
   { stage: "teammate", expected: "references", paths: ["/auth/v1/token", "/api/test/studio-onboarding/flow",
-    "/auth/v1/user", "/rest/v1/rpc/read_session_access"] },
+    "/auth/v1/user", "/rest/v1/rpc/read_session_access", "/rest/v1/rpc/read_member_studio_work_setup"] },
   { stage: "legacy", expected: "workspace", paths: ["/auth/v1/token", "/api/test/studio-onboarding/flow",
     "/auth/v1/user", "/rest/v1/rpc/read_session_access"] },
 ])("opens the $stage Studio sign-in destination with the required access checks", async ({ stage, expected, paths }) => {
@@ -159,6 +159,8 @@ it.each([
       case "/rest/v1/rpc/read_session_access":
         return Response.json({ user_id: user.id, client_memberships: [],
           studio_memberships: stage === "teammate" ? [{ studio_id: "90000000-0000-0000-0000-000000000001", access_level: "studio_staff" }] : stage === "legacy" ? [{ studio_id: testStudioId, access_level: "studio_admin" }] : [] });
+      case "/rest/v1/rpc/read_member_studio_work_setup":
+        return Response.json(null);
       case "/api/test/studio-onboarding/owner-name":
         return Response.json({ data: { confirmed: false } });
       default:

@@ -355,9 +355,9 @@ export function ChatMessageCard({
       </div>
 
       <div className={`chat-message-content ${message.deepLinkStage ? "deep-linked" : ""}`}>
-        {!grouped && sender ? (
+        {!grouped && (sender || message.senderSystem) ? (
           <div className="chat-message-sender">
-            <span className="label-s-semibold">{sender.name}</span>
+            <span className="label-s-semibold">{sender?.name ?? message.senderSystem}</span>
             <time
               className="label-xs"
               dateTime={message.createdAt}
@@ -370,7 +370,7 @@ export function ChatMessageCard({
               size={14}
               project={project}
               direction={getMessageSourceDirection(message)}
-              senderName={sender.name}
+              senderName={sender?.name ?? message.senderSystem ?? undefined}
             />
           </div>
         ) : null}

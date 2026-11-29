@@ -114,7 +114,8 @@ function StudioTodayPage() {
   }), [activeScenario?.state, connected, workspaceId, getDeliveryAgreement, state.projects, state.session.activeWorkspaceId]);
   const [weekOffset, setWeekOffset] = useState(0);
   const [viewerSelection, setViewerSelection] = useState("me");
-  const viewedPersonId = viewerSelection === "me" ? currentPersonId : viewerSelection;
+  const wholeStudio = connected && viewerSelection === "studio";
+  const viewedPersonId = viewerSelection === "me" || wholeStudio ? currentPersonId : viewerSelection;
   const [entries, setEntries] = useState<TodayTimeEntry[]>(todayTimeEntries);
   const [editorState, setEditorState] = useState<EntryEditorState | null>(null);
   const [todoLanePercent, setTodoLanePercent] = useState(defaultTodoLanePercent);
@@ -123,7 +124,7 @@ function StudioTodayPage() {
   useEffect(() => {
     const syncSharedEntries = () => {
       const sharedEntries = readSharedTimeEntries().map(toTodayTimeEntry);
-      setEntries(mergeTodayEntries(connected ? [] : todayTimeEntries, [...sharedEntries, ...(connected ? readStudioSchedule(workspaceId) : [])]));
+      setEntries(mergeTodayEntries(connected ? [] : todayTimeEntries, connected ? readStudioSchedule(workspaceId) : sharedEntries));
     };
 
     syncSharedEntries();
@@ -141,12 +142,12 @@ function StudioTodayPage() {
   const weekDays = useMemo(() => getWeekDays(weekOffset,day), [weekOffset,day]);
   const studioTeamMembers = useMemo(() => mockTeamPeople, []);
   const visibleEntries = useMemo(
-    () => entries.filter((entry) => entry.personId === viewedPersonId),
-    [entries, viewedPersonId],
+    () => wholeStudio ? entries : entries.filter((entry) => entry.personId === viewedPersonId),
+    [entries, viewedPersonId, wholeStudio],
   );
   const projectCards = useMemo(
-    () => deriveProjectCards(scenarioProjects, viewedPersonId, visibleEntries),
-    [scenarioProjects, viewedPersonId, visibleEntries],
+    () => deriveProjectCards(scenarioProjects, viewedPersonId, visibleEntries, connected),
+    [scenarioProjects, viewedPersonId, visibleEntries, connected],
   );
   const entriesByDay = useMemo(() => groupEntriesByDay(visibleEntries, weekDays), [visibleEntries, weekDays]);
   const weekTotals = useMemo(
@@ -223,7 +224,7 @@ function StudioTodayPage() {
           onPreviousWeek={() => setWeekOffset((currentOffset) => currentOffset - 1)}
           onNextWeek={() => setWeekOffset((currentOffset) => currentOffset + 1)}
           onThisWeek={() => setWeekOffset(0)}
-          teamMembers={studioTeamMembers}
+          teamMembers={connected ? [{id:"studio", name:"Whole Studio"}] : studioTeamMembers}
           currentPersonId={currentPersonId}
           viewerSelection={viewerSelection}
           onViewedPersonChange={(personId) => {
@@ -315,7 +316,7 @@ function TodayHeader({
   onPreviousWeek: () => void;
   onNextWeek: () => void;
   onThisWeek: () => void;
-  teamMembers: TeamPerson[];
+  teamMembers: Pick<TeamPerson, "id" | "name">[];
   currentPersonId: string;
   viewerSelection: string;
   onViewedPersonChange: (personId: string) => void;
@@ -880,7 +881,7 @@ function mergeTodayEntries(baseEntries: TodayTimeEntry[], sharedEntries: TodayTi
   return Array.from(entriesById.values());
 }
 
-function deriveProjectCards(projects: Project[], currentUserId: string, entries: TodayTimeEntry[]): TodayProjectCard[] {
+function deriveProjectCards(projects: Project[], currentUserId: string, entries: TodayTimeEntry[], connected = false): TodayProjectCard[] {
   return projects
     .filter((project) => project.status === "Queued" || project.status === "In Production" || project.status === "Paused")
     .flatMap((project) => {
@@ -890,7 +891,7 @@ function deriveProjectCards(projects: Project[], currentUserId: string, entries:
       });
       const todayEntriesForProject = entries.filter((entry) => entry.projectId === project.id && entry.personId === currentUserId);
 
-      if (currentUserRoles.length === 0 && todayEntriesForProject.length === 0) {
+      if (!connected && currentUserRoles.length === 0 && todayEntriesForProject.length === 0) {
         return [];
       }
 

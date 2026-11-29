@@ -4,6 +4,7 @@ type Grant = { access_token?: string; expires_in?: number; scope?: string; error
 type GoogleOAuth = {
   initTokenClient(config: {
     client_id: string;
+    hint: string;
     scope: string;
     include_granted_scopes: boolean;
     callback: (grant: Grant) => void;
@@ -59,6 +60,7 @@ export async function connectGmail(): Promise<GmailSession> {
     oauth()!
       .initTokenClient({
         client_id: clientId,
+        hint: "tom@chopchop.film",
         scope,
         include_granted_scopes: false,
         callback: resolve,
@@ -69,6 +71,10 @@ export async function connectGmail(): Promise<GmailSession> {
   if (!grant.access_token || !grant.scope?.split(" ").includes(scope))
     throw new Error("Gmail read access was not granted.");
   const profile = await gmail<{ emailAddress: string }>(grant.access_token, "profile");
+  if (profile.emailAddress.toLowerCase() !== "tom@chopchop.film") {
+    oauth()?.revoke(grant.access_token, () => {});
+    throw new Error("Choose tom@chopchop.film to connect the pilot mailbox.");
+  }
   return {
     token: grant.access_token,
     expires: Date.now() + Number(grant.expires_in ?? 0) * 1000,
@@ -77,54 +83,4 @@ export async function connectGmail(): Promise<GmailSession> {
 }
 export function disconnectGmail(session: GmailSession) {
   oauth()?.revoke(session.token, () => {});
-}
-
-type Part = { mimeType?: string; filename?: string; body?: { data?: string }; parts?: Part[] };
-type Mail = {
-  id: string;
-  threadId: string;
-  snippet: string;
-  internalDate: string;
-  payload: Part & { headers?: { name: string; value: string }[] };
-};
-function plain(part: Part): string {
-  if (part.filename) return "";
-  if (part.mimeType === "text/plain" && part.body?.data) {
-    const data = part.body.data.replace(/-/g, "+").replace(/_/g, "/");
-    return new TextDecoder()
-      .decode(Uint8Array.from(atob(data.slice(0, 16000)), (c) => c.charCodeAt(0)))
-      .slice(0, 3500);
-  }
-  return (part.parts ?? []).map(plain).find(Boolean) ?? "";
-}
-export async function searchGmail(session: GmailSession, query: string, signal: AbortSignal) {
-  if (Date.now() >= session.expires) throw new Error("Reconnect Gmail to continue.");
-  const list = await gmail<{ messages?: { id: string }[] }>(
-    session.token,
-    "messages?" + new URLSearchParams({ q: query, maxResults: "4" }),
-    signal,
-  );
-  return Promise.all(
-    (list.messages ?? []).map(async ({ id }) => {
-      const mail = await gmail<Mail>(session.token, "messages/" + encodeURIComponent(id) + "?format=full", signal);
-      const header = (name: string) =>
-        mail.payload.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
-      return {
-        label: ("Gmail · " + header("subject")).slice(0, 200) + " · " + id,
-        text: [
-          header("from"),
-          new Date(Number(mail.internalDate)).toISOString(),
-          plain(mail.payload) || mail.snippet,
-        ]
-          .join("\n")
-          .slice(0, 4000),
-        href:
-          "https://mail.google.com/mail/u/?authuser=" +
-          encodeURIComponent(session.account) +
-          "#all/" +
-          encodeURIComponent(mail.threadId),
-        threadId: mail.threadId,
-      };
-    }),
-  );
 }

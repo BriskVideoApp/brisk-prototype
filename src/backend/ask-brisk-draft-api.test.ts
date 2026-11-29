@@ -391,3 +391,26 @@ it("answers the daily work count from the schedule without a model request or bu
   expect(h.fetcher).not.toHaveBeenCalled();
   expect(h.rpc.mock.calls.map(([name])=>name)).toEqual(["read_session_access"]);
 });
+
+it.each([
+  ["teammate@example.test", true, "tom@chopchop.film", 403, 0],
+  ["tom@chopchop.film", false, "tom@chopchop.film", 403, 0],
+  ["tom@chopchop.film", true, "other@example.test", 403, 1],
+  ["tom@chopchop.film", true, "tom@chopchop.film", 200, 2],
+] as const)("checks the Brisk actor %s, membership %s and Google account %s before reading mail", async (email, member, mailbox, status, calls) => {
+  const google = vi.spyOn(globalThis,"fetch").mockImplementation(async target => {
+    const url = new URL(String(target));
+    expect(url.hostname).toBe("gmail.googleapis.com");
+    return Response.json(url.pathname.endsWith("/profile") ? {emailAddress:mailbox} : {messages:[]});
+  });
+  try {
+    const api = createAskBriskDraftApi(config, {enabled:true,budgetId,getServerKey:() => { throw Error("Unexpected model request"); },
+      makePort:() => ({getUser:async()=>({id:"actor",email}), onIdentityChange:()=>()=>{},
+        rpc:async () => ({data:{user_id:"actor",studio_memberships:member ? [{studio_id:budgetId,access_level:"studio_staff"}] : []},error:null})})});
+    const result = await api(request({action:"searchGmail",workspaceId:budgetId,googleToken:"synthetic-token",query:"subject:launch"}),"studio");
+    expect(result.status).toBe(status);
+    expect(google).toHaveBeenCalledTimes(calls);
+    if (calls) expect(google.mock.calls[0][0]).toMatch(/\/profile$/);
+    if (status === 200) expect(await result.json()).toEqual({messages:[]});
+  } finally { google.mockRestore(); }
+});
