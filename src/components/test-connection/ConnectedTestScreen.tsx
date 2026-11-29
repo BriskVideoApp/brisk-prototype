@@ -228,7 +228,7 @@ export function ConnectedTestWorkspace({ createWorkflow, durableFakeAi = false, 
         </section> : null}
         {project.side === "studio" && workflow.readInternalChat && workflow.sendInternalChat ?
           <InternalProjectChat key={project.id} synthetic disabled={locked}
-            read={() => workflow.readInternalChat!(project)} send={(requestId, body) => workflow.sendInternalChat!(project, requestId, body)} /> : null}
+            read={() => workflow.readInternalChat!(project)} send={(requestId: string, body: string) => workflow.sendInternalChat!(project, requestId, body)} /> : null}
         {project.side === "studio" && project.id === internalCut.projectId && workflow.openInternalCut && workflow.readInternalCut && workflow.saveInternalCutNote ?
           <InternalCutReview key={project.id} synthetic durationMs={internalCut.durationMs} disabled={locked}
             open={() => workflow.openInternalCut!(project)} read={() => workflow.readInternalCut!(project)}

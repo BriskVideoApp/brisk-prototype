@@ -60,6 +60,8 @@ type OpenInvitation = {
   onComplete?: InvitePersonCompleteHandler;
 };
 
+const invitationEmailEnabled = process.env.NEXT_PUBLIC_BRISK_INVITATION_EMAIL === "enabled";
+
 const InvitationContext = createContext<InvitationContextValue | null>(null);
 
 export function InvitationProvider({ children }: { children: ReactNode }) {
@@ -77,7 +79,27 @@ export function InvitationProvider({ children }: { children: ReactNode }) {
   } = usePeople();
   const [openInvitation, setOpenInvitation] = useState<OpenInvitation | null>(null);
   const [invitations, setInvitations] = useState<InvitationRecord[]>([]);
-  const [receipt, setReceipt] = useState<{ email: string; url: string } | null>(null);
+  const [receipt, setReceipt] = useState<{ studio: string; email: string; url: string } | null>(null);
+  const [emailState, setEmailState] = useState<"idle" | "sending" | "accepted" | "error">("idle");
+
+  async function emailInvitation() {
+    if (!receipt || emailState === "sending" || emailState === "accepted") return;
+    setEmailState("sending");
+    try {
+      await withReferenceClient(async client => {
+        const { data, error } = await client.auth.getSession();
+        if (error || !data.session) throw new Error("Sign-in required");
+        const response = await fetch("/api/studio/invitations/email", {
+          method: "POST", credentials: "same-origin", mode: "same-origin", redirect: "error",
+          headers: { Authorization: `Bearer ${data.session.access_token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ studio: receipt.studio, email: receipt.email }),
+        });
+        if (response.status !== 202) throw new Error("Delivery unconfirmed");
+      });
+      setEmailState("accepted");
+    } catch { setEmailState("error"); }
+  }
+
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -149,7 +171,8 @@ export function InvitationProvider({ children }: { children: ReactNode }) {
         ? inviteStudioMember(client, studio, submission.email, submission.studioPermission === "Studio Owner" ? "studio_admin" : "studio_staff")
         : inviteWorkProjects(client, studio, submission.projectIds, submission.email, submission.role === "Studio Freelancer"
           ? "studio_freelancer" : submission.clientMembershipRole === "Client Admin" ? "client_owner" : "client_user"));
-      setReceipt({ email: submission.email, url: new URL("/studio-onboard?view=invitations", location.origin).href });
+      setEmailState("idle");
+      setReceipt({ studio, email: submission.email, url: new URL("/studio-onboard?view=invitations", location.origin).href });
     }
     if (sendBrief && client && project) {
       const contact = inviteClient({ clientId: client.id, projectId: project.id, name: submission.name.trim() || person?.name || name,
@@ -290,9 +313,18 @@ export function InvitationProvider({ children }: { children: ReactNode }) {
           onSubmit={(submission) => sendInvitation(submission, openInvitation)}
         />
       ) : null}
-      {receipt && <ClientModal title="Invitation ready" onClose={() => setReceipt(null)}
-        footer={<Button size="S" onClick={() => setReceipt(null)}>Done</Button>}>
-        <p>Share this link with {receipt.email}. They can accept by signing in with that address.</p>
+      {receipt && <ClientModal title="Invitation ready" onClose={() => { if (emailState !== "sending") setReceipt(null); }}
+        footer={<>
+          <Button size="S" variant={invitationEmailEnabled ? "secondary" : "primary"} disabled={emailState === "sending"}
+            onClick={() => setReceipt(null)}>Done</Button>
+          {invitationEmailEnabled && emailState !== "accepted" &&
+            <Button size="S" disabled={emailState === "sending"} onClick={() => void emailInvitation()}>
+              {emailState === "sending" ? "Sending…" : emailState === "error" ? "Retry email" : "Email invitation"}
+            </Button>}
+        </>}>
+        <p>They can accept by signing in as {receipt.email}.</p>
+        {emailState === "accepted" && <p role="status">Invitation email queued.</p>}
+        {emailState === "error" && <p role="alert">Email delivery couldn’t be confirmed. Retry or share the link below.</p>}
         <Input label="Sign-in link" readOnly value={receipt.url} onFocus={event => event.target.select()} />
       </ClientModal>}
       {toast ? <div className="invitation-toast label-s-semibold" role="status"><DsIcon name="check-circle" size={16} /> {toast}</div> : null}

@@ -40,6 +40,11 @@ select brisk_test_api.invite_work_projects(:'studio',array['one'],'client@invite
 select brisk_test_api.invite_work_projects(:'studio',array['one'],'client@invite.invalid','client_user');
 select brisk_test_api.invite_work_projects(:'studio',array['one'],'owner@invite.invalid','client_owner');
 select brisk_test_api.invite_work_projects(:'studio',array['two'],'editor@invite.invalid','studio_freelancer');
+select pg_temp.check_true(brisk_test_api.read_invitation_delivery(:'studio','staff@invite.invalid')->>'email'='staff@invite.invalid'
+  and brisk_test_api.read_invitation_delivery(:'studio','client@invite.invalid')->>'email'='client@invite.invalid'
+  and brisk_test_api.read_invitation_delivery(:'studio','arbitrary@invite.invalid') is null);
+select pg_temp.act(:'stranger');
+select pg_temp.check_true(brisk_test_api.read_invitation_delivery(:'studio','client@invite.invalid') is null);
 select pg_temp.act(:'guest');
 select pg_temp.check_true(jsonb_array_length(brisk_test_api.read_invited_work()->'invitations')=1);
 select brisk_test_api.read_invited_work() #>> '{invitations,0,id}' invitation \gset
@@ -102,6 +107,7 @@ select pg_temp.check_true(brisk_private.before_google_signup('{"user":{"email":"
 reset role;
 set local role authenticated;
 select pg_temp.act(:'admin');
+select pg_temp.check_true(brisk_test_api.read_invitation_delivery(:'studio','client@invite.invalid') is null);
 select brisk_test_api.change_work_project_access(:'studio','client',array['one'],'client@invite.invalid',array[]::text[],'client_user');
 select pg_temp.act(:'guest');
 select pg_temp.check_true(jsonb_array_length(brisk_test_api.read_invited_work()->'projects')=0);
