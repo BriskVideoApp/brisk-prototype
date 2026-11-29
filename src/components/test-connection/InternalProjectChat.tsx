@@ -4,18 +4,36 @@ import { useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { Textarea } from "../../../Brisk DS/src/app/components/Textarea";
 import { TestSessionError } from "@/backend/test-session";
+import type { ConnectedProject } from "@/backend/connected-test-workflow";
 import type { InternalProjectChatMessage } from "@/backend/connected-test-workflow";
 import { BriefAssistantPanel } from "./BriefAssistantPanel";
 
 type Attempt = { requestId: string; body: string };
 
-export function InternalProjectChat({ read, send, disabled, synthetic = false, external = false }: {
+type ChatPanelProps = {
   read: () => Promise<InternalProjectChatMessage[]>;
   send: (requestId: string, body: string) => Promise<void>;
   disabled: boolean;
   synthetic?: boolean;
   external?: boolean;
-}) {
+};
+
+type PreviewChatProps = Pick<ChatPanelProps, "disabled"> & {
+  project: ConnectedProject;
+  read: (project: ConnectedProject) => Promise<InternalProjectChatMessage[]>;
+  send: (project: ConnectedProject, requestId: string, body: string) => Promise<void>;
+};
+
+// The original connected workspace passes a project with each request.
+export function InternalProjectChat(props: ChatPanelProps | PreviewChatProps) {
+  if ("project" in props) {
+    return <ProjectChatPanel disabled={props.disabled} synthetic
+      read={() => props.read(props.project)} send={(requestId, body) => props.send(props.project, requestId, body)} />;
+  }
+  return <ProjectChatPanel {...props} />;
+}
+
+function ProjectChatPanel({ read, send, disabled, synthetic = false, external = false }: ChatPanelProps) {
   const [messages, setMessages] = useState<InternalProjectChatMessage[] | null>(null);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<Attempt | null>(null);
