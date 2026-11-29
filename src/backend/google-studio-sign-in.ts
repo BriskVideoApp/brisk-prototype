@@ -1,4 +1,5 @@
 import { testConnectionReady, testStudioId, type TestConnectionConfig } from "./connected-test-workflow";
+import { readInvitedWork } from "./invited-work";
 import type { FirstStudio } from "./first-studio";
 import { requestMemberWorkSetup, requestFirstStudio, requestStudioOnboarding, requestStudioOwnerName, StudioOnboardingAccessDenied } from "./first-studio-client";
 import type { StudioOnboardingState } from "./studio-onboarding";
@@ -11,9 +12,9 @@ const studioSignInKey = "brisk-studio-sign-in";
 // A distinct name keeps the account session outside the prototype scenario reset.
 export const studioBrowserSessionKey = "sb-brisk-studio-preview-session";
 
-type StudioEntryOptions = { signupEnabled?: boolean; ownerNameEnabled?: boolean; fullFlowEnabled?: boolean };
+type StudioEntryOptions = { invitations?: boolean; signupEnabled?: boolean; ownerNameEnabled?: boolean; fullFlowEnabled?: boolean };
 
-export type StudioSignInDestination = "workspace" | "setup" | "references" | "unavailable" | {
+export type StudioSignInDestination = "workspace" | "invited-projects" | "setup" | "references" | "unavailable" | {
   firstStudio: FirstStudio | null;
   memberEntry?: boolean;
   needsOwnerName: boolean;
@@ -83,13 +84,13 @@ export function createGoogleStudioClient(config: TestConnectionConfig, origin: s
   } });
 }
 
-export async function requestStudioEmailSignIn(client: TestSdkClient, config: TestConnectionConfig, origin: string, workEmail: string) {
+export async function requestStudioEmailSignIn(client: TestSdkClient, config: TestConnectionConfig, origin: string, workEmail: string, invitation = false) {
   const email = workEmail.trim().toLowerCase();
   if (!testConnectionReady(config, origin) || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) {
     throw new Error("Enter a valid work email to continue.");
   }
   const { error } = await withTestRequestDeadline(() => client.auth.signInWithOtp({ email, options: {
-    shouldCreateUser: false, emailRedirectTo: new URL("/studio-onboard", origin).href,
+    shouldCreateUser: invitation, emailRedirectTo: new URL("/studio-onboard", origin).href,
   } }));
   if (!error || error.code === "otp_disabled" || error.code === "user_not_found" || error.code === "signup_disabled") return;
   if (error.code === "over_email_send_rate_limit") throw new Error("Wait a minute before requesting another sign-in link.");
@@ -131,8 +132,13 @@ export async function resumeStudioSignIn(client: TestSdkClient, options: StudioE
 }
 
 async function openStudioSignIn(client: TestSdkClient, userId: string, {
-  signupEnabled, fullFlowEnabled, ownerNameEnabled,
+  signupEnabled, fullFlowEnabled, ownerNameEnabled, invitations,
 }: StudioEntryOptions): Promise<StudioSignInDestination> {
+  if (invitations && fullFlowEnabled) {
+    const actor = await withTestRequestDeadline(() => client.auth.getUser());
+    if (actor.error || actor.data.user?.id !== userId) throw new Error("Sign in again to open your invitations.");
+    return "invited-projects";
+  }
   let setup: StudioOnboardingState | null = null;
   let setupDenied: StudioOnboardingAccessDenied | undefined;
   if (signupEnabled && fullFlowEnabled) {
@@ -149,10 +155,17 @@ async function openStudioSignIn(client: TestSdkClient, userId: string, {
   }
 
   const access = await verifyStudioSignIn(client, userId);
-  if (access === "references") {
+  if (typeof access === "object") {
     if (!fullFlowEnabled) return "unavailable";
     const member = await requestMemberWorkSetup(client);
-    return member ? {firstStudio:member.studio, setup:member, needsOwnerName:false, memberEntry:true} : access;
+    if (!member) return "references";
+    const role = access.studios.find(s => s.studio_id === member.studio.studioId)?.access_level;
+    if (!role) throw new Error("Studio access changed. Sign in again.");
+    return {firstStudio:member.studio, setup:member, needsOwnerName:false, memberEntry:role === "studio_staff"};
+  }
+  if (fullFlowEnabled && (access === "unavailable" || (setupDenied && access === "setup"))) {
+    const work = await readInvitedWork(client);
+    if (work.invitations.length || work.projects.length) return "invited-projects";
   }
   if (!signupEnabled || access === "workspace") return access;
   if (setupDenied) throw setupDenied;
@@ -175,10 +188,9 @@ async function verifyStudioSignIn(client: TestSdkClient, userId: string) {
     const member = object(value);
     return member?.studio_id === testStudioId && (member.access_level === "studio_admin" || member.access_level === "studio_staff");
   })) return "workspace";
-  if (data.studio_memberships.some(value => {
-    const member = object(value);
-    return member?.access_level === "studio_admin" || member?.access_level === "studio_staff";
-  })) return "references";
+  const studios = data.studio_memberships.map(object).filter((m): m is Record<string, unknown> =>
+    m !== null && (m.access_level === "studio_admin" || m.access_level === "studio_staff"));
+  if (studios.length) return { studios };
   if (data.studio_memberships.length === 0 && data.client_memberships.length === 0) return "setup";
   return "unavailable";
 }

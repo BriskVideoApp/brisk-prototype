@@ -7,6 +7,7 @@ import { Checkbox } from "../../../Brisk DS/src/app/components/Checkbox";
 import { ActionMenu, type BrandMenuItem } from "@/components/brand-kits/AssetManagement";
 import { ClientModal } from "@/components/clients/ClientPrimitives";
 import { BriskSelect } from "@/components/form/BriskSelect";
+import { changeWorkProjectAccess } from "@/backend/invited-work";
 import { useInvitations } from "@/components/invitations/InvitationContext";
 import { usePeople } from "@/components/people/PeopleDataContext";
 import { usePrototypeState } from "@/components/prototype-state/PrototypeStateContext";
@@ -32,12 +33,12 @@ const clientRoleOptions: ReadonlyArray<{ value: ClientMembershipRole; label: str
 ];
 
 export function ClientTeamPage() {
-  const { state, setClientMemberProjects } = usePrototypeState();
+  const { state, setClientMemberProjects, studioPreviewAccess, withReferenceClient } = usePrototypeState();
   const { account, clientId: accountClientId } = useClientAccountSettings();
   const clientId = accountClientId ?? "loom";
   const projectOptions = selectClientProjects(state, state.session.activeWorkspaceId, clientId)
     .map((project) => ({ id: project.id, code: project.code ?? "", name: project.name }));
-  const { resendInvitation } = useInvitations();
+  const { resendInvitation, openInvitePerson } = useInvitations();
   const {
     createPerson,
     deletePerson,
@@ -51,6 +52,15 @@ export function ClientTeamPage() {
   const [toast, setToast] = useState<string | null>(null);
   const currentCustomer = people.find((person) => person.id === prototypeCustomerPersonId) ?? null;
 
+  async function saveAccess(member: ClientTeamMember, projects: string[] | null) {
+    if (studioPreviewAccess !== "ready") return true;
+    try {
+      await withReferenceClient(client => changeWorkProjectAccess(client, state.session.activeWorkspaceId,
+        clientId, member.email, projects && member.projectIds.filter(id => !projects.includes(id)),
+        projects?.filter(id => !member.projectIds.includes(id)), member.role === "Client Admin" ? "client_owner" : "client_user"));
+      return true;
+    } catch (e) { setToast(e instanceof Error ? e.message : "Couldn't update access."); return false; }
+  }
   useEffect(() => {
     if (!toast) return;
     const timeout = window.setTimeout(() => setToast(null), 4000);
@@ -66,14 +76,15 @@ export function ClientTeamPage() {
           onSelect: () => {
             const person = people.find((candidate) => candidate.id === member.id);
             if (person) resendInvitation(person);
-            setToast(`Invitation resent to ${member.email}.`);
+            if (studioPreviewAccess !== "ready") setToast(`Invitation resent to ${member.email}.`);
           },
         },
         {
           label: "Cancel invitation",
           icon: "trash-simple",
           destructive: true,
-          onSelect: () => {
+          onSelect: async () => {
+            if (!await saveAccess(member, null)) return;
             setClientMemberProjects({ clientId, memberId: member.id, projectIds: [] });
             deletePerson(member.id);
             setToast(`Invitation for ${member.email} was cancelled.`);
@@ -86,7 +97,8 @@ export function ClientTeamPage() {
       label: "Remove user",
       icon: "trash-simple",
       destructive: true,
-      onSelect: () => {
+      onSelect: async () => {
+        if (!await saveAccess(member, null)) return;
         updatePersonProjectAccess(member.id, []);
         setClientMemberProjects({ clientId, memberId: member.id, projectIds: [] });
         setPersonStatus(member.id, "Paused");
@@ -106,7 +118,7 @@ export function ClientTeamPage() {
               <h2 className="headings-xs-bold" id="client-team-heading">{account.company.name} team</h2>
               <p className="paragraph-s">Client Owners manage company details, billing and access. Anyone on a project can review and approve.</p>
             </div>
-            <Button size="S" onClick={() => setInviteModalOpen(true)}>
+            <Button size="S" onClick={() => studioPreviewAccess === "ready" ? openInvitePerson({role:"Customer", clientId}) : setInviteModalOpen(true)}>
               <span className="account-settings-button-content"><DsIcon name="plus" size={16} />Invite colleague</span>
             </Button>
           </div>
@@ -211,7 +223,8 @@ export function ClientTeamPage() {
             member={projectMember}
             projectOptions={projectOptions}
             onClose={() => setProjectMember(null)}
-            onSave={(projectIds) => {
+            onSave={async (projectIds) => {
+              if (!await saveAccess(projectMember, projectIds)) return;
               updatePersonProjectAccess(projectMember.id, projectIds);
               setClientMemberProjects({ clientId, memberId: projectMember.id, projectIds });
               setProjectMember(null);

@@ -35,7 +35,7 @@ export type InvitePersonSubmission = {
 type InvitePersonModalProps = {
   prefill: InvitePersonPrefill;
   onClose: () => void;
-  onSubmit: (submission: InvitePersonSubmission) => void;
+  onSubmit: (submission: InvitePersonSubmission) => void | Promise<void>;
 };
 
 const standardJobTitles = ["Producer", "Editor", "Shooter"] as const;
@@ -57,7 +57,11 @@ export function InvitePersonModal({ onClose, onSubmit, prefill }: InvitePersonMo
   const { clients } = useClients();
   const { canManageStudio, canManageClientAccount, selectedRole } = usePrototypeRole();
   const { people } = usePeople();
-  const { state } = usePrototypeState();
+  const { state, studioPreviewAccess } = usePrototypeState();
+  const connected = studioPreviewAccess === "ready";
+  const canInviteStaff = canManageStudio || (connected && selectedRole === "Studio Staff");
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState("");
   const workspaceProjects = selectWorkspaceProjects(state, state.session.activeWorkspaceId);
   const prefilledProjectIds = prefill.projectIds ?? [];
   const isBriefSendInvite = prefill.purpose === "brief-send";
@@ -97,7 +101,7 @@ export function InvitePersonModal({ onClose, onSubmit, prefill }: InvitePersonMo
   const briefRecipientError = isBriefSendInvite && existingPerson && (
     existingPerson.type !== "Client contact" || hasCustomerConflict || existingPerson.status === "Paused" || existingPerson.status === "Archived"
   ) ? "Use an email for an active or invited contact at this company, or invite someone new." : null;
-  const canSend = (canManageStudio || selectedRole === "Customer" || selectedProjects.length > 0)
+  const canSend = !sending && (!connected || role === "Studio Staff" || selectedProjects.length > 0) && (canInviteStaff || selectedRole === "Customer" || selectedProjects.length > 0)
     && (!isBriefSendInvite || (briefProject && briefClient && !briefRecipientError))
     && emailIsValid
     && !hasCustomerConflict
@@ -178,19 +182,25 @@ export function InvitePersonModal({ onClose, onSubmit, prefill }: InvitePersonMo
     return membership === "Client Admin" ? "Company details, billing and team access, plus permitted projects." : "Review and approve permitted projects.";
   }
 
-  const send = () => {
+  const send = async () => {
     if (!canSend) return;
-    onSubmit({
-      role,
-      studioPermission,
-      clientMembershipRole: effectiveMembership,
-      email: normalisedEmail,
-      ...(isBriefSendInvite ? { briefMessage: briefMessage.trim() } : {}),
-      name,
-      jobTitle,
-      clientIds: role === "Studio Staff" ? [] : selectedClientIds,
-      projectIds: role === "Studio Staff" ? [] : selectedProjects,
-    });
+    setSending(true);
+    setSendError("");
+    try {
+      await onSubmit({
+        role,
+        studioPermission,
+        clientMembershipRole: effectiveMembership,
+        email: normalisedEmail,
+        ...(isBriefSendInvite ? { briefMessage: briefMessage.trim() } : {}),
+        name,
+        jobTitle,
+        clientIds: role === "Studio Staff" ? [] : selectedClientIds,
+        projectIds: role === "Studio Staff" ? [] : selectedProjects,
+      });
+    } catch (error) {
+      setSendError(error instanceof Error ? error.message : "Couldn't create this invitation.");
+    } finally { setSending(false); }
   };
 
   const identityFields = (
@@ -237,13 +247,14 @@ export function InvitePersonModal({ onClose, onSubmit, prefill }: InvitePersonMo
         onClose={onClose}
         footer={<>
           <Button size="S" variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button size="S" variant="primary" disabled={!canSend} onClick={send}>Invite and send Brief</Button>
+          <Button size="S" variant="primary" disabled={!canSend} onClick={send}>{connected ? "Invite to Brief" : "Invite and send Brief"}</Button>
         </>}
       >
         <div className="invite-person-flow">
+          {sendError && <p role="alert">{sendError}</p>}
           {identityFields}
           {briefRecipientError ? <p className="invite-field-error label-xs" role="alert">{briefRecipientError}</p> : membershipField}
-          <Textarea label="Message" value={briefMessage} rows={2} maxLength={240} onChange={(event) => setBriefMessage(event.target.value)} />
+          {!connected && <Textarea label="Message" value={briefMessage} rows={2} maxLength={240} onChange={(event) => setBriefMessage(event.target.value)} />}
         </div>
       </ClientModal>
     );
@@ -263,11 +274,12 @@ export function InvitePersonModal({ onClose, onSubmit, prefill }: InvitePersonMo
       ) : (
         <>
           <Button size="S" variant="secondary" onClick={() => setStep(1)}>Back</Button>
-          <Button size="S" variant="primary"  type="button" disabled={!canSend} onClick={send}>Send invite</Button>
+          <Button size="S" variant="primary"  type="button" disabled={!canSend} onClick={send}>{connected ? "Create invitation" : "Send invite"}</Button>
         </>
       )}
     >
       <div className="invite-person-flow">
+          {sendError && <p role="alert">{sendError}</p>}
         <ol className="invite-person-progress" aria-label="Invitation progress">
           <li className="is-active label-xs-semibold" aria-current={step === 1 ? "step" : undefined}><span>1</span> Person</li>
           <li className={step === 2 ? "is-active label-xs-semibold" : "label-xs-semibold"} aria-current={step === 2 ? "step" : undefined}><span>2</span> Access</li>
@@ -278,7 +290,7 @@ export function InvitePersonModal({ onClose, onSubmit, prefill }: InvitePersonMo
             <fieldset className="invite-role-choice">
               <legend className="label-m-semibold">Who are you inviting?</legend>
               <div>
-                {roleOptions.filter((option) => option.role === "Studio Staff" ? canManageStudio : selectedRole !== "Customer" || option.role === "Customer").map((option) => (
+                {roleOptions.filter((option) => option.role === "Studio Staff" ? canInviteStaff : selectedRole !== "Customer" || option.role === "Customer").map((option) => (
                   <Radio
                     wrapperClassName={role === option.role ? "is-selected" : ""}
                     key={option.role}
@@ -306,7 +318,7 @@ export function InvitePersonModal({ onClose, onSubmit, prefill }: InvitePersonMo
               <>
               <fieldset className="invite-role-choice">
                 <legend className="label-m-semibold">Studio access level</legend>
-                <div>{(["Team Member", "Studio Owner"] as const).map((permission) => <Radio
+                <div>{(["Team Member", "Studio Owner"] as const).filter(permission => permission === "Team Member" || canManageStudio).map((permission) => <Radio
                   key={permission} name="studio-access-level" value={permission} checked={studioPermission === permission}
                   onChange={() => setStudioPermission(permission)} label={<span><strong className="label-s-semibold">{studioPermissionLabels[permission]}</strong><small className="label-xs">{permission === "Studio Owner" ? "Projects, Studio settings, billing and access." : "All Studio projects and project costs."}</small></span>} />)}</div>
               </fieldset>
@@ -364,7 +376,7 @@ export function InvitePersonModal({ onClose, onSubmit, prefill }: InvitePersonMo
                   />
                 </div>
                 <SearchableSelection
-                  label={canManageStudio || selectedRole === "Customer" ? "Projects (optional)" : "Projects"}
+                  label={!connected && (canManageStudio || selectedRole === "Customer") ? "Projects (optional)" : "Projects"}
                   emptyMessage={customerClientId ? "No projects match this search." : "Choose a Client company to see projects."}
                   options={availableProjects.map((project) => ({ value: project.id, label: project.name, description: project.status }))}
                   selected={selectedProjects}
@@ -425,7 +437,7 @@ function JobTitleField({ choice, jobTitle, label, onChoiceChange, onCustomChange
 
 function AccessExplanation({ clientIds, inviteeName, projectIds, role, studioPermission, clientMembershipRole }: { clientIds: string[]; inviteeName: string; projectIds: string[]; role: InvitationRole; studioPermission: StudioPermission; clientMembershipRole: ClientMembershipRole }) {
   const { clients } = useClients();
-  const { state } = usePrototypeState();
+  const { state, studioPreviewAccess } = usePrototypeState();
   const studioName = useStudioCompanyName();
   const selectedClients = clients.filter((client) => clientIds.includes(client.id));
   const selectedProjects = selectWorkspaceProjects(state, state.session.activeWorkspaceId).filter((project) => projectIds.includes(project.id));
@@ -451,7 +463,11 @@ function AccessExplanation({ clientIds, inviteeName, projectIds, role, studioPer
       <div>
         <strong className="label-m-semibold">What they can access</strong>
         <p className="paragraph-s">{accessSentence}</p>
-        {role === "Customer" ? (
+        {studioPreviewAccess === "ready" && role !== "Studio Staff" ? (
+          <p className="label-xs">{clientMembershipRole === "Client Admin" && role === "Customer"
+            ? "They can open the working Brief and invite teammates to their assigned projects."
+            : "They can open the working Brief for each assigned project."}</p>
+        ) : role === "Customer" ? (
           <p className="label-xs">
             {projectIds.length > 0
               ? (clientMembershipRole === "Client Admin" ? "Owners can manage company details, billing and team access, and review and approve permitted projects. Studio-only information stays private." : "Teammates can comment and approve permitted projects. Company settings, billing and invitations are for Owners. Studio notes, rates, freelancer costs, other Clients and internal comments stay private.")

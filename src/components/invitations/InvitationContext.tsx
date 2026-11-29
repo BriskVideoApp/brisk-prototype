@@ -9,6 +9,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Button } from "../../../Brisk DS/src/app/components/Button";
+import { Input } from "../../../Brisk DS/src/app/components/Input";
+import { ClientModal } from "@/components/clients/ClientPrimitives";
+import { inviteStudioMember, inviteWorkProjects } from "@/backend/invited-work";
+import { workFor } from "@/data/studio-work";
 import { InvitePersonModal, type InvitePersonSubmission } from "@/components/invitations/InvitePersonModal";
 import { usePrototypeState } from "@/components/prototype-state/PrototypeStateContext";
 import { makeClientContactPerson, usePeople } from "@/components/people/PeopleDataContext";
@@ -60,7 +65,7 @@ const InvitationContext = createContext<InvitationContextValue | null>(null);
 export function InvitationProvider({ children }: { children: ReactNode }) {
   const { selectedAccessLevel, selectedRole, canManageStudio, canManageClientAccount } = usePrototypeRole();
   const viewer = usePrototypeViewer();
-  const { state, inviteClient, inviteClientTeammate } = usePrototypeState();
+  const { state, inviteClient, inviteClientTeammate, studioPreviewAccess, withReferenceClient } = usePrototypeState();
   const {
     createPerson,
     people,
@@ -72,6 +77,7 @@ export function InvitationProvider({ children }: { children: ReactNode }) {
   } = usePeople();
   const [openInvitation, setOpenInvitation] = useState<OpenInvitation | null>(null);
   const [invitations, setInvitations] = useState<InvitationRecord[]>([]);
+  const [receipt, setReceipt] = useState<{ email: string; url: string } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -107,9 +113,10 @@ export function InvitationProvider({ children }: { children: ReactNode }) {
     ]);
   }, []);
 
-  const sendInvitation = useCallback((submission: InvitePersonSubmission, { prefill, onComplete }: OpenInvitation) => {
-    if (submission.role === "Studio Staff" && !canManageStudio) return;
-    if (selectedRole === "Studio Staff" && !canManageStudio && !submission.projectIds.length) return;
+  const sendInvitation = useCallback(async (submission: InvitePersonSubmission, { prefill, onComplete }: OpenInvitation) => {
+    const connected = studioPreviewAccess === "ready";
+    if (submission.role === "Studio Staff" && !canManageStudio && !connected) return;
+    if (selectedRole === "Studio Staff" && !canManageStudio && !connected && !submission.projectIds.length) return;
     if (selectedRole === "Customer" && (!canManageClientAccount || submission.role !== "Customer"
       || submission.clientIds.some((clientId) => clientId !== viewer?.clientId))) return;
     if (selectedRole === "Studio Freelancer") return;
@@ -123,15 +130,28 @@ export function InvitationProvider({ children }: { children: ReactNode }) {
     let person = existingPerson;
 
     const sendBrief = prefill.purpose === "brief-send";
+    const project = sendBrief ? selectProject(state, prefill.projectId ?? "") : undefined;
+    const client = sendBrief ? selectScopedClient(state, state.session.activeWorkspaceId, prefill.clientId ?? "") : undefined;
     if (sendBrief) {
-      const project = selectProject(state, prefill.projectId ?? "");
-      const client = selectScopedClient(state, state.session.activeWorkspaceId, prefill.clientId ?? "");
       if (!project || !client || client.status === "Archived" || project.status === "Archived"
         || project.clientId !== client.id || !canActOnProject(viewer, project, state, "send", "brief")
         || submission.role !== "Customer" || submission.projectIds.length !== 1 || submission.projectIds[0] !== project.id
         || submission.clientIds.length !== 1 || submission.clientIds[0] !== client.id) return;
       if (person && (person.type !== "Client contact" || person.clientId !== client.id || person.status === "Archived"
         || person.status === "Paused" || person.clientMembershipRole !== submission.clientMembershipRole)) return;
+    }
+    if (connected) {
+      const studio = state.session.activeWorkspaceId;
+      const work = workFor(studio);
+      if (!work) throw new Error("Open your Studio again to create an invitation.");
+      await work.sync();
+      await withReferenceClient(client => submission.role === "Studio Staff"
+        ? inviteStudioMember(client, studio, submission.email, submission.studioPermission === "Studio Owner" ? "studio_admin" : "studio_staff")
+        : inviteWorkProjects(client, studio, submission.projectIds, submission.email, submission.role === "Studio Freelancer"
+          ? "studio_freelancer" : submission.clientMembershipRole === "Client Admin" ? "client_owner" : "client_user"));
+      setReceipt({ email: submission.email, url: new URL("/studio-onboard?view=invitations", location.origin).href });
+    }
+    if (sendBrief && client && project) {
       const contact = inviteClient({ clientId: client.id, projectId: project.id, name: submission.name.trim() || person?.name || name,
         email, role: submission.clientMembershipRole, sendBrief: true });
       if (!contact) return;
@@ -203,10 +223,15 @@ export function InvitationProvider({ children }: { children: ReactNode }) {
     }
     onComplete?.(person, submission);
     setOpenInvitation(null);
-    setToast(`Invite sent to ${email}.`);
-  }, [canManageClientAccount, canManageStudio, selectedRole, state, viewer, updatePersonClientMembershipRole, updatePersonStudioDetails, addInvitationRecord, createPerson, getInvitationStatus, inviteClient, inviteClientTeammate, people, setPersonStatus, updatePersonIdentity, updatePersonProjectAccess]);
+    if (!connected) setToast(`Invite sent to ${email}.`);
+  }, [studioPreviewAccess, withReferenceClient, canManageClientAccount, canManageStudio, selectedRole, state, viewer, updatePersonClientMembershipRole, updatePersonStudioDetails, addInvitationRecord, createPerson, getInvitationStatus, inviteClient, inviteClientTeammate, people, setPersonStatus, updatePersonIdentity, updatePersonProjectAccess]);
 
   const resendInvitation = useCallback((person: Person) => {
+    if (studioPreviewAccess === "ready") {
+      openInvitePerson({ email: person.email, name: person.name, role: person.accessRole ?? undefined,
+        clientIds: person.clientId ? [person.clientId] : [], projectIds: person.projectAccessIds });
+      return;
+    }
     if (person.accessRole === "Studio Staff" && !canManageStudio) return;
     if (selectedRole === "Studio Freelancer" || (selectedRole === "Customer" && (!canManageClientAccount || person.clientId !== viewer?.clientId))) return;
     if (!person.accessRole || !person.email) return;
@@ -230,9 +255,10 @@ export function InvitationProvider({ children }: { children: ReactNode }) {
       destination: getInvitationDestination(role, clientIds, projectIds),
     });
     setToast(`Invite sent to ${person.email}.`);
-  }, [addInvitationRecord, canManageClientAccount, canManageStudio, selectedRole, setPersonStatus, viewer?.clientId]);
+  }, [studioPreviewAccess, openInvitePerson, addInvitationRecord, canManageClientAccount, canManageStudio, selectedRole, setPersonStatus, viewer?.clientId]);
 
   const resendStudioStaffInvitation = useCallback((recipient: { id: string; email: string }) => {
+    if (studioPreviewAccess === "ready") { openInvitePerson({email: recipient.email, role:"Studio Staff"}); return; }
     if (!canManageStudio) return;
     addInvitationRecord({
       personId: recipient.id,
@@ -244,7 +270,7 @@ export function InvitationProvider({ children }: { children: ReactNode }) {
       destination: "/active-videos",
     });
     setToast(`Invite sent to ${recipient.email}.`);
-  }, [addInvitationRecord, canManageStudio]);
+  }, [studioPreviewAccess, openInvitePerson, addInvitationRecord, canManageStudio]);
 
   const value = useMemo<InvitationContextValue>(() => ({
     openInvitePerson,
@@ -264,6 +290,11 @@ export function InvitationProvider({ children }: { children: ReactNode }) {
           onSubmit={(submission) => sendInvitation(submission, openInvitation)}
         />
       ) : null}
+      {receipt && <ClientModal title="Invitation ready" onClose={() => setReceipt(null)}
+        footer={<Button size="S" onClick={() => setReceipt(null)}>Done</Button>}>
+        <p>Share this link with {receipt.email}. They can accept by signing in with that address.</p>
+        <Input label="Sign-in link" readOnly value={receipt.url} onFocus={event => event.target.select()} />
+      </ClientModal>}
       {toast ? <div className="invitation-toast label-s-semibold" role="status"><DsIcon name="check-circle" size={16} /> {toast}</div> : null}
     </InvitationContext.Provider>
   );

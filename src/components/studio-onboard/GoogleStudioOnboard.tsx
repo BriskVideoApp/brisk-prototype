@@ -12,6 +12,7 @@ import { connectedHttpWorkflow } from "@/backend/http-test-client";
 import type { TestSdkClient } from "@/backend/test-session";
 import { ConnectedTestWorkspace } from "@/components/test-connection/ConnectedTestScreen";
 import { ConnectedStudioOnboarding } from "./ConnectedStudioOnboarding";
+import { InvitedProjects } from "./InvitedProjects";
 import { FirstStudioSetup } from "./FirstStudioSetup";
 import { StudioOnboardHeader, StudioOnboardProgress, StudioOnboardScreen, StudioOpeningScreen } from "./StudioOnboardScreen";
 import { StudioOwnerNameStep } from "./StudioOwnerNameStep";
@@ -74,6 +75,7 @@ export function GoogleStudioOnboard({ config, signupEnabled = false, ownerNameEn
     if (!isReady) return;
     if (!callback.current) {
       const url = new URL(location.href);
+      if (url.searchParams.get("view") === "invitations") sessionStorage.setItem("brisk-open-invitations", "1");
       const fragment = new URLSearchParams(url.hash.slice(1));
       const code = url.searchParams.get("code");
       const flowId = url.searchParams.get("sb_flow_id");
@@ -85,7 +87,7 @@ export function GoogleStudioOnboard({ config, signupEnabled = false, ownerNameEn
       callback.current = Promise.resolve().then(async () => {
         if (failed) throw new Error("Google sign-in was interrupted.");
         const active = getClient();
-        const options = { signupEnabled, fullFlowEnabled, ownerNameEnabled };
+        const options = { signupEnabled, fullFlowEnabled, ownerNameEnabled, invitations: sessionStorage.getItem("brisk-open-invitations") === "1" };
         return code ? finishGoogleStudioSignIn(active, code, flowId, options) : resumeStudioSignIn(active, options);
       }).catch(async (error: unknown) => {
         if (!restoring) await endSession();
@@ -141,7 +143,7 @@ export function GoogleStudioOnboard({ config, signupEnabled = false, ownerNameEn
     setMessage("");
     setBusy(true);
     try {
-      await requestStudioEmailSignIn(getClient(), config, location.origin, email);
+      await requestStudioEmailSignIn(getClient(), config, location.origin, email, sessionStorage.getItem("brisk-open-invitations") === "1");
       setEmailRequested(true);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "A sign-in link couldn’t be requested. Try again.");
@@ -157,6 +159,7 @@ export function GoogleStudioOnboard({ config, signupEnabled = false, ownerNameEn
     setOwnerName("");
     setEmailRequested(false);
     callback.current = null;
+    sessionStorage.removeItem("brisk-open-invitations");
   }, []);
 
   async function signOut() {
@@ -189,6 +192,7 @@ export function GoogleStudioOnboard({ config, signupEnabled = false, ownerNameEn
   }
 
   if (ready === null || checkingSignIn) return <StudioOpeningScreen />;
+  if (destination === "invited-projects") return <InvitedProjects client={getClient()} onSignOut={() => void signOut()} />;
   if (destination === "workspace") return <ConnectedTestWorkspace createWorkflow={createWorkflow} onLeaveGoogleSession={leaveSession} />;
   if (destination && typeof destination === "object") {
     if (destination.needsOwnerName) return <div className="studio-onboard-shell">

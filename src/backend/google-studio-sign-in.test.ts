@@ -214,3 +214,22 @@ it.each([
     await expect(finishGoogleStudioSignIn(returningClient, "fixture-code", null)).rejects.toThrow("Google sign-in failed");
   } finally { await returningClient.auth.dispose(); }
 });
+
+it("opens project invitations from a verified session without requiring Studio onboarding", async () => {
+  const client = createGoogleStudioClient(config, origin, makeTab().storage)!;
+  const paths: string[] = [];
+  vi.stubGlobal("fetch", async (target: RequestInfo | URL) => {
+    const path = new URL(String(target), origin).pathname;
+    paths.push(path);
+    if (path === "/auth/v1/token") return Response.json({ access_token: "fixture-access",
+      refresh_token: "fixture-refresh", expires_in: 3600, token_type: "bearer", user });
+    if (path === "/auth/v1/user") return Response.json(user);
+    throw new Error("Unexpected invitation sign-in request");
+  });
+  try {
+    await googleStudioSignInUrl(client, config, origin);
+    await expect(finishGoogleStudioSignIn(client, "fixture-code", null, { fullFlowEnabled: true, invitations: true }))
+      .resolves.toBe("invited-projects");
+    expect(paths).toEqual(["/auth/v1/token","/auth/v1/user"]);
+  } finally { await client.auth.dispose(); }
+});

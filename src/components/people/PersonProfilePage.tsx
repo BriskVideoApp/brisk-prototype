@@ -24,6 +24,8 @@ import {
   PersonEventsLog,
   PersonHoursSection,
 } from "@/components/people/PersonProfilePass2";
+import { changeWorkProjectAccess } from "@/backend/invited-work";
+import { usePrototypeState } from "@/components/prototype-state/PrototypeStateContext";
 import { DsIcon } from "@/components/video-review/DsIcon";
 import { activeVideoProjects } from "@/data/active-videos/mockData";
 import { stageLabels } from "@/data/active-videos/teamDefaults";
@@ -37,6 +39,7 @@ export function PersonProfilePage({ personId }: { personId: string }) {
   const searchParams = useSearchParams();
   const { deletePerson, people, setPersonStatus, updatePersonClientMembershipRole, updatePersonIdentity, updatePersonNotes, updatePersonProjectAccess, updatePersonStudioDetails } = usePeople();
   const { getInvitationStatus, openInvitePerson, resendInvitation } = useInvitations();
+  const { state, studioPreviewAccess, withReferenceClient } = usePrototypeState();
   const { studio, updateStaffAccess } = useStudioSettings();
   const { canManageStudio, selectedRole } = usePrototypeRole();
   const person = people.find((candidate) => candidate.id === personId) ?? null;
@@ -55,6 +58,23 @@ export function PersonProfilePage({ personId }: { personId: string }) {
   useEffect(() => {
     if (isProfileSection(requestedSection)) setSection(requestedSection);
   }, [requestedSection]);
+
+  async function changeProjects(target: Person, projects: string[], removeAll = false) {
+    if (studioPreviewAccess === "ready") {
+      const removed = removeAll && target.clientId ? null : target.projectAccessIds.filter(id => !projects.includes(id));
+      try {
+        await withReferenceClient(client => changeWorkProjectAccess(client, state.session.activeWorkspaceId,
+          target.clientId ?? null, target.email, removed, projects.filter(id => !target.projectAccessIds.includes(id)),
+          target.type === "Freelancer" ? "studio_freelancer" : target.clientMembershipRole === "Client Admin" ? "client_owner" : "client_user"));
+      } catch (e) {
+        setToast(e instanceof Error ? e.message : "Couldn't update access.");
+        return;
+      }
+    }
+    updatePersonProjectAccess(target.id, projects);
+    if (removeAll) { setPersonStatus(target.id, "Paused"); setDialog(null); }
+    setToast(removeAll ? "Project access removed" : "Project access updated");
+  }
 
   if (!person) {
     return <main className="person-not-found"><h1 className="headings-s-bold">Person not found</h1><p className="paragraph-s">This profile may have been archived or is not part of this prototype Studio.</p><Link className="client-secondary-button label-s-semibold" href="/people">Back to People</Link></main>;
@@ -105,7 +125,7 @@ export function PersonProfilePage({ personId }: { personId: string }) {
         {activeSection === "Work" ? <WorkSection person={person} onCapacityChange={(weeklyCapacityHours) => { updatePersonStudioDetails(person.id, { weeklyCapacityHours }); setToast("Weekly capacity updated"); }} /> : null}
         {activeSection === "Hours" ? <PersonHoursSection person={person} /> : null}
         {activeSection === "Skills" ? <SkillsSection id="skills" person={person} onIdentityUpdate={(update) => { updatePersonIdentity(person.id, update); setToast("Profile updated"); }} /> : null}
-        {activeSection === "Access" ? person.type !== "Contact" ? <AccessSection id="access" person={person} invitationStatus={invitationStatus} onManage={() => openInvitePerson(getInvitePrefill(person))} onInvite={() => resendInvitation(person)} onProjectAccessChange={(projectIds) => { updatePersonProjectAccess(person.id, projectIds); setToast("Project access updated"); }} onRemoveAccess={() => setDialog("remove-access")} /> : null : null}
+        {activeSection === "Access" ? person.type !== "Contact" ? <AccessSection id="access" person={person} invitationStatus={invitationStatus} onManage={() => openInvitePerson(getInvitePrefill(person))} onInvite={() => resendInvitation(person)} onProjectAccessChange={projectIds => void changeProjects(person, projectIds)} onRemoveAccess={() => setDialog("remove-access")} /> : null : null}
         {activeSection === "Commercial" && person.type === "Freelancer" ? <CommercialSection person={person} /> : null}
         {activeSection === "Notes and activity" ? <NotesActivitySection person={person} onSave={(notes) => { updatePersonNotes(person.id, notes); setToast("Internal notes saved"); }} /> : null}
       </div>
@@ -113,7 +133,7 @@ export function PersonProfilePage({ personId }: { personId: string }) {
 
       {dialog === "archive" ? <ArchivePersonDialog person={person} onClose={() => setDialog(null)} onArchive={() => { setPersonStatus(person.id, "Archived"); setDialog(null); setToast("Person archived"); }} /> : null}
       {dialog === "assign" ? <AssignPersonDialog person={person} onAssign={(projectId) => { setDialog(null); router.push(`/active-videos?project=${encodeURIComponent(projectId)}&section=team&assignPerson=${encodeURIComponent(person.id)}`); }} onClose={() => setDialog(null)} /> : null}
-      {dialog === "remove-access" ? <RemovePortalAccessDialog person={person} onClose={() => setDialog(null)} onRemove={() => { updatePersonProjectAccess(person.id, []); setPersonStatus(person.id, "Paused"); setDialog(null); setToast("Portal and project access removed"); }} /> : null}
+      {dialog === "remove-access" ? <RemovePortalAccessDialog person={person} onClose={() => setDialog(null)} onRemove={() => void changeProjects(person, [], true)} /> : null}
       {dialog === "delete" ? <DeletePersonDialog person={person} onClose={() => setDialog(null)} onDelete={() => { deletePerson(person.id); router.push("/people"); }} /> : null}
       {toast ? <div className="client-toast" role="status"><DsIcon name="check-circle" size={16} /><span className="label-s-semibold">{toast}</span></div> : null}
     </main>
