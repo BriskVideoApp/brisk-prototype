@@ -58,7 +58,7 @@ export function InvitedProjects({ client, onSignOut }: { client: TestSdkClient; 
         {!Object.keys(p.brief).length && <p>No Brief details yet.</p>}
         {(p.role === "client_owner" || p.role === "client_user") && <InternalProjectChat external disabled={false}
           read={() => readClientProjectChat(client, p.id)}
-          send={(request, body) => sendClientProjectMessage(client, p.id, request, body)} />}
+          send={(request: string, body: string) => sendClientProjectMessage(client, p.id, request, body)} />}
         {p.role === "client_owner" && <InviteTeammate client={client} project={p.id} />}
       </details>)}
       {work && !work.projects.length && !work.invitations.length && <p>You have no project invitations or assignments.</p>}
