@@ -118,6 +118,7 @@ export type ShareActionRowProps = {
   onApprove?: () => void;
   onUnapprove?: () => void;
   onSendToStudio?: (message: string) => void;
+  releaseStage?: (recipient: RequestReviewRecipient) => Promise<void>;
   onRequestReview?: (recipient: RequestReviewRecipient, message: string) => void;
   isApproved?: boolean;
   showApprove?: boolean;
@@ -217,6 +218,7 @@ export function ShareActionRow({
   onApprove,
   onUnapprove,
   onSendToStudio,
+  releaseStage,
   onRequestReview,
   isApproved = false,
   showApprove = true,
@@ -511,12 +513,26 @@ export function ShareActionRow({
     }, 2600);
   };
 
-  const performSend = () => {
+  const releaseInProgress = useRef(false);
+  const performSend = async () => {
+    if (releaseInProgress.current) return;
     if (sendsStageForReview && ensureReviewAccess
       && !ensureReviewAccess(selectedDestination, sendMessage.trim())) {
       setIsPopoverOpen(false);
       setIsSendConfirmationOpen(false);
       return;
+    }
+    if (releaseStage && sendsStageForReview && followUpKind !== "reminder") {
+      releaseInProgress.current = true;
+      try {
+        await releaseStage(selectedDestination);
+      } catch (error) {
+        setIsSendConfirmationOpen(false);
+        showActionToast(error instanceof Error ? error.message : "The Script could not be sent. Try again.");
+        return;
+      } finally {
+        releaseInProgress.current = false;
+      }
     }
     setIsPopoverOpen(false);
     setIsSendConfirmationOpen(false);
@@ -976,7 +992,8 @@ export function ShareActionRow({
 
       {isSendConfirmationOpen && typeof document !== "undefined" ? <ConfirmationDialog title={<>{followUpKind === "reminder" ? `Remind ${currentReviewCompanyName} to review the ${reviewSubjectTitle}?` : followUpKind === "updated" ? `Send updated ${reviewSubjectTitle} to ${currentReviewCompanyName}?` : isSimpleStageSend ? `Send ${reviewSubjectTitle} to ${submitCompanyName}` : sendsStageForReview ? `Send ${reviewSubjectTitle} to ${submitCompanyName}?` : `Send ${resolvedShareTitle} to ${resolvedSendCompanyName}?`}</>} description={isSimpleStageSend ? <span aria-live="polite">{mentionedMembers.length
             ? `Only ${formatMentionedPeople(mentionedMembers)} will be notified.`
-            : "Their project team will be notified and take it from here."}</span> : <>{followUpKind
+            : releaseStage ? "The client can open this version in Brisk."
+              : "Their project team will be notified and take it from here."}</span> : <>{followUpKind
             ? `This will send ${currentReviewCompanyName} another notification. The project will remain Waiting on ${currentReviewCompanyName}.`
             : sendsStageForReview
             ? isStudioFreelancer || userRole === "Studio Staff"

@@ -22,7 +22,7 @@ const stageInstructions = {
   masters: "Check the requested deliverables against the supplied versions, formats, duration and caption records. Identify mismatches and checks that require opening a file. Never certify media you have not inspected.",
 };
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
-export const stageReadRpcs = ["read_session_access", "read_project_access", "read_brief_draft"];
+export const stageReadRpcs = ["read_session_access", "read_project_access", "read_brief_draft", "read_work_script"];
 
 export async function stageModelContext(input: Record<string, unknown>, model: string, port: TestSessionPort, userId: string, signal: AbortSignal) {
   const { workspaceId, projectId, stage, prompt, projectName, studioGuidance, records, history } = input;
@@ -55,7 +55,29 @@ export async function stageModelContext(input: Record<string, unknown>, model: s
   };
   let guidance = studioGuidance;
   let name = projectName;
-  if (uuid.test(projectId)) {
+  if (input.sharedScriptVersion !== undefined) {
+    if (stage !== "script" || typeof input.sharedScriptVersion !== "string"
+      || !input.sharedScriptVersion.trim() || input.sharedScriptVersion.length > 240
+      || typeof input.sharedScriptRevision !== "number" || !Number.isSafeInteger(input.sharedScriptRevision)
+      || input.sharedScriptRevision < 0) throw new HttpError(422, "INVALID_CONTEXT");
+    // Resolve the selected version from exactly the same server document used by
+    // the editor. The script read enforces current Studio and project membership.
+    const head = record(await read("read_work_script", { p_studio: workspaceId, p_project: projectId }));
+    if (!head) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
+    if (head.revision !== input.sharedScriptRevision) throw new HttpError(409, "SCRIPT_CHANGED");
+    const doc = record(head.document);
+    if (doc) {
+      const version = Array.isArray(doc.versions)
+        ? doc.versions.map(record).find(value => value?.id === input.sharedScriptVersion) : null;
+      if (!version || !Array.isArray(version.rows)) throw new HttpError(422, "INVALID_CONTEXT");
+      const rows = version.rows.flatMap(value => {
+        const row = record(value);
+        return row && !row.deletedMeta
+          ? [{ id: row.id, words: row.words, visuals: row.visuals, durationSeconds: row.durationSeconds }] : [];
+      });
+      sources.push({ label: `Script ${String(version.label).slice(0, 80)}`, text: JSON.stringify(rows).slice(0, 12000) });
+    } else if (head?.revision !== 0) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
+  } else if (uuid.test(projectId)) {
     const access = record(await read("read_project_access", { p_project_id: projectId }));
     if (access?.project_id !== projectId || access.studio_id !== workspaceId || access.user_id !== userId || !["studio", "client", "freelancer"].includes(String(access.side))) throw new HttpError(403, "ACCESS_DENIED");
     if (access.side !== "studio") guidance = "";

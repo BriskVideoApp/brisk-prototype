@@ -1,5 +1,8 @@
 "use client";
 
+import { SharedScriptError, sharedScriptAccess } from "@/backend/shared-script";
+import { useSharedScript } from "@/components/script/useSharedScript";
+import { workFor } from "@/data/studio-work";
 import { useAskBriskStageSource } from "@/components/ai/BriskAiContext";
 import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/ConfirmationDialog";
 
@@ -54,6 +57,8 @@ import type { RequestReviewRecipient } from "@/components/share/RequestReviewMod
 import { TranscriptsPanel } from "@/components/script-transcripts/TranscriptsPanel";
 import { DsIcon, type DsIconName } from "@/components/video-review/DsIcon";
 import { mediaAssets } from "@/data/media";
+import { type SharedScriptDocument,
+  type ScriptVersionMeta, type VersionLatestAction, type VersionRoleLabel } from "@/data/shared-script";
 import { recoverLegacyScriptDraft } from "@/data/project-legacy-recovery";
 import {
   initialScriptComments,
@@ -105,11 +110,6 @@ type DocHistoryEntry = {
   time: string;
 };
 
-type ScriptVersionMeta = {
-  isMaster: boolean;
-  latestAction?: VersionLatestAction;
-};
-
 type StoredScriptDraft = {
   started?: boolean;
   versions: ScriptVersion[];
@@ -129,34 +129,6 @@ function isStoredScriptDraft(value: unknown): value is StoredScriptDraft {
     && typeof draft.lastSavedAt === "string"
     && !!draft.versionMetaById && typeof draft.versionMetaById === "object";
 }
-
-type VersionRoleLabel = "Studio" | "Customer";
-
-type VersionLatestAction =
-  | {
-      kind: "edited";
-      time: string;
-    }
-  | {
-      kind: "shared";
-      target: VersionRoleLabel;
-      date: string;
-    }
-  | {
-      kind: "viewed";
-      actor: VersionRoleLabel;
-      date: string;
-    }
-  | {
-      kind: "commented";
-      actor: VersionRoleLabel;
-      count: number;
-      date: string;
-    }
-  | {
-      kind: "silent";
-      date: string;
-    };
 
 type VersionStateLine = {
   icon: DsIconName;
@@ -209,7 +181,15 @@ export function ScriptPage({
   const { openAssistant, registerResponseDraftHandler } = useBriskAi();
   const { selectedRole } = usePrototypeRole();
   const viewer = usePrototypeViewer();
-  const { state: prototypeState, studioPreviewAccess } = usePrototypeState();
+  const { state: prototypeState, studioPreviewAccess, withReferenceClient } = usePrototypeState();
+  const studioId = prototypeState.session.activeWorkspaceId;
+  const actorId = prototypeState.session.activeUserId;
+  const studioWork = workFor(studioId);
+  const connected = process.env.NEXT_PUBLIC_BRISK_SHARED_SCRIPT === "enabled" && studioPreviewAccess === "ready"
+    && Boolean(studioWork?.hasProject(project.id));
+  const sharedAccess = useMemo(() => connected && studioWork
+    ? sharedScriptAccess(withReferenceClient, studioId, project.id, actorId, () => studioWork.sync()) : null,
+    [connected, studioWork, withReferenceClient, studioId, project.id, actorId]);
   const currentUserId = viewer?.chatUserId ?? "user-tom";
   const legacyDraftStorageKey = `brisk-script-draft-v1:${prototypeState.session.activeWorkspaceId}:${project.id}`;
   const draftStorageKey = isolateLegacyDraft
@@ -282,6 +262,7 @@ export function ScriptPage({
   const [lastSavedAt, setLastSavedAt] = useState(initialSavedAt);
   const [started, setStarted] = useState(false);
   const [loadedDraftKey, setLoadedDraftKey] = useState<string | null>(null);
+  const [legacyDraft, setLegacyDraft] = useState<StoredScriptDraft | null>(null);
   const [isAiPanelOpen, setIsAiPanelOpen] = useState(false);
   const [isAiPanelMinimised, setIsAiPanelMinimised] = useState(false);
   const [aiPanelPreset, setAiPanelPreset] = useState<ScriptAiPanelPreset | undefined>(undefined);
@@ -306,6 +287,42 @@ export function ScriptPage({
   const scriptTitleInputRef = useRef<HTMLInputElement | null>(null);
   const isCancellingScriptTitleRenameRef = useRef(false);
   const applyAiDraftRef = useRef<(response: BriskAiResponseDraft) => boolean>(() => false);
+  const sharedDocument = useMemo<SharedScriptDocument>(() => ({ started, versions, versionMetaById, comments }),
+    [started, versions, versionMetaById, comments]);
+
+  const emptySharedDocument = useRef(sharedDocument);
+
+  function showSharedDocument(document: SharedScriptDocument, versionId?: string) {
+    const restored = cloneVersions(document.versions);
+    const version = restored.find(candidate => candidate.id === versionId) ?? restored[restored.length - 1];
+    setStarted(document.started);
+    setVersions(restored);
+    setVersionMetaById(document.versionMetaById);
+    setComments(cloneComments(document.comments));
+    setSelectedVersionId(version.id);
+    setRows(cloneRows(version.rows));
+    setRowHistory([cloneRows(version.rows)]);
+    setHistoryIndex(0);
+    setIsScriptApproved(version.approvedSnapshot);
+    setPreviewVersionId(null);
+    setSelectionState({ lastRowId: null, selectedRowIds: new Set() });
+  }
+  const shared = useSharedScript(sharedAccess, `brisk-script-pending:${studioId}:${project.id}:${actorId}`, sharedDocument,
+    (snapshot, document, first) => {
+      if (document) {
+        showSharedDocument(document, first ? initialVersionId ?? undefined : selectedVersionId);
+        setLegacyDraft(null);
+      } else if (!snapshot.document && first) {
+        showSharedDocument(emptySharedDocument.current, initialVersionId ?? undefined);
+        try {
+          const raw = localStorage.getItem(draftStorageKey) ?? localStorage.getItem(legacyDraftStorageKey);
+          const parsed: unknown = raw ? JSON.parse(raw) : null;
+          setLegacyDraft(isStoredScriptDraft(parsed) ? recoverLegacyScriptDraft(parsed) : null);
+        } catch { setLegacyDraft(null); }
+      }
+      setLoadedDraftKey(draftStorageKey);
+    });
+  const scriptReady = loadedDraftKey === draftStorageKey && (!connected || (shared.status !== "loading" && shared.status !== "denied"));
   const selectedRows = rows.filter((row) => selectionState.selectedRowIds.has(row.id));
   const visibleRows = rows.filter((row) => !row.deletedMeta);
   const hasVisuals = visibleRows.some((row) => row.visuals.trim() || row.media.length > 0);
@@ -346,9 +363,10 @@ export function ScriptPage({
   const visibleOpenComments = openCommentRowId ? commentsByRow.get(openCommentRowId) ?? [] : [];
   const shouldShowAi = activeSubtabId === "transcripts" || !isCustomer || showAiToCustomer;
   const selectedVersion = versions.find((version) => version.id === selectedVersionId) ?? versions[versions.length - 1] ?? latestVersion;
-  useAskBriskStageSource(project.id, "script", () => loadedDraftKey === draftStorageKey && !previewVersionId ? {
+  useAskBriskStageSource(project.id, "script", () => scriptReady && !previewVersionId ? {
     scriptRowIds: visibleRows.map(row => row.id),
     hasScriptWords: totalWords > 0,
+    sharedScript: connected ? { version: selectedVersion.id, save: () => shared.flush(sharedDocument) } : undefined,
     label: `Script ${selectedVersion.label}`, versionQuery: `?version=${encodeURIComponent(selectedVersion.id)}`, text: JSON.stringify({
       transcripts: activeSubtabId === "transcripts" && !isCustomer ? projectTranscriptClips.map(clip => ({
         clip: clip.mediaAssetId, excerpts: clip.paragraphs.map(({ text, speakerName, startTimeSeconds }) => ({ text, speakerName, startTimeSeconds })),
@@ -423,6 +441,7 @@ export function ScriptPage({
   }, [scriptStageStatus.state]);
 
   useEffect(() => {
+    if (connected) return;
     try {
       const currentRaw = window.localStorage.getItem(draftStorageKey);
       const currentParsed: unknown = currentRaw ? JSON.parse(currentRaw) : null;
@@ -468,16 +487,16 @@ export function ScriptPage({
       // A damaged browser draft leaves the fixture available for this prototype.
     }
     setLoadedDraftKey(draftStorageKey);
-  }, [draftStorageKey, isolateLegacyDraft, legacyDraftStorageKey]);
+  }, [connected, draftStorageKey, isolateLegacyDraft, legacyDraftStorageKey]);
 
   useEffect(() => {
-    if (loadedDraftKey !== draftStorageKey) return;
+    if (connected || loadedDraftKey !== draftStorageKey) return;
     try {
       window.localStorage.setItem(draftStorageKey, JSON.stringify({ started, versions, versionMetaById, selectedVersionId, comments, lastSavedAt }));
     } catch {
       setSaveState("Saving...");
     }
-  }, [comments, draftStorageKey, lastSavedAt, loadedDraftKey, selectedVersionId, started, versionMetaById, versions]);
+  }, [connected, comments, draftStorageKey, lastSavedAt, loadedDraftKey, selectedVersionId, started, versionMetaById, versions]);
   useEffect(() => {
     if (loadedDraftKey !== draftStorageKey || scriptStageStatus.state !== "done") return;
     const hasVersionContent = versions.some((version) => version.rows.some((row) =>
@@ -624,6 +643,7 @@ export function ScriptPage({
   }, [floatingToolbar.visible]);
 
   const guardEditable = () => {
+    if (connected && !scriptReady) return false;
     if (isPreviewingVersion) {
       return false;
     }
@@ -1900,6 +1920,16 @@ export function ScriptPage({
     setToastMessage(includeVisuals ? "Words and visuals copied to clipboard" : "Words copied to clipboard");
   };
 
+  async function releaseScript(recipient: RequestReviewRecipient) {
+    if (recipient === "customer") {
+      try {
+        await shared.release(dropdownVersion.id, sharedDocument);
+      } catch (error) {
+        throw new Error(error instanceof SharedScriptError ? error.message : "Script release could not be confirmed. Try again.");
+      }
+    }
+  }
+
   const handleReviewRequestSent = (recipient: RequestReviewRecipient, message: string) => {
     setProjectStageStatus(project.id, "script", {
       state: "waiting",
@@ -1990,7 +2020,9 @@ export function ScriptPage({
           shortLabel: getVersionShortLabel(version),
           displayName: getVersionDisplayName(version, defaultVersionName),
           metaLabel: isCurrent
-            ? `Current • ${saveState === "Saving..." ? "Saving..." : `Saved ${formatSavedTime(lastSavedAt)}`}`
+            ? connected
+              ? (shared.status === "saving" ? "Current • Saving…" : shared.savedAt ? `Current • Saved ${formatSavedTime(new Date(shared.savedAt))}` : "Current")
+              : `Current • ${saveState === "Saving..." ? "Saving..." : `Saved ${formatSavedTime(lastSavedAt)}`}`
             : `Last edited ${getVersionLastEditedLabel(version, versionMeta)}`,
           isCurrent,
           isSelected: isPreviewing || (!previewVersionId && isCurrent),
@@ -2154,7 +2186,7 @@ export function ScriptPage({
     projectName: project.name,
     studioName: studioCompanyName,
     customerName: project.clientName,
-    shareUrl: `/projects/${project.id}/script?version=${encodeURIComponent(dropdownVersion.id)}`,
+    shareUrl: connected ? "/studio-onboard?view=invitations" : `/projects/${project.id}/script?version=${encodeURIComponent(dropdownVersion.id)}`,
   } satisfies ShareActionRowProps;
 
   const scriptDecisionActions = (
@@ -2177,6 +2209,7 @@ export function ScriptPage({
         approvedBy={dropdownVersion.approvedBy}
         isApproved={dropdownVersion.approvedSnapshot}
         onApprove={approveScript}
+        releaseStage={connected ? releaseScript : undefined}
         onRequestReview={handleReviewRequestSent}
         onSendToStudio={sendCurrentVersionToStudio}
         onUnapprove={() => unapproveScript(true)}
@@ -2188,8 +2221,8 @@ export function ScriptPage({
     && versions.length === 1 && !selectedVersion.approvedSnapshot && !comments.length
     && !hasScriptContent && rows.every(row => row.id === emptyScriptRowId && !row.deletedMeta && !row.source)
     && canActOnProject(viewer, project, prototypeState, "edit", "script");
-  const showStart = isNewScript && loadedDraftKey === draftStorageKey;
-  const showDocument = activeSubtabId === "script" && !isNewScript;
+  const showStart = isNewScript && scriptReady;
+  const showDocument = scriptReady && activeSubtabId === "script" && !isNewScript;
   const canDraft = studioPreviewAccess === "ready" || project.id === "loom-launch-film";
 
   return (
@@ -2199,7 +2232,7 @@ export function ScriptPage({
         activeUtility={activeSubtabId === "transcripts" ? "media" : undefined}
         project={project}
         showProjectShare={false}
-        actions={activeSubtabId === "script" ? <StageShareControl {...scriptShareProps} allowProjectScope initialLinkOpens="stageOnly" /> : undefined}
+        actions={scriptReady && activeSubtabId === "script" ? <StageShareControl {...scriptShareProps} allowProjectScope initialLinkOpens="stageOnly" /> : undefined}
       />
 
       {showDocument ? renderDocumentHeader() : null}
@@ -2208,6 +2241,26 @@ export function ScriptPage({
         className={`script-body ${isCommentsOverviewOpen ? "comments-overview-open" : ""}`}
         ref={scriptBodyRef}
       >
+        {connected && shared.status === "conflict" ? <section className="brief-section-panel" aria-label="Script changed">
+          <p role="status">A teammate saved a newer Script. Your edits are kept in this browser.</p>
+          <Button variant="secondary" size="S" onClick={() => {
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(new Blob([JSON.stringify(sharedDocument, null, 2)], { type: "application/json" }));
+            link.download = "script-recovery.json";
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+          }}>Download my draft</Button>
+          <Button variant="secondary" size="S" onClick={() => {
+            if (shared.openSaved()) setLoadedDraftKey(null);
+            else setToastMessage("Couldn’t keep a recovery copy. Download your draft first.");
+          }}>Open saved Script</Button>
+        </section> : null}
+        {connected && shared.status === "error" ? <div className="brief-section-panel">
+          <p role="status">Brisk couldn’t sync this Script.</p>
+          <Button variant="secondary" size="S" onClick={() => shared.retry()}>Retry sync</Button>
+        </div> : null}
+        {connected && shared.status === "denied" ? <p role="status">Your access to this Script has changed.</p> : null}
+        {connected && shared.status === "loading" ? <p role="status">Opening shared Script…</p> : null}
         {showStart ? (
           <div className="brief-landing-centre" aria-labelledby="script-start-heading">
             <h1 id="script-start-heading">How would you like to start your script?</h1>
@@ -2220,6 +2273,10 @@ export function ScriptPage({
                 openAssistant({ scriptDraftProjectId: project.id, prompt: "Help me write the first draft of this script from the Brief." });
               }}><DsIcon name="star-four" size={16} />Draft with Brisk</Button>
             </div>
+            {legacyDraft ? <Button variant="secondary" size="S" onClick={() => {
+              showSharedDocument({ ...legacyDraft, started: true }, legacyDraft.selectedVersionId);
+              setLegacyDraft(null);
+            }}>Use draft from this browser</Button> : null}
             {!canDraft ? <p className="brief-landing-guidance paragraph-s">Brisk drafting is available in the connected Studio preview.</p> : null}
           </div>
         ) : showDocument ? (

@@ -75,6 +75,7 @@ type StageExcerpt = {
   versionQuery?: string;
   hasScriptWords?: boolean;
   scriptRowIds?: string[];
+  sharedScript?: { version: string; save(): Promise<number> };
   captureFrames?: () => Promise<string | undefined>;
 };
 type StageReader = { projectId: string; stage: BriskAiStage; read: () => StageExcerpt | null };

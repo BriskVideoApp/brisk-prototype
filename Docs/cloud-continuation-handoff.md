@@ -595,3 +595,32 @@ are enabled on that preview. Live AI is disabled. Deployment receipt:
 The signed-in playback and timestamped note reopen are pending. The exact
 browser steps and read-only database verification are in that evidence folder.
 This is the one synthetic Mux proof. No legacy Bubble webhook settings changed.
+
+## 29 November - shared Script for the ChopChop pilot
+
+The normal Script editor saves a Studio-private document for each connected
+project. A save requires the last acknowledged revision. If another teammate
+saved first, the editor retains the pending work and offers a recovery copy.
+Older browser drafts can be imported by Staff when the server has no Script.
+
+Send to Client publishes Words and Visuals from the exact saved version.
+Clients open the released Script from Your projects after accepting their
+invitation. Later edits need a new send. Studio comments, deleted rows, media
+references and transcript metadata stay in the working document. Ask Brisk
+reads the selected saved revision through the same authenticated Script read.
+
+Production needs a separate Supabase project, a confirmed address, configured
+sign-in and a verified first ChopChop Studio. The current browser connection
+and sign-in configuration are bound to the synthetic preview. Add production
+configuration for the selected database and exact origin before serving real
+data. Run the working-schema migrations against a fresh database, leaving out
+the legacy synthetic AI allowance fixtures. Verify backup restoration and
+all five roles before inviting the team.
+
+The next shared production stage is Edit. Join persistent review versions to
+private Mux playback and keep originals in assigned Shade folders. Verify a
+Staff upload, playback from a second session, exact-version release and Client
+review before adding Masters. Mux upload/signing access, a verified Shade
+project root and a verified Resend sender still need configuration. Resend
+invitation delivery has a disabled integration in preview. Review alerts and
+reminders still need to be connected.

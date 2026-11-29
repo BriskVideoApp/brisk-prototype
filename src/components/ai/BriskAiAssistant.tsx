@@ -397,7 +397,8 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
           messages: briefStates[contextProject.id]?.messages, logline: briefStates[contextProject.id]?.logline?.text,
         }) : JSON.stringify(Object.values(brief.fields)
           .filter(field => field.value && field.id !== "referenceVideos" && !brief.configuration.excludedFieldIds.includes(field.id)).map(({ label, value, source }) => ({ label, value, source }))) });
-        if (stageExcerpt) records.push(stageExcerpt);
+        const sharedScriptRevision = await stageExcerpt?.sharedScript?.save();
+        if (stageExcerpt && !stageExcerpt.sharedScript) records.push(stageExcerpt);
         if (composerSources.length || referenceSources.length) {
           records.push({ label: referenceSources.length && !composerSources.length ? "Studio reference notes" : "Attached references", text: JSON.stringify([
             ...referenceSources.map(source => ({ label: source.label, studioNotes: source.detail, availableMaterial: "Studio notes only" })),
@@ -412,7 +413,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
         const reply = await fetch("/api/test/ask-brisk/stage", {
           method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
           body: JSON.stringify({ workspaceId: model.state.session.activeWorkspaceId, projectId: contextProject.id,
-            projectName: contextProject.name, stage, prompt, history, referenceImage: image && image.length <= briefReferenceImageLimit ? image : undefined,
+            projectName: contextProject.name, stage, prompt, history, sharedScriptVersion: stageExcerpt?.sharedScript?.version, sharedScriptRevision, referenceImage: image && image.length <= briefReferenceImageLimit ? image : undefined,
             studioGuidance: selectedRole === "Studio Staff" ? [
               playbook.customInstructions, selectedApproach.description, playbook.creativePrinciples, playbook.productionPrinciples,
               playbook.alwaysConsider, playbook.avoid && `Avoid: ${playbook.avoid}`, `${playbook.tone}. ${playbook.responseLength} replies.`,
@@ -420,6 +421,10 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
             records: records.map(({ label, text }) => ({ label: label.slice(0, 150), text: text.length > 10000 ? text.slice(0, 9950) + " [excerpt continues in source]" : text })) }),
           signal: controller.signal, redirect: "error", mode: "same-origin", cache: "no-store",
         });
+        if (reply.status === 409 && stageExcerpt?.sharedScript) {
+          const problem = await reply.clone().json().catch(() => null);
+          if (problem?.error?.code === "SCRIPT_CHANGED") throw new Error("A teammate updated the Script. Reload the latest Script and try again.");
+        }
         if (!reply.ok) throw new Error(reply.status === 409 ? "The preview AI budget is too low for another reply."
           : reply.status === 403 ? "Brisk could not verify access to this project."
           : reply.status === 422 ? "Shorten your message and try again." : "Brisk couldn’t complete this reply. Please try again.");

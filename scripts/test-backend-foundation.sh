@@ -290,3 +290,8 @@ for file in supabase/migrations/202611290001_shared_studio_work.sql \
   docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/$file"
 done
 echo "Studio invitations and Client Chat acceptance passed"
+
+for file in supabase/migrations/20261129100121_shared_work_scripts.sql supabase/tests/shared_work_scripts_test.sql; do
+  docker --host=unix:///var/run/docker.sock exec -i "$container_name" psql -v ON_ERROR_STOP=1 -U postgres < "$repo_root/$file"
+done
+echo "Shared Script and release acceptance passed"
