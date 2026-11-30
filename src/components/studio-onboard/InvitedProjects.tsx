@@ -54,24 +54,30 @@ export function InvitedProjects({ client, onSignOut }: { client: TestSdkClient; 
       {work?.invitations.map(i => <div key={i.id} className="studio-setup-settings-row"><div>
         <strong>{i.name}</strong><p>{projectRoleLabels[i.role]}</p></div>
         <Button size="S" disabled={accepting} onClick={() => void accept(i.id, i.role === "studio_admin" || i.role === "studio_staff")}>Accept invitation</Button></div>)}
-      {work?.projects.map(p => <details key={p.id}><summary>{p.name}</summary>
-        <h2>Brief</h2><dl>{Object.entries(fields).map(([key,label]) => p.brief[key] &&
-          <div key={key}><dt>{label}</dt><dd>{p.brief[key]}</dd></div>)}</dl>
-        {!Object.keys(p.brief).length && <p>No Brief details yet.</p>}
-        {process.env.NEXT_PUBLIC_BRISK_SHARED_SCRIPT === "enabled" && (p.role === "client_owner" || p.role === "client_user")
-          && <ReleasedScriptPanel client={client} project={p.id} />}
-        {process.env.NEXT_PUBLIC_BRISK_SHARED_EDIT === "enabled" && (p.role === "client_owner" || p.role === "client_user")
-          && <ReleasedEditPanel client={client} project={p.id} />}
-        {(p.role === "client_owner" || p.role === "client_user") && <InternalProjectChat external disabled={false}
-          read={() => readClientProjectChat(client, p.id)}
-          send={(request: string, body: string) => sendClientProjectMessage(client, p.id, request, body)} />}
-        {p.role === "client_owner" && <InviteTeammate client={client} project={p.id} />}
-      </details>)}
+      {work?.projects.map(project => <InvitedProject key={project.id} client={client} project={project} />)}
       {work && !work.projects.length && !work.invitations.length && <p>You have no project invitations or assignments.</p>}
       <Button size="S" variant="secondary" onClick={onSignOut}>Sign out</Button>
     </section></main></div>;
 }
 
+function InvitedProject({ client, project }: { client: TestSdkClient; project: InvitedWork["projects"][number] }) {
+  const { id, role, name, brief } = project;
+  const [open, setOpen] = useState(false);
+  const readChat = useCallback(() => readClientProjectChat(client, id), [client, id]);
+  const isClient = role === "client_owner" || role === "client_user";
+  return <details onToggle={event => {
+    if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
+  }}><summary>{name}</summary>
+    <h2>Brief</h2><dl>{Object.entries(fields).map(([key, label]) => brief[key] &&
+      <div key={key}><dt>{label}</dt><dd>{brief[key]}</dd></div>)}</dl>
+    {!Object.keys(brief).length && <p>No Brief details yet.</p>}
+    {process.env.NEXT_PUBLIC_BRISK_SHARED_SCRIPT === "enabled" && isClient && <ReleasedScriptPanel client={client} project={id} />}
+    {process.env.NEXT_PUBLIC_BRISK_SHARED_EDIT === "enabled" && isClient && <ReleasedEditPanel client={client} project={id} />}
+    {isClient && <InternalProjectChat external disabled={false} autoRefresh={open} read={readChat}
+      send={(request: string, body: string) => sendClientProjectMessage(client, id, request, body)} />}
+    {role === "client_owner" && <InviteTeammate client={client} project={id} />}
+  </details>;
+}
 
 function InviteTeammate({ client, project }: { client: TestSdkClient; project: string }) {
   const [open, setOpen] = useState(false);

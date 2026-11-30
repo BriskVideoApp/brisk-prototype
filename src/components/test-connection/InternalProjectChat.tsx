@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { Textarea } from "../../../Brisk DS/src/app/components/Textarea";
 import { TestSessionError } from "@/backend/test-session";
@@ -9,6 +9,8 @@ import type { InternalProjectChatMessage } from "@/backend/connected-test-workfl
 import { BriefAssistantPanel } from "./BriefAssistantPanel";
 
 type Attempt = { requestId: string; body: string };
+const readError = "Messages could not be loaded. Check your access and refresh.";
+const refreshInterval = 15_000;
 
 type ChatPanelProps = {
   read: () => Promise<InternalProjectChatMessage[]>;
@@ -16,6 +18,7 @@ type ChatPanelProps = {
   disabled: boolean;
   synthetic?: boolean;
   external?: boolean;
+  autoRefresh?: boolean;
 };
 
 type PreviewChatProps = Pick<ChatPanelProps, "disabled"> & {
@@ -33,20 +36,57 @@ export function InternalProjectChat(props: ChatPanelProps | PreviewChatProps) {
   return <ProjectChatPanel {...props} />;
 }
 
-function ProjectChatPanel({ read, send, disabled, synthetic = false, external = false }: ChatPanelProps) {
+function ProjectChatPanel({ read, send, disabled, synthetic = false, external = false, autoRefresh = false }: ChatPanelProps) {
   const [messages, setMessages] = useState<InternalProjectChatMessage[] | null>(null);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<Attempt | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
+  const readGeneration = useRef(0);
   const blocked = disabled || busy;
   const text = draft.trim();
   const valid = Boolean(text) && new TextEncoder().encode(text).length <= 4000;
 
+  useEffect(() => {
+    if (!autoRefresh || disabled) return;
+    let active = true;
+    let reading = false;
+
+    async function sync() {
+      if (reading || running.current || document.visibilityState === "hidden") return;
+      reading = true;
+      const generation = readGeneration.current;
+      try {
+        const latest = await read();
+        if (active && generation === readGeneration.current) {
+          setMessages(latest);
+          setStatus(current => current === readError ? "" : current);
+        }
+      } catch {
+        if (active && generation === readGeneration.current) {
+          setMessages(null);
+          setStatus(readError);
+        }
+      } finally {
+        reading = false;
+      }
+    }
+
+    void sync();
+    const timer = window.setInterval(sync, refreshInterval);
+    window.addEventListener("focus", sync);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", sync);
+    };
+  }, [autoRefresh, disabled, read]);
+
   async function refresh() {
     if (disabled || running.current) return;
     running.current = true;
+    readGeneration.current++;
     setBusy(true);
     setMessages(null);
     setStatus("Loading messages.");
@@ -54,7 +94,7 @@ function ProjectChatPanel({ read, send, disabled, synthetic = false, external = 
       setMessages(await read());
       setStatus("");
     } catch {
-      setStatus("Messages could not be loaded. Check your access and refresh.");
+      setStatus(readError);
     } finally {
       running.current = false;
       setBusy(false);
@@ -66,6 +106,7 @@ function ProjectChatPanel({ read, send, disabled, synthetic = false, external = 
     if (disabled || running.current || (!pending && !valid)) return;
     const attempt = pending ?? { requestId: crypto.randomUUID(), body: text };
     running.current = true;
+    readGeneration.current++;
     setBusy(true);
     setStatus("Sending message.");
     try {
