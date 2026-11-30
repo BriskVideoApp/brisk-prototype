@@ -624,3 +624,128 @@ review before adding Masters. Mux upload/signing access, a verified Shade
 project root and a verified Resend sender still need configuration. Resend
 invitation delivery has a disabled integration in preview. Review alerts and
 reminders still need to be connected.
+
+## 30 November - live Brisk address confirmed
+
+Tom chose `https://my.briskapp.io` for the signed-in Brisk app, starting with
+ChopChop. The public marketing and waitlist site will continue at
+`https://briskapp.io`. Tom approved creating the empty `brisk-app` Vercel
+project under `brisk1`.
+
+The existing `brisk1/brisk-prototype` Vercel project serves the protected
+`brisk-studio-preview-brisk1.vercel.app` preview and has an older production
+deployment at `brisk-prototype.vercel.app`. A dedicated production project
+will let both existing addresses continue serving their current builds.
+The Vercel API confirmed the team and returned HTTP 403 on project creation
+with "You don't have permission to create the project." A follow-up lookup
+still returned HTTP 404 for `brisk-app`. The existing production and preview
+deployment IDs matched the preflight.
+
+Tom created `brisk-app` from his Vercel session. His Brisk team dashboard
+shows the project with no production deployment and a Connect Git action.
+The cloud credential could not independently read the new project through
+the API.
+
+Tom connected `my.briskapp.io` to Production in the new project and saved
+the GoDaddy CNAME for `my` to `10cfa180de006555.vercel-dns-017.com.`.
+The [Domains dashboard](https://vercel.com/brisk1/brisk-app/settings/domains)
+shows the domain is properly configured and awaiting a production
+deployment. Its default Vercel hostname is `brisk-app-blue.vercel.app`.
+
+Next, prepare the production Supabase connection and sign-in for the
+exact `https://my.briskapp.io` origin before deploying. Verify HTTPS and
+signed-in access on that hostname after the first production deployment.
+
+Tom approved the additional US$10 per month for the Brisk Supabase project
+`brisk-production`. The project was created in Sydney (`ap-southeast-2`)
+and Supabase reports `ACTIVE_HEALTHY`. Its reference is
+`rfwavxyxgxcezfhsznjq` and its public API base URL is
+`https://rfwavxyxgxcezfhsznjq.supabase.co`. A read-only check confirmed that
+it is awaiting the Brisk schema. `brisk-foundation-test` is the existing
+Sydney project used by the protected preview.
+
+Tom has the Brisk Production Mux upload and playback signing credentials
+stored privately. The production configuration and a manifest of variable
+names can be prepared locally. The import and activation of provider
+credentials are separate from creating the empty Vercel project.
+
+### Production schema and sign-in prepared locally
+
+The [production migration list](../supabase/setup/production-migrations.txt)
+selects 20 migrations for a fresh database. It includes shared Studio work,
+enrolled owner setup, invitations, client Chat, Script and Edit. It omits the
+synthetic workspace and AI allowances, the internal review pilot, and the
+preview-bound reference video storage policies. The disposable PostgreSQL 17
+rehearsal confirmed that the schema starts empty and passed the existing owner
+setup, invitations, Chat, Script and Edit permission checks.
+
+Local browser checks used simulated Auth and database responses. The live
+hostname configuration redirected a signed-out visitor to Google sign-in.
+A simulated Staff session reopened the workspace with the role returned by
+the database and the test controls hidden. TypeScript and 75 focused tests
+passed. A read-only check found PostgreSQL 17.12 and an empty migration
+history on `brisk-production` before rollout.
+
+Tom approved applying the 20 migrations. Supabase's migration API applied
+them in order to `brisk-production`. The
+[production receipt](../supabase/setup/production-migration-receipt.tsv)
+maps each SQL file and SHA-256 checksum to its generated Supabase version.
+Use this receipt for future deployment planning, since the production
+versions differ from the filenames. Production has zero Auth accounts,
+Studios and enrolled owners. Read-only checks confirmed private shared
+tables, anonymous access denied on the checked commands, and server-only
+registration of Edit uploads. A direct call to the signup function refused
+an uninvited Google address. The preview's migration history still has 31
+entries and ends with its original shared Edit migration.
+
+Tom approved the production URL, signup hook and restricted Data API
+configuration. The Supabase Management API returned HTTP 403 for both
+settings reads and for the scoped Auth update. The cloud SQL connection
+confirmed the signup function and API schema exist. An account with
+production settings permission can complete the steps below in the
+[production dashboard](https://supabase.com/dashboard/project/rfwavxyxgxcezfhsznjq).
+The API schema should be added to the current Exposed schemas list.
+
+Tom set up the production URLs, invite-only hook and restricted schema in
+the dashboard walkthrough. He created a separate `Brisk Production` Google
+OAuth web client with the production origin and Supabase callback, then
+confirmed saving the Google provider in `brisk-production`. The cloud
+connection can verify database permissions but still lacks settings read
+access. A read-only check found zero accounts, Studios and owner enrolments.
+Tom then approved enrolling his ChopChop Google address as the first
+owner. Production has exactly one enrolled owner. A direct hook check
+allows that Google address and refuses an unrelated address. The first
+live sign-in will create the Auth account and let Tom set up ChopChop.
+
+Tom's `brisk-app` dashboard shows all four production configuration
+variables saved for Production, with Vercel system variables enabled.
+The cloud Vercel credential still returns HTTP 404 for this project.
+The tested production code is in the cloud working tree. GitHub's
+`codex/backend-foundation` still points to `ad85e0e` and `main` points to
+the older prototype. Confirm the source checkpoint and production staging
+approval before creating the first build. The staging plan is to build for
+Production without assigning the live hostname, then verify the release
+before assigning `my.briskapp.io`.
+
+1. Add `brisk_test_api` to the Supabase Data API exposed schemas, leaving
+   the underlying Brisk tables and private functions outside the Data API.
+   Enable the Before User Created hook
+   `brisk_private.before_google_signup` before enabling Google sign-in.
+   This hook permits an enrolled first owner or active invitee. Confirm the
+   founding owner's exact Google account before enrolling it.
+2. Give Supabase Auth the site URL `https://my.briskapp.io` and the exact
+   redirect URL `https://my.briskapp.io/studio-onboard`. Give the production
+   Google OAuth web client the callback
+   `https://rfwavxyxgxcezfhsznjq.supabase.co/auth/v1/callback`. Google
+   provider credentials belong in Supabase Auth.
+3. On the `brisk-app` Production deployment, set
+   `BRISK_PRODUCTION_ORIGIN=https://my.briskapp.io`,
+   `NEXT_PUBLIC_SUPABASE_URL=https://rfwavxyxgxcezfhsznjq.supabase.co` and
+   `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` to the production publishable key.
+   Enable `BRISK_PRODUCTION_ENABLED=true` on the approved build. This
+   connection is separate from the protected test preview.
+4. Verify an unrelated account is refused, the enrolled owner can finish
+   setting up ChopChop, and an invited teammate can open the workspace with
+   their database-assigned role. Verify an invited client only sees their
+   assigned project. Check these on the live hostname before inviting the
+   wider team. Mux, Resend, Shade and Ask Brisk activation follow separately.

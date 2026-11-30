@@ -3,7 +3,7 @@
 import { usePrototypeRole } from "@/components/navigation/PrototypeRoleContext";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { testConnectionReady, type TestConnectionConfig } from "@/backend/connected-test-workflow";
+import { studioConnectionReady, type TestConnectionConfig } from "@/backend/connected-test-workflow";
 import { maxStudioNameLength, validStudioName } from "@/backend/first-studio";
 import { requestFirstStudio, requestStudioOwnerName } from "@/backend/first-studio-client";
 import { createGoogleStudioClient, finishGoogleStudioSignIn, googleStudioSignInUrl, hasStoredStudioSession,
@@ -70,7 +70,7 @@ export function GoogleStudioOnboard({ config, signupEnabled = false, ownerNameEn
   }, []);
 
   useEffect(() => {
-    const isReady = testConnectionReady(config, location.origin);
+    const isReady = studioConnectionReady(config, location.origin);
     setReady(isReady);
     if (!isReady) return;
     if (!callback.current) {
@@ -87,7 +87,8 @@ export function GoogleStudioOnboard({ config, signupEnabled = false, ownerNameEn
       callback.current = Promise.resolve().then(async () => {
         if (failed) throw new Error("Google sign-in was interrupted.");
         const active = getClient();
-        const options = { signupEnabled, fullFlowEnabled, ownerNameEnabled, invitations: sessionStorage.getItem("brisk-open-invitations") === "1" };
+        const options = { signupEnabled, fullFlowEnabled, ownerNameEnabled, production: config.deploymentMode === "production",
+          invitations: sessionStorage.getItem("brisk-open-invitations") === "1" };
         return code ? finishGoogleStudioSignIn(active, code, flowId, options) : resumeStudioSignIn(active, options);
       }).catch(async (error: unknown) => {
         if (!restoring) await endSession();
@@ -101,7 +102,8 @@ export function GoogleStudioOnboard({ config, signupEnabled = false, ownerNameEn
       if (!mounted) return;
       if (result === "unavailable") {
         await endSession();
-        if (mounted) setMessage("This account has no access to the test Studio. Choose a test account and try again.");
+        if (mounted) setMessage(config.deploymentMode === "production" ? "This account has no Brisk invitation or Studio access."
+          : "This account has no access to the test Studio. Choose a test account and try again.");
         return;
       }
       if (result === "references") {
@@ -208,7 +210,7 @@ export function GoogleStudioOnboard({ config, signupEnabled = false, ownerNameEn
       createStudio={name => requestFirstStudio(getClient(), name)} signOut={() => void signOut()} />;
   }
   return <StudioOnboardScreen googleSignIn={{ busy: ready !== true || busy, signedIn: destination === "setup",
-    message: ready === false ? "Sign-in is unavailable on this preview." : message,
+    message: ready === false ? "Sign-in is unavailable." : message,
     onStart: () => void start(), onSignOut: () => void signOut(),
     email: emailSignInEnabled ? { requested: emailRequested, request: email => void requestEmail(email),
       reset: () => setEmailRequested(false) } : undefined }} />;

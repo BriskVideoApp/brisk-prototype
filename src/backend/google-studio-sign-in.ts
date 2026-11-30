@@ -1,10 +1,10 @@
-import { testConnectionReady, testStudioId, type TestConnectionConfig } from "./connected-test-workflow";
+import { studioConnectionReady, testStudioId, type TestConnectionConfig } from "./connected-test-workflow";
 import { readInvitedWork } from "./invited-work";
 import type { FirstStudio } from "./first-studio";
 import { requestMemberWorkSetup, requestFirstStudio, requestStudioOnboarding, requestStudioOwnerName, StudioOnboardingAccessDenied } from "./first-studio-client";
 import type { StudioOnboardingState } from "./studio-onboarding";
 import { withTestRequestDeadline } from "./test-request-deadline";
-import { createTestClient, type TestSdkClient } from "./test-session";
+import { createStudioClient, type TestSdkClient } from "./test-session";
 
 const verifierLifetimeMs = 60 * 60 * 1000;
 const studioSignInKey = "brisk-studio-sign-in";
@@ -12,7 +12,7 @@ const studioSignInKey = "brisk-studio-sign-in";
 // A distinct name keeps the account session outside the prototype scenario reset.
 export const studioBrowserSessionKey = "sb-brisk-studio-preview-session";
 
-type StudioEntryOptions = { invitations?: boolean; signupEnabled?: boolean; ownerNameEnabled?: boolean; fullFlowEnabled?: boolean };
+type StudioEntryOptions = { invitations?: boolean; signupEnabled?: boolean; ownerNameEnabled?: boolean; fullFlowEnabled?: boolean; production?: boolean };
 
 export type StudioSignInDestination = "workspace" | "invited-projects" | "setup" | "references" | "unavailable" | {
   firstStudio: FirstStudio | null;
@@ -43,7 +43,7 @@ export async function signOutStudioClient(client: TestSdkClient, browserStorage?
 
 export function createGoogleStudioClient(config: TestConnectionConfig, origin: string, tabStorage: Storage,
   crossTabStorage?: Storage, retainSession = false) {
-  if (!testConnectionReady(config, origin)) return null;
+  if (!studioConnectionReady(config, origin)) return null;
   const tabKey = "brisk-studio-google-tab";
   const previousTabId = tabStorage.getItem(tabKey);
   const tabId = previousTabId && /^[0-9a-f-]{36}$/.test(previousTabId) ? previousTabId : crypto.randomUUID();
@@ -63,7 +63,7 @@ export function createGoogleStudioClient(config: TestConnectionConfig, origin: s
     verifierStorage.removeItem(key);
     return null;
   }
-  return createTestClient(config, { storageKey, storage: {
+  return createStudioClient(config, origin, { storageKey, storage: {
     getItem: (key) => isVerifier(key) ? readVerifier(key)
       : retainedStorage && key === storageKey ? retainedStorage.getItem(studioBrowserSessionKey) || null : memory.get(key) ?? null,
     setItem: (key, value) => {
@@ -86,7 +86,7 @@ export function createGoogleStudioClient(config: TestConnectionConfig, origin: s
 
 export async function requestStudioEmailSignIn(client: TestSdkClient, config: TestConnectionConfig, origin: string, workEmail: string, invitation = false) {
   const email = workEmail.trim().toLowerCase();
-  if (!testConnectionReady(config, origin) || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) {
+  if (!studioConnectionReady(config, origin) || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) {
     throw new Error("Enter a valid work email to continue.");
   }
   const { error } = await withTestRequestDeadline(() => client.auth.signInWithOtp({ email, options: {
@@ -98,7 +98,7 @@ export async function requestStudioEmailSignIn(client: TestSdkClient, config: Te
 }
 
 export async function googleStudioSignInUrl(client: TestSdkClient, config: TestConnectionConfig, origin: string) {
-  if (!testConnectionReady(config, origin)) throw new Error("The test sign-in is unavailable.");
+  if (!studioConnectionReady(config, origin)) throw new Error("Sign-in is unavailable.");
   const { data, error } = await client.auth.signInWithOAuth({ provider: "google", options: {
     redirectTo: new URL("/studio-onboard", origin).href,
     skipBrowserRedirect: true,
@@ -132,7 +132,7 @@ export async function resumeStudioSignIn(client: TestSdkClient, options: StudioE
 }
 
 async function openStudioSignIn(client: TestSdkClient, userId: string, {
-  signupEnabled, fullFlowEnabled, ownerNameEnabled, invitations,
+  signupEnabled, fullFlowEnabled, ownerNameEnabled, invitations, production,
 }: StudioEntryOptions): Promise<StudioSignInDestination> {
   if (invitations && fullFlowEnabled) {
     const actor = await withTestRequestDeadline(() => client.auth.getUser());
@@ -154,11 +154,11 @@ async function openStudioSignIn(client: TestSdkClient, userId: string, {
     if (setup?.finished && setup.profile) return { firstStudio: setup.studio, needsOwnerName: false, setup };
   }
 
-  const access = await verifyStudioSignIn(client, userId);
+  const access = await verifyStudioSignIn(client, userId, !production);
   if (typeof access === "object") {
     if (!fullFlowEnabled) return "unavailable";
     const member = await requestMemberWorkSetup(client);
-    if (!member) return "references";
+    if (!member) return production ? "unavailable" : "references";
     const role = access.studios.find(s => s.studio_id === member.studio.studioId)?.access_level;
     if (!role) throw new Error("Studio access changed. Sign in again.");
     return {firstStudio:member.studio, setup:member, needsOwnerName:false, memberEntry:role === "studio_staff"};
@@ -175,7 +175,7 @@ async function openStudioSignIn(client: TestSdkClient, userId: string, {
   return { firstStudio, needsOwnerName, setup };
 }
 
-async function verifyStudioSignIn(client: TestSdkClient, userId: string) {
+async function verifyStudioSignIn(client: TestSdkClient, userId: string, allowTestWorkspace: boolean) {
   const verified = await withTestRequestDeadline(() => client.auth.getUser());
   if (verified.error || verified.data.user?.id !== userId) throw new Error("The Google session could not be verified.");
 
@@ -184,7 +184,7 @@ async function verifyStudioSignIn(client: TestSdkClient, userId: string) {
   const data = object(access.data);
   if (access.error || data?.user_id !== verified.data.user.id || !Array.isArray(data.studio_memberships)
     || !Array.isArray(data.client_memberships)) throw new Error("Studio access could not be verified.");
-  if (data.studio_memberships.some(value => {
+  if (allowTestWorkspace && data.studio_memberships.some(value => {
     const member = object(value);
     return member?.studio_id === testStudioId && (member.access_level === "studio_admin" || member.access_level === "studio_staff");
   })) return "workspace";

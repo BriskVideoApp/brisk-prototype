@@ -3,6 +3,8 @@ import type { SupportedStorage } from "@supabase/supabase-js";
 import type { BriefRpc } from "./brief-draft-boundary";
 import type { ProjectCreationRpc } from "./project-creation-boundary";
 import { withTestRequestDeadline } from "./test-request-deadline";
+import { productionStudioDatabase, productionStudioReady } from "./production-studio-config";
+import type { TestConnectionConfig } from "./connected-test-workflow";
 
 const testUrl = "https://ujfxeoyfpobxvvhdxqnu.supabase.co";
 const commands = new Set([
@@ -24,7 +26,17 @@ export function createTestClient(config: { enabled?: string; url?: string; publi
   if (config.url !== testUrl || !/^sb_publishable_[A-Za-z0-9_-]+$/.test(config.publishableKey ?? "")) {
     throw new Error("The isolated test connection is not configured");
   }
-  return createClient(testUrl, config.publishableKey!, {
+  return studioClient(testUrl, config.publishableKey!, googlePkce);
+}
+
+export function createStudioClient(config: TestConnectionConfig, origin: string,
+  googlePkce: { storageKey: string; storage: SupportedStorage }) {
+  if (config.deploymentMode !== "production") return createTestClient(config, googlePkce);
+  return productionStudioReady(config, origin) ? studioClient(productionStudioDatabase, config.publishableKey!, googlePkce) : null;
+}
+
+function studioClient(url: string, key: string, googlePkce?: { storageKey: string; storage: SupportedStorage }) {
+  return createClient(url, key, {
     db: { schema: "brisk_test_api" },
     auth: { persistSession: Boolean(googlePkce), autoRefreshToken: true, detectSessionInUrl: false,
       ...(googlePkce ? { flowType: "pkce" as const, ...googlePkce } : {}) },

@@ -4,6 +4,7 @@ import { internalCut, type InternalCutDraft, type InternalCutNote } from "./inte
 import { studioChatActions, studioCutActions, type InternalProjectChatMessage } from "./studio-review-actions";
 import { prepareProjectCreation } from "./project-creation-boundary";
 import { createTestSession, supabaseSessionPort, TestSessionError, type TestSdkClient, type TestSessionPort } from "./test-session";
+import { productionStudioReady } from "./production-studio-config";
 
 // Existing hosted bootstrap identifiers, not mock identities or permission grants.
 export const testStudioId = "62f440e0-dc70-43c0-8692-8cb381e0540b";
@@ -31,6 +32,10 @@ export function testConnectionReady(config: TestConnectionConfig, origin: string
       && !deployment.hostname.includes("*")
       && deployment.origin === origin && deployment.origin !== config.url;
   } catch { return false; }
+}
+
+export function studioConnectionReady(config: TestConnectionConfig, origin: string) {
+  return productionStudioReady(config, origin) || testConnectionReady(config, origin);
 }
 
 function object(value: unknown): Record<string, unknown> {

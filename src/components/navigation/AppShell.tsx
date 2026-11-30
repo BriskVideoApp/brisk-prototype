@@ -21,6 +21,7 @@ import { getActiveClientPortalDestination, getAppShellPresentation } from "@/com
 import { DeferredChatPage as ChatPage } from "@/components/chat/DeferredChatPage";
 import { DsIcon } from "@/components/video-review/DsIcon";
 import { HybridSidebar } from "@/components/navigation/HybridSidebar";
+import { StudioOpeningScreen } from "@/components/studio-onboard/StudioOnboardScreen";
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { isOpen: isSearchOpen } = useGlobalSearch();
@@ -29,9 +30,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [hasMounted, setHasMounted] = useState(false);
   const [isGlobalChatOpen, setIsGlobalChatOpen] = useState(false);
   const [isNavigationCollapsed, setIsNavigationCollapsed] = useState(false);
-  const { activeScenario } = usePrototypeScenario();
+  const { activeScenario, production } = usePrototypeScenario();
   const { selectedRole } = usePrototypeRole();
-  const { state } = usePrototypeState();
+  const { state, studioPreviewAccess, hasHydrated, checkingStudioSession } = usePrototypeState();
   const viewer = usePrototypeViewer();
   const { studio } = useStudioSettings();
   const presentation = getAppShellPresentation(pathname, Boolean(activeScenario), selectedRole,
@@ -41,6 +42,15 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isStudioUser = selectedRole !== "Customer";
   const videosHref = selectedRole === "Customer" ? clientPortalHref ?? "/prototype/scenarios" : "/active-videos";
   const isClientJourneyEntry = pathname === "/prototype/journey-entry" && activeScenario?.entry === "client-magic-link";
+  const gated = production && pathname !== "/studio-onboard";
+  const fixtureRoute = pathname.startsWith("/prototype/") || pathname === "/test-connection" || pathname === "/internal-review";
+  const redirect = !gated || checkingStudioSession || !hasHydrated ? null
+    : studioPreviewAccess !== "ready" ? "/studio-onboard"
+    : fixtureRoute ? "/active-videos" : null;
+
+  useEffect(() => {
+    if (redirect) window.location.replace(redirect);
+  }, [redirect]);
 
   useEffect(() => {
     if (pathname === "/customer-dashboard") return;
@@ -60,6 +70,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", closeWithEscape);
   }, [isGlobalChatOpen, isSearchOpen]);
 
+  if (gated && (redirect || checkingStudioSession || !hasHydrated)) return <StudioOpeningScreen />;
   if (!hasMounted && presentation !== "standalone") return null;
 
   if (presentation === "standalone" || (isClientJourneyEntry && selectedRole !== "Studio Staff")) {

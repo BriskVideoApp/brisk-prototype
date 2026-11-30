@@ -16,6 +16,7 @@ import {
 export const prototypeScenarioStorageKey = "brisk-prototype-scenario-v1";
 
 type PrototypeScenarioContextValue = {
+  production: boolean;
   activeScenario: PrototypeScenario | null;
   hasLoadedScenario: boolean;
   loadScenario: (scenarioId: PrototypeScenario["id"]) => void;
@@ -26,19 +27,21 @@ type PrototypeScenarioContextValue = {
 
 const PrototypeScenarioContext = createContext<PrototypeScenarioContextValue | null>(null);
 
-export function PrototypeScenarioProvider({ children }: { children: ReactNode }) {
+export function PrototypeScenarioProvider({ children, production = false }: { children: ReactNode; production?: boolean }) {
   const [activeScenario, setActiveScenario] = useState<PrototypeScenario | null>(null);
   const [hasLoadedScenario, setHasLoadedScenario] = useState(false);
 
   useEffect(() => {
-    setActiveScenario(readStoredPrototypeScenario());
+    if (!production) setActiveScenario(readStoredPrototypeScenario());
     setHasLoadedScenario(true);
-  }, []);
+  }, [production]);
 
   const value = useMemo<PrototypeScenarioContextValue>(() => ({
+    production,
     activeScenario,
     hasLoadedScenario,
     loadScenario(scenarioId) {
+      if (production) return;
       const scenario = getPrototypeScenario(scenarioId);
       if (!scenario) return;
 
@@ -58,11 +61,12 @@ export function PrototypeScenarioProvider({ children }: { children: ReactNode })
       window.location.assign(activeScenario.startHref);
     },
     endTestMode() {
+      if (production) return;
       clearBriskPrototypeState();
       setActiveScenario(null);
       window.location.assign("/today");
     },
-  }), [activeScenario, hasLoadedScenario]);
+  }), [activeScenario, hasLoadedScenario, production]);
 
   return (
     <PrototypeScenarioContext.Provider value={value}>

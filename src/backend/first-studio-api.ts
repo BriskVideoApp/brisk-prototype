@@ -1,4 +1,4 @@
-import { testConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
+import { studioConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
 import { maxStudioNameLength, parseFirstStudio, validStudioName } from "./first-studio";
 import { createScopedBearerSessionPort, HttpError, readTestJsonBody } from "./http-test-api";
 import { parseStudioOnboardingProfile, parseStudioOnboardingState, studioOnboardingFinish,
@@ -41,7 +41,7 @@ export function createFirstStudioApi(config: TestConnectionConfig, enabled: bool
   ownerNameEnabled = false, fullFlowEnabled = false) {
   async function authenticate(request: Request) {
     const url = new URL(request.url);
-    if (!enabled || !testConnectionReady(config, url.origin)) throw new HttpError(503, "SIGNUP_UNAVAILABLE");
+    if (!enabled || !studioConnectionReady(config, url.origin)) throw new HttpError(503, "SIGNUP_UNAVAILABLE");
     const origin = request.headers.get("origin");
     if ((origin !== null && origin !== url.origin) || request.headers.get("sec-fetch-site") === "cross-site") {
       throw new HttpError(403, "ORIGIN_DENIED");

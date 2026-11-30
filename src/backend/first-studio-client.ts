@@ -1,6 +1,7 @@
 import { parseFirstStudio } from "./first-studio";
 import { parseStudioOnboardingState, studioOnboardingFinish, studioOnboardingSave, type StudioOnboardingState } from "./studio-onboarding";
 import type { TestSdkClient } from "./test-session";
+import { productionStudioOrigin } from "./production-studio-config";
 import { withTestRequestDeadline } from "./test-request-deadline";
 
 export class StudioOnboardingAccessDenied extends Error {}
@@ -14,7 +15,9 @@ async function requestOnboarding(client: TestSdkClient, path: "" | "/owner-name"
     if (session.error || !token) throw new Error("Sign in again to continue.");
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
     if (payload !== undefined) headers["Content-Type"] = "application/json";
-    const response = await fetch(`/api/test/studio-onboarding${path}`, {
+    const endpoint = typeof window !== "undefined" && window.location.origin === productionStudioOrigin
+      ? "/api/studio/onboarding" : "/api/test/studio-onboarding";
+    const response = await fetch(`${endpoint}${path}`, {
       method: payload === undefined ? "GET" : "POST", headers, signal,
       body: payload === undefined ? undefined : JSON.stringify(payload),
       credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store",

@@ -24,6 +24,8 @@ const toolbarViewportInset = 8;
 const toolbarKeyboardMoveStep = 16;
 
 export function PrototypeScenarioToolbar({ inline = false, placement = "header" }: { inline?: boolean; placement?: "header" | "sidebar" }) {
+  const { production } = usePrototypeScenario();
+  if (production) return null;
   if (inline) return <InlinePrototypeScenarioToolbar placement={placement} />;
 
   return <FloatingPrototypeScenarioToolbar />;

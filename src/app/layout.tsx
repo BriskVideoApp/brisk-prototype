@@ -48,6 +48,7 @@ import { PrototypeScenarioProvider } from "@/components/prototype-scenarios/Prot
 import { PrototypeStateProvider } from "@/components/prototype-state/PrototypeStateContext";
 import { askBriskBriefDraftEnabled } from "@/backend/ask-brisk-draft-api";
 import { fullStudioOnboardingEnabled, studioPreviewConnection } from "@/backend/google-studio-preview-config";
+import { productionStudioConnection } from "@/backend/production-studio-config";
 import { ProjectCompletionProvider } from "@/components/project/ProjectCompletionContext";
 import { ProjectFilesProvider } from "@/components/project/ProjectFilesContext";
 import { ProjectStageStatusProvider } from "@/components/project/ProjectStageStatusContext";
@@ -82,16 +83,18 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const production = productionStudioConnection();
+  const studioConnection = production ?? (fullStudioOnboardingEnabled() && askBriskBriefDraftEnabled()
+    ? studioPreviewConnection() : undefined);
   return (
     <html lang="en-AU" className="brisk-font-loaded" suppressHydrationWarning>
       <head>
         <link rel="preload" href="/fonts/plus-jakarta-sans/latin.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
       </head>
       <body suppressHydrationWarning>
-        <PrototypeScenarioProvider>
-          <PrototypeStateProvider previewSessionConfig={fullStudioOnboardingEnabled() && askBriskBriefDraftEnabled()
-            ? studioPreviewConnection() : undefined}>
-          <PrototypeRoleProvider>
+        <PrototypeScenarioProvider production={Boolean(production)}>
+          <PrototypeStateProvider previewSessionConfig={studioConnection}>
+          <PrototypeRoleProvider production={Boolean(production)}>
             <NotificationInboxProvider>
               <StudioSettingsProvider>
                 <ClientBillingProvider>

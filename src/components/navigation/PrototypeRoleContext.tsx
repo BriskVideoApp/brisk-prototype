@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { usePrototypeScenario } from "@/components/prototype-scenarios/PrototypeScenarioContext";
+import { useProductionStudioRole } from "@/components/prototype-state/PrototypeStateContext";
 
 import { getAccessLevelRole, getDefaultAccessLevel, getPrototypePermissions, prototypeAccessLevels, type PrototypeAccessLevel, type PrototypeRole } from "@/data/prototype-permissions";
 export type { PrototypeRole } from "@/data/prototype-permissions";
@@ -39,19 +40,22 @@ export const prototypeRoleLabels: Record<PrototypeRole, string> = {
 // Compatibility only for legacy, non-portal demonstration fixtures.
 export const prototypeCustomerSlug = "loom";
 
-export function PrototypeRoleProvider({ children }: { children: React.ReactNode }) {
+export function PrototypeRoleProvider({ children, production = false }: { children: React.ReactNode; production?: boolean }) {
   const { activeScenario, hasLoadedScenario } = usePrototypeScenario();
-  const [selectedAccessLevel, setSelectedLevelState] = useState<PrototypeAccessLevel>("studio-admin");
+  const connectedRole = useProductionStudioRole();
+  const [storedAccessLevel, setSelectedLevelState] = useState<PrototypeAccessLevel>("studio-admin");
+  const selectedAccessLevel = production ? connectedRole ?? "studio-staff" : storedAccessLevel;
   const selectedRole = getAccessLevelRole(selectedAccessLevel);
   const [allPages, setAllPages] = useState(false);
   const [projectRolePreview, setProjectRolePreview] = useState<ProjectRolePreview | null>(null);
 
   const setSelectedAccessLevel = useCallback((level: PrototypeAccessLevel) => {
+    if (production) return;
     window.sessionStorage.setItem(selectedLevelStorageKey, level);
     window.sessionStorage.setItem(selectedRoleStorageKey, getAccessLevelRole(level));
     if (getAccessLevelRole(level) === "Studio Staff") window.sessionStorage.setItem(studioLevelStorageKey, level);
     setSelectedLevelState(level);
-  }, []);
+  }, [production]);
 
   const setSelectedRole = useCallback((role: PrototypeRole) => {
     // Returning from a Client preview must not elevate ordinary Studio Staff.
@@ -63,7 +67,7 @@ export function PrototypeRoleProvider({ children }: { children: React.ReactNode 
   }, [selectedAccessLevel, setSelectedAccessLevel]);
 
   useEffect(() => {
-    if (!hasLoadedScenario) return;
+    if (production || !hasLoadedScenario) return;
     const storedLevel = window.sessionStorage.getItem(selectedLevelStorageKey);
     const storedRole = window.sessionStorage.getItem(selectedRoleStorageKey);
     const role = prototypeRoles.find((candidate) => candidate === storedRole) ?? activeScenario?.accessRole ?? "Studio Staff";
@@ -74,7 +78,7 @@ export function PrototypeRoleProvider({ children }: { children: React.ReactNode 
     setSelectedLevelState(level);
     setAllPages(false);
     setProjectRolePreview(null);
-  }, [activeScenario, hasLoadedScenario]);
+  }, [activeScenario, hasLoadedScenario, production]);
 
   const value = useMemo(
     () => ({

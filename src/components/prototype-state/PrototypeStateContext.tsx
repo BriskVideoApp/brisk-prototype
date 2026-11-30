@@ -46,7 +46,7 @@ import {
 import type { StudioBranding, StudioDetails } from "@/data/studio-settings";
 import { StudioWork, type WorkRow } from "@/data/studio-work";
 import type { TestSdkClient } from "@/backend/test-session";
-import { testConnectionReady, type TestConnectionConfig } from "@/backend/connected-test-workflow";
+import { studioConnectionReady, type TestConnectionConfig } from "@/backend/connected-test-workflow";
 import { withTestRequestDeadline } from "@/backend/test-request-deadline";
 import { createGoogleStudioClient, hasStoredStudioSession, signOutStudioClient, studioBrowserSessionKey } from "@/backend/google-studio-sign-in";
 import { requestStudioOnboarding, requestMemberWorkSetup, StudioOnboardingAccessDenied } from "@/backend/first-studio-client";
@@ -64,6 +64,8 @@ type CreateProjectInput = {
 type PrototypeStateContextValue = {
   state: PrototypeState;
   hasHydrated: boolean;
+  checkingStudioSession: boolean;
+  productionStudioRole: "studio-admin" | "studio-staff" | null;
   studioPreviewAccess: "mock" | "needs-entry" | "ready";
   openOnboardedStudio: (studioId: string, draft: StudioReviewDraft, firstClient: { id: string; name: string } | null, client?: TestSdkClient) => void;
   withReferenceClient: <T>(run: (client: TestSdkClient) => Promise<T>) => Promise<T>;
@@ -100,10 +102,12 @@ export function PrototypeStateProvider({ children, previewSessionConfig }: {
 }) {
   const { activeScenario, hasLoadedScenario } = usePrototypeScenario();
   const pathname = usePathname();
-  const [state, setState] = useState<PrototypeState>(() => pathname === "/studio-onboard"
+  const production = previewSessionConfig?.deploymentMode === "production";
+  const [state, setState] = useState<PrototypeState>(() => production || pathname === "/studio-onboard"
     ? createOnboardingEmptyFixture()
     : createPopulatedStudioFixture());
   const [hasHydrated, setHasHydrated] = useState(false);
+  const [productionStudioRole, setProductionStudioRole] = useState<"studio-admin" | "studio-staff" | null>(null);
   const [studioPreviewAccess, setStudioPreviewAccess] = useState<PrototypeStateContextValue["studioPreviewAccess"]>("mock");
   const [checkingPreviewSession, setCheckingPreviewSession] = useState(
     Boolean(previewSessionConfig && pathname !== "/studio-onboard"),
@@ -129,7 +133,7 @@ export function PrototypeStateProvider({ children, previewSessionConfig }: {
     if (pathname === "/studio-onboard") releaseOnboardedClient();
   }, [pathname, releaseOnboardedClient]);
   useEffect(() => {
-    if (!previewSessionConfig || !testConnectionReady(previewSessionConfig, location.origin)) return;
+    if (!previewSessionConfig || !studioConnectionReady(previewSessionConfig, location.origin)) return;
     function syncAccount(event: StorageEvent) {
       if (event.storageArea !== localStorage || (event.key !== null && event.key !== studioBrowserSessionKey)) return;
       // A token refresh keeps the same account. Re-enter only for an account change or sign-out.
@@ -172,6 +176,10 @@ export function PrototypeStateProvider({ children, previewSessionConfig }: {
       fixtureKeyRef.current = null;
       releaseOnboardedClient();
     }
+    if (production) {
+      setHasHydrated(true);
+      return;
+    }
     const storedState = readStoredState();
     const fixtureKind = activeScenario?.id === "studio-owner-new"
       || (!activeScenario && (pathname === "/studio-onboard" || storedState?.fixtureKind === "onboarding-empty"))
@@ -188,7 +196,7 @@ export function PrototypeStateProvider({ children, previewSessionConfig }: {
     stateRef.current = nextState;
     setState(nextState);
     setHasHydrated(true);
-  }, [activeScenario, checkingPreviewSession, hasLoadedScenario, pathname, releaseOnboardedClient]);
+  }, [activeScenario, checkingPreviewSession, hasLoadedScenario, pathname, production, releaseOnboardedClient]);
 
   useEffect(() => {
     if (!hasLoadedScenario || checkingPreviewSession) return;
@@ -232,6 +240,15 @@ export function PrototypeStateProvider({ children, previewSessionConfig }: {
       const work: StudioWork = new StudioWork(studioId, async changes => {
         const actor = await identity;
         if (!actor || workRef.current !== work) throw new Error("Sign in again to open this Studio.");
+        if (production) {
+          const role = await readConnectedStudioRole(client, studioId, actor.id);
+          if (workRef.current !== work) throw new Error("The Studio session changed.");
+          if (!role) {
+            window.location.replace("/studio-onboard");
+            throw new Error("Sign in again to open this Studio.");
+          }
+          setProductionStudioRole(role);
+        }
         if (!work.ready) {
           const base = stateRef.current;
           const user = {id:actor.id, name:String(actor.user_metadata?.full_name || actor.email?.split("@")[0] || "Studio teammate"),
@@ -269,11 +286,11 @@ export function PrototypeStateProvider({ children, previewSessionConfig }: {
       void work.sync().catch(() => {});
     }
     setHasHydrated(true);
-  }, [activeScenario?.id, commitState, releaseOnboardedClient]);
+  }, [activeScenario?.id, commitState, production, releaseOnboardedClient]);
 
   useEffect(() => {
     if (!checkingPreviewSession || !hasLoadedScenario) return;
-    if (pathname === "/studio-onboard" || !previewSessionConfig || !testConnectionReady(previewSessionConfig, location.origin)) {
+    if (pathname === "/studio-onboard" || !previewSessionConfig || !studioConnectionReady(previewSessionConfig, location.origin)) {
       setCheckingPreviewSession(false);
       return;
     }
@@ -458,6 +475,8 @@ export function PrototypeStateProvider({ children, previewSessionConfig }: {
   const value = useMemo<PrototypeStateContextValue>(() => ({
     state,
     hasHydrated,
+    checkingStudioSession: checkingPreviewSession,
+    productionStudioRole,
     studioPreviewAccess,
     openOnboardedStudio,
     withReferenceClient,
@@ -500,7 +519,7 @@ export function PrototypeStateProvider({ children, previewSessionConfig }: {
     updateWorkspaceBranding: (branding) => commitState((current) => updateWorkspaceBrandingState(current, branding)),
     updateWorkspaceDetails: (details) => commitState((current) => updateWorkspaceDetailsState(current, details)),
     replaceWorkspaceClients,
-  }), [withReferenceClient, referenceCommand, commitState, commitStudioSetup, createClient, createClientVideo, createProject, getOnboardedBearer, hasHydrated, inviteClient, inviteClientTeammate, openOnboardedStudio, replaceWorkspaceClients, setClientMemberProjects, signOutOnboardedStudio, state, studioPreviewAccess]);
+  }), [withReferenceClient, referenceCommand, checkingPreviewSession, commitState, commitStudioSetup, createClient, createClientVideo, createProject, getOnboardedBearer, hasHydrated, inviteClient, inviteClientTeammate, openOnboardedStudio, productionStudioRole, replaceWorkspaceClients, setClientMemberProjects, signOutOnboardedStudio, state, studioPreviewAccess]);
 
   return <PrototypeStateContext.Provider value={value}>
     {workError && <div role="alert">{workError} {workError.includes("Reload") ? <button type="button" onClick={() => window.location.reload()}>Reload</button> : <button type="button" onClick={() => void workRef.current?.sync().catch(() => {})}>Retry sync</button>}</div>}
@@ -511,6 +530,23 @@ export function usePrototypeState() {
   const context = useContext(PrototypeStateContext);
   if (!context) throw new Error("usePrototypeState must be used within PrototypeStateProvider");
   return context;
+}
+
+export function useProductionStudioRole() {
+  return useContext(PrototypeStateContext)?.productionStudioRole ?? null;
+}
+
+async function readConnectedStudioRole(client: TestSdkClient, studioId: string, userId: string) {
+  const { data, error } = await withTestRequestDeadline(signal => client.schema("brisk_test_api")
+    .rpc("read_session_access", {}).retry(false).abortSignal(signal));
+  if (error?.code === "42501") return null;
+  if (error) throw new Error("Studio access could not be verified. Try syncing again.");
+  const memberships: unknown = data?.studio_memberships;
+  if (data?.user_id !== userId || !Array.isArray(memberships)) return null;
+  const accessLevel = memberships.find(member => member?.studio_id === studioId)?.access_level;
+  if (accessLevel === "studio_admin") return "studio-admin";
+  if (accessLevel === "studio_staff") return "studio-staff";
+  return null;
 }
 
 function readStoredState(): PrototypeState | null {
