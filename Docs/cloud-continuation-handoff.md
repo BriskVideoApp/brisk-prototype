@@ -720,12 +720,13 @@ live sign-in will create the Auth account and let Tom set up ChopChop.
 Tom's `brisk-app` dashboard shows all four production configuration
 variables saved for Production, with Vercel system variables enabled.
 The cloud Vercel credential still returns HTTP 404 for this project.
-The tested production code is in the cloud working tree. GitHub's
-`codex/backend-foundation` still points to `ad85e0e` and `main` points to
-the older prototype. Confirm the source checkpoint and production staging
-approval before creating the first build. The staging plan is to build for
-Production without assigning the live hostname, then verify the release
-before assigning `my.briskapp.io`.
+Tom approved committing and pushing the tested rollout. The source checkpoint
+is `a62ea3f0a9918ac7536d7e2e714be8bf709b0193` on GitHub's
+`codex/backend-foundation` branch. TypeScript and 70 focused tests passed.
+`main` points to the older prototype. Staging requires access to `brisk-app`
+and production staging approval. The plan is to build for Production
+without assigning the live hostname, then verify the release before
+assigning `my.briskapp.io`.
 
 1. Add `brisk_test_api` to the Supabase Data API exposed schemas, leaving
    the underlying Brisk tables and private functions outside the Data API.
