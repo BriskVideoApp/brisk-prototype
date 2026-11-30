@@ -6,6 +6,7 @@ import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { acceptWorkInvitation, inviteProjectTeammate, projectRoleLabels, readClientProjectChat, readInvitedWork, sendClientProjectMessage, type InvitedWork } from "@/backend/invited-work";
 import type { TestSdkClient } from "@/backend/test-session";
 import { InternalProjectChat } from "@/components/test-connection/InternalProjectChat";
+import { ReleasedEditPanel } from "./ReleasedEditPanel";
 import { ReleasedScriptPanel } from "./ReleasedScriptPanel";
 import { StudioOnboardHeader } from "./StudioOnboardScreen";
 
@@ -59,6 +60,8 @@ export function InvitedProjects({ client, onSignOut }: { client: TestSdkClient; 
         {!Object.keys(p.brief).length && <p>No Brief details yet.</p>}
         {process.env.NEXT_PUBLIC_BRISK_SHARED_SCRIPT === "enabled" && (p.role === "client_owner" || p.role === "client_user")
           && <ReleasedScriptPanel client={client} project={p.id} />}
+        {process.env.NEXT_PUBLIC_BRISK_SHARED_EDIT === "enabled" && (p.role === "client_owner" || p.role === "client_user")
+          && <ReleasedEditPanel client={client} project={p.id} />}
         {(p.role === "client_owner" || p.role === "client_user") && <InternalProjectChat external disabled={false}
           read={() => readClientProjectChat(client, p.id)}
           send={(request: string, body: string) => sendClientProjectMessage(client, p.id, request, body)} />}

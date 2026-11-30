@@ -1,5 +1,10 @@
 "use client";
 
+import { sharedEditAccess, type EditNotes } from "@/backend/shared-edit";
+import { workFor } from "@/data/studio-work";
+import { useSharedEdit } from "./useSharedEdit";
+import { useEditPlayback } from "./useEditPlayback";
+import { useEditUpload } from "./useEditUpload";
 import { captureVideoContactSheet } from "@/lib/video-poster";
 import { useAskBriskStageSource } from "@/components/ai/BriskAiContext";
 import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/ConfirmationDialog";
@@ -83,12 +88,20 @@ export function VideoReviewScreen({
   const { getProjectFlow } = useProjectFlow();
   const editStageLabel = getProjectFlow(project).postProductionTerm === "animation" ? "Animation" : "Edit";
   const viewer = usePrototypeViewer();
-  const { state: prototypeState } = usePrototypeState();
+  const { state: prototypeState, studioPreviewAccess, withReferenceClient } = usePrototypeState();
+  const studioId = prototypeState.session.activeWorkspaceId;
+  const actor = prototypeState.session.activeUserId;
+  const studioWork = workFor(studioId);
+  const connected = process.env.NEXT_PUBLIC_BRISK_SHARED_EDIT === "enabled" && studioPreviewAccess === "ready"
+    && Boolean(studioWork?.hasProject(project.id));
+  const editAccess = useMemo(() => connected && studioWork
+    ? sharedEditAccess(withReferenceClient, { studio: studioId, project: project.id }, actor, () => studioWork.sync()) : null,
+    [actor, connected, project.id, studioId, studioWork, withReferenceClient]);
   const legacyReviewStorageKey = `brisk-edit-review-v1:${prototypeState.session.activeWorkspaceId}:${project.id}`;
   const reviewStorageKey = isolateLegacyReview
     ? `brisk-edit-review-v2:${prototypeState.session.activeWorkspaceId}:${project.id}`
     : legacyReviewStorageKey;
-  const currentUserId = viewer?.chatUserId ?? "user-tom";
+  const currentUserId = connected ? actor : viewer?.chatUserId ?? "user-tom";
   const studioCompanyName = useStudioCompanyName();
   const { getEditReadiness, getProjectStages, markReadyToEdit, setProjectStageStatus } = useProjectStageStatus();
   const editReadiness = getEditReadiness(project);
@@ -169,9 +182,41 @@ export function VideoReviewScreen({
   const toastRemoveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const lastStoredReview = useRef<string | null>(null);
-  const usersById = useMemo(() => new Map(reviewUsers.map((user) => [user.id, user])), []);
+  const [sharedPeople, setSharedPeople] = useState<Record<string, string>>({});
+  const noteDocument = useMemo<EditNotes>(() => ({
+    comments: reviewComments.map(({ attachments: _attachments, ...comment }) => ({ ...comment, resolved: resolvedIds.has(comment.id) })),
+    statuses: versionStatuses,
+  }), [reviewComments, resolvedIds, versionStatuses]);
+  const edit = useSharedEdit(editAccess, `brisk-edit-pending:${studioId}:${project.id}:${actor}`, noteDocument,
+    (snapshot, restored) => {
+      setVideoVersions(snapshot.versions.map(({ id, bytes, ...version }) => ({
+        ...version, sharedId: id, fileSize: formatFileSize(bytes), codec: "", resolution: "", status: "in_review",
+      })));
+      setSharedPeople(snapshot.people);
+      if (restored) {
+        setReviewComments(restored.comments);
+        setResolvedIds(new Set(restored.comments.filter(comment => comment.resolved).map(comment => comment.id)));
+        setVersionStatuses(restored.statuses);
+      }
+      setLoadedReviewKey(reviewStorageKey);
+    });
+  const upload = useEditUpload(editAccess, `brisk-edit-upload:${studioId}:${project.id}:${actor}`, async id => {
+    const snapshot = await edit.refresh();
+    const version = snapshot?.versions.find(candidate => candidate.id === id);
+    if (!version) throw new Error("The cut is still loading.");
+    selectReviewVersion(version.label);
+  });
+  const usersById = useMemo(() => {
+    if (!connected) return new Map(reviewUsers.map(user => [user.id, user]));
+    const people = Object.entries(sharedPeople);
+    if (actor && viewer?.name && !sharedPeople[actor]) people.push([actor, viewer.name]);
+    return new Map(people.map(([id, name]): [string, User] => [id, {
+      id, name, initials: name.split(/\s+/).slice(0, 2).map(part => part[0]).join(""), team: "studio", avatarTone: "purple",
+    }]));
+  }, [actor, connected, sharedPeople, viewer?.name]);
 
   useEffect(() => {
+    if (connected) return;
     try {
       const currentRaw = window.localStorage.getItem(reviewStorageKey);
       lastStoredReview.current = currentRaw;
@@ -234,10 +279,10 @@ export function VideoReviewScreen({
     };
     window.addEventListener("storage", syncReview);
     return () => window.removeEventListener("storage", syncReview);
-  }, [initiallyEmpty, isolateLegacyReview, legacyReviewStorageKey, reviewStorageKey]);
+  }, [connected, initiallyEmpty, isolateLegacyReview, legacyReviewStorageKey, reviewStorageKey]);
 
   useEffect(() => {
-    if (loadedReviewKey !== reviewStorageKey) return;
+    if (connected || loadedReviewKey !== reviewStorageKey) return;
     try {
       // A pending storage event will apply the newer snapshot.
       if (window.localStorage.getItem(reviewStorageKey) !== lastStoredReview.current) return;
@@ -254,7 +299,7 @@ export function VideoReviewScreen({
     } catch {
       setToastMessage("This browser could not save review changes.");
     }
-  }, [loadedReviewKey, reviewComments, reviewStorageKey, resolvedIds, versionStatuses, videoVersions]);
+  }, [connected, loadedReviewKey, reviewComments, reviewStorageKey, resolvedIds, versionStatuses, videoVersions]);
   const allReviewVersions = useMemo(() => selectedRole === "Customer"
     ? videoVersions.filter((version) => version.releasedToClient === true) : videoVersions, [selectedRole, videoVersions]);
   const selectedReviewVersion = allReviewVersions.find((version) => version.label === selectedVersionLabel) ?? allReviewVersions[0];
@@ -262,7 +307,9 @@ export function VideoReviewScreen({
   const roleVisibleVersionComments = canChooseCommentVisibility
     ? versionComments
     : versionComments.filter((comment) => comment.visibility === "external");
-  useAskBriskStageSource(project.id, "edit", () => loadedReviewKey === reviewStorageKey && selectedReviewVersion ? {
+  useAskBriskStageSource(project.id, "edit", () => loadedReviewKey === reviewStorageKey && selectedReviewVersion
+    && (!connected || (edit.status !== "denied" && edit.status !== "loading")) ? {
+    sharedEdit: selectedReviewVersion.sharedId ? { version: selectedReviewVersion.sharedId, save: () => edit.flush(noteDocument) } : undefined,
     captureFrames: selectedReviewVersion.sourceUrl?.startsWith("blob:") ? () => captureVideoContactSheet(selectedReviewVersion.sourceUrl!) : undefined,
     label: `Cut ${selectedReviewVersion.label} · review notes`, versionQuery: `?version=${encodeURIComponent(selectedReviewVersion.label)}`, text: JSON.stringify({
       filename: selectedReviewVersion.fileName, durationSeconds: selectedReviewVersion.durationSeconds,
@@ -299,10 +346,17 @@ export function VideoReviewScreen({
   const activeComparisonVersionLabels = allReviewVersions.length === 2
     ? allReviewVersions.map((version) => version.label)
     : comparisonVersionLabels;
-  const comparisonVersions = activeComparisonVersionLabels
+  const comparisonCuts = activeComparisonVersionLabels
     .map((versionLabel) => allReviewVersions.find((version) => version.label === versionLabel))
     .filter((version): version is ReviewVersion => Boolean(version));
-  const isActiveCompareMode = isCompareMode && comparisonVersions.length === 2;
+  const isActiveCompareMode = isCompareMode && comparisonCuts.length === 2;
+  const canPlay = edit.status !== "denied" && edit.status !== "loading";
+  const playback = useEditPlayback(canPlay ? editAccess : null, selectedReviewVersion?.sharedId);
+  const leftPlayback = useEditPlayback(canPlay && isActiveCompareMode ? editAccess : null, comparisonCuts[0]?.sharedId);
+  const rightPlayback = useEditPlayback(canPlay && isActiveCompareMode ? editAccess : null, comparisonCuts[1]?.sharedId);
+  const comparisonVersions = connected && isActiveCompareMode ? comparisonCuts.map((cut, index) => ({
+    ...cut, sourceUrl: index === 0 ? leftPlayback.url : rightPlayback.url,
+  })) : comparisonCuts;
   const selectedVersionStatus = selectedReviewVersion
     ? (versionStatuses[selectedReviewVersion.label] ?? selectedReviewVersion.status)
     : "in_review";
@@ -320,7 +374,7 @@ export function VideoReviewScreen({
         versionLabel: selectedReviewVersion.label,
         versions: allReviewVersions.map((version) => version.label),
         durationSeconds: selectedReviewVersion.durationSeconds,
-        sourceUrl: selectedReviewVersion.sourceUrl,
+        sourceUrl: connected ? playback.url : selectedReviewVersion.sourceUrl,
       }
     : reviewVideo;
   const isEditEmpty = allReviewVersions.length === 0;
@@ -545,7 +599,7 @@ export function VideoReviewScreen({
               replies: [
                 ...comment.replies,
                 {
-                  id: `reply-${Date.now()}`,
+                  id: connected ? crypto.randomUUID() : `reply-${Date.now()}`,
                   authorId: currentUserId,
                   createdAgo: "Just now",
                   body: trimmedReply,
@@ -687,6 +741,12 @@ export function VideoReviewScreen({
       return;
     }
 
+    if (connected) {
+      event.target.value = "";
+      void upload.upload(file);
+      return;
+    }
+
     const nextNumber = Math.max(0, ...allReviewVersions.map((version) => version.number)) + 1;
     const nextLabel = `v${nextNumber}`;
     const sourceUrl = URL.createObjectURL(file);
@@ -724,6 +784,7 @@ export function VideoReviewScreen({
   };
 
   const updateVideoDuration = (durationSeconds: number) => {
+    if (connected) return;
     setVideoVersions((current) =>
       current.map((version) =>
         version.label === selectedReviewVersion?.label
@@ -944,6 +1005,7 @@ export function VideoReviewScreen({
   };
 
   const addComposerAttachments = (files: File[]) => {
+    if (connected) return;
     const createdAt = Date.now();
     const attachments = files.map<ReviewAttachment>((file, index) => {
       const url = URL.createObjectURL(file);
@@ -1024,7 +1086,7 @@ export function VideoReviewScreen({
 
     if (hasAnchor) {
       const newComment: ReviewComment = {
-        id: `comment-${Date.now()}`,
+        id: connected ? crypto.randomUUID() : `comment-${Date.now()}`,
         versionLabel: selectedReviewVersion.label,
         authorId: currentUserId,
         visibility: submittedVisibility,
@@ -1097,6 +1159,13 @@ export function VideoReviewScreen({
     setToastMessage("Overall comment added");
   };
 
+  if (connected && (loadedReviewKey !== reviewStorageKey || edit.status === "loading" || edit.status === "denied"))
+    return <main className="video-review-shell"><div className="video-review-main">
+      <ProjectStageHeader activeStage="edit" project={project} />
+      <p role="status">{edit.status === "denied" ? "Your access to this review changed."
+        : edit.status === "error" ? "Brisk couldn’t open the shared review." : "Opening shared review…"}</p>
+      {edit.status === "error" && <Button size="S" variant="secondary" onClick={edit.retry}>Retry</Button>}
+    </div></main>;
   if (loadedReviewKey !== reviewStorageKey) return null;
   if (selectedRole === "Customer" && !canViewProject(viewer, project, prototypeState)) return <ProjectUnavailable />;
   if (selectedRole === "Customer" && linkedVersion && allReviewVersions.length > 0
@@ -1116,7 +1185,7 @@ export function VideoReviewScreen({
     projectName: project.name,
     studioName: studioCompanyName,
     customerName: project.clientName,
-    shareUrl: selectedReviewVersion ? `/projects/${project.id}/stages/edit?version=${encodeURIComponent(selectedReviewVersion.label)}` : `/projects/${project.id}/stages/edit`,
+    shareUrl: connected ? "/studio-onboard?view=invitations" : selectedReviewVersion ? `/projects/${project.id}/stages/edit?version=${encodeURIComponent(selectedReviewVersion.label)}` : `/projects/${project.id}/stages/edit`,
   } satisfies ShareActionRowProps;
 
   return (
@@ -1129,17 +1198,27 @@ export function VideoReviewScreen({
           showProjectShare={false}
           actions={<StageShareControl {...editShareProps} allowProjectScope initialLinkOpens="videoOnly" />}
         />
+        {connected && upload.message && <p className="paragraph-s" role="status">{upload.message}</p>}
+        {connected && edit.status === "saving" && <p className="paragraph-s" role="status">Saving review…</p>}
+        {connected && (edit.status === "conflict" || edit.status === "error") &&
+          <div className="brief-section-panel">
+            <p role="status">{edit.status === "conflict" ? "A teammate changed this review. Your edits are kept in this browser." : "Brisk couldn’t save or refresh the review."}</p>
+            {edit.status === "conflict" ? <Button size="S" variant="secondary" onClick={() => {
+              if (!edit.openSaved()) setToastMessage("Brisk couldn’t keep a recovery copy.");
+            }}>Open saved review</Button> : <Button size="S" variant="secondary" onClick={edit.retry}>Retry sync</Button>}
+          </div>}
         {canUploadVersions ? (
           <input
             className="visually-hidden-file-input"
             id={versionUploadInputId}
             type="file"
+            disabled={upload.busy}
             accept="video/*"
             aria-label="Upload a new version"
             onChange={uploadVersion}
           />
         ) : null}
-        {!editReadiness.ready ? (
+        {!editReadiness.ready && (!connected || isEditEmpty) ? (
           <section className="review-workspace is-empty" aria-label="Edit readiness">
             <EditReadinessEmptyState
               blockedReason={editReadinessBlockedReason}
@@ -1161,6 +1240,10 @@ export function VideoReviewScreen({
         ) : (
           <section className="review-workspace" aria-label="Video review workspace">
             <div className="review-media-pane">
+          {connected && (playback.error || leftPlayback.error || rightPlayback.error) && <div className="brief-section-panel">
+            <p role="status">Private playback is unavailable.</p>
+            <Button size="S" variant="secondary" onClick={() => { playback.retry(); leftPlayback.retry(); rightPlayback.retry(); }}>Retry playback</Button>
+          </div>}
           <InlinePlayer
             video={activeVideo}
             comments={roleVisibleVersionComments.map((comment) => ({
@@ -1232,7 +1315,8 @@ export function VideoReviewScreen({
             versions={allReviewVersions}
             statuses={versionStatuses}
             selectedVersionLabel={selectedReviewVersion.label}
-            canUpload={canUploadVersions}
+            canUpload={canUploadVersions && !upload.busy}
+            immutable={connected}
             uploadInputId={versionUploadInputId}
             isCompareMode={isCompareMode}
             comparisonVersionLabels={activeComparisonVersionLabels}
@@ -1275,7 +1359,7 @@ export function VideoReviewScreen({
           replyingCommentId={replyingCommentId}
           replyDraft={replyDraft}
           selectedCommentId={selectedCommentId}
-          onAddComposerAttachments={addComposerAttachments}
+          onAddComposerAttachments={connected ? undefined : addComposerAttachments}
           onChangeFilter={setActiveFilter}
           onCancelEditComment={cancelEditComment}
           onComposerBodyChange={setComposerBody}
@@ -1334,10 +1418,18 @@ export function VideoReviewScreen({
               isApproved={selectedVersionStatus === "approved"}
               showApprove={Boolean(selectedReviewVersion)}
               onApprove={approveSelectedVersion}
+              releaseStage={editAccess ? async recipient => {
+                if (recipient !== "customer") return;
+                if (!selectedReviewVersion?.sharedId || !canActOnProject(viewer, project, prototypeState, "send", "edit"))
+                  throw new Error("You need Studio access to send this cut.");
+                await edit.flush(noteDocument);
+                await editAccess.release(selectedReviewVersion.sharedId);
+                await edit.refresh();
+              } : undefined}
               onRequestReview={(recipient, message) => {
                 if (!canActOnProject(viewer, project, prototypeState, "send", "edit") || !selectedReviewVersion) return;
 
-                if (recipient === "customer") {
+                if (recipient === "customer" && !connected) {
                   if (viewer?.role !== "Studio Staff") return;
                   setVideoVersions((versions) => versions.map((version) => version.label === selectedReviewVersion.label && version.uploadedAt === selectedReviewVersion.uploadedAt
                     ? { ...version, releasedToClient: true } : version));
@@ -1554,6 +1646,7 @@ function ReviewVersionLibrary({
   statuses,
   selectedVersionLabel,
   canUpload,
+  immutable = false,
   uploadInputId,
   isCompareMode,
   comparisonVersionLabels,
@@ -1568,6 +1661,7 @@ function ReviewVersionLibrary({
   statuses: Record<string, ReviewVersionStatus>;
   selectedVersionLabel: string;
   canUpload: boolean;
+  immutable?: boolean;
   uploadInputId: string;
   isCompareMode: boolean;
   comparisonVersionLabels: string[];
@@ -1653,7 +1747,7 @@ function ReviewVersionLibrary({
                     V{version.number} · {formatVersionStatus(status)}
                   </span>
                   <span className="label-s">{version.fileName}</span>
-                  <span className="label-xs">{formatReviewDate(version.uploadedAt)} · {version.uploadedBy} · {version.resolution} · {version.fileSize}</span>
+                  <span className="label-xs">{[formatReviewDate(version.uploadedAt), version.uploadedBy, version.resolution, version.fileSize].filter(Boolean).join(" · ")}</span>
                 </span>
               </button>
               <div className="review-version-file-actions">
@@ -1676,10 +1770,10 @@ function ReviewVersionLibrary({
                     <DsIcon name="eye" size={15} />
                   </button>
                 ) : isSelected ? <span className="review-current-version label-xs-semibold">Current</span> : null}
-                <button type="button" aria-label={`Download V${version.number}`} data-tooltip="Download" onClick={() => onDownload(version)}>
+                {!immutable && <button type="button" aria-label={`Download V${version.number}`} data-tooltip="Download" onClick={() => onDownload(version)}>
                   <DsIcon name="download" size={15} />
-                </button>
-                {canUpload ? (
+                </button>}
+                {canUpload && !immutable ? (
                   <>
                     <label
                       className="review-version-file-action"
@@ -1811,7 +1905,7 @@ function CommentPanel({
   replyingCommentId: string | null;
   replyDraft: string;
   selectedCommentId: string | null;
-  onAddComposerAttachments: (files: File[]) => void;
+  onAddComposerAttachments?: (files: File[]) => void;
   onCancelEditComment: () => void;
   onChangeFilter: (filter: CommentFilter) => void;
   onComposerBodyChange: (body: string) => void;

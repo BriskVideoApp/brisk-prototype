@@ -20,6 +20,7 @@ const playbackSpeeds = [0.5, 1, 1.5, 2] as const;
 
 export function InlinePlayer({
   video,
+  onPlaceFramePin,
   comments,
   currentTimeSeconds,
   isPlaying,
@@ -38,7 +39,6 @@ export function InlinePlayer({
   recutBrief,
   onComposerBodyChange,
   onCancelFramePin,
-  onPlaceFramePin,
   onStartDrawing,
   onUpdateDrawing,
   onEndDrawing,
@@ -72,7 +72,7 @@ export function InlinePlayer({
   recutBrief?: RecutBrief;
   onComposerBodyChange: (body: string) => void;
   onCancelFramePin: () => void;
-  onPlaceFramePin: (framePin: FramePin) => void;
+  onPlaceFramePin?: (framePin: FramePin) => void;
   onStartDrawing: (point: DrawingPoint) => void;
   onUpdateDrawing: (point: DrawingPoint) => void;
   onEndDrawing: () => void;
@@ -222,7 +222,7 @@ export function InlinePlayer({
 
     const bounds = event.currentTarget.getBoundingClientRect();
 
-    onPlaceFramePin({
+    onPlaceFramePin?.({
       x: Math.round(((event.clientX - bounds.left) / bounds.width) * 1000) / 10,
       y: Math.round(((event.clientY - bounds.top) / bounds.height) * 1000) / 10,
     });
@@ -246,7 +246,7 @@ export function InlinePlayer({
       <div
         className={`video-frame ${isDrawingMode ? "drawing-active" : ""} ${isCompareMode ? "is-comparing" : ""}`}
         ref={frameRef}
-        onPointerDown={placePinFromPointer}
+        onPointerDown={onPlaceFramePin ? placePinFromPointer : undefined}
       >
         {isCompareMode ? (
           <div

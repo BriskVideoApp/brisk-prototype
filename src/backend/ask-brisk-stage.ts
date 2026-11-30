@@ -22,7 +22,7 @@ const stageInstructions = {
   masters: "Check the requested deliverables against the supplied versions, formats, duration and caption records. Identify mismatches and checks that require opening a file. Never certify media you have not inspected.",
 };
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
-export const stageReadRpcs = ["read_session_access", "read_project_access", "read_brief_draft", "read_work_script"];
+export const stageReadRpcs = ["read_session_access", "read_project_access", "read_brief_draft", "read_work_script", "read_work_edit"];
 
 export async function stageModelContext(input: Record<string, unknown>, model: string, port: TestSessionPort, userId: string, signal: AbortSignal) {
   const { workspaceId, projectId, stage, prompt, projectName, studioGuidance, records, history } = input;
@@ -77,6 +77,22 @@ export async function stageModelContext(input: Record<string, unknown>, model: s
       });
       sources.push({ label: `Script ${String(version.label).slice(0, 80)}`, text: JSON.stringify(rows).slice(0, 12000) });
     } else if (head?.revision !== 0) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
+  } else if (input.sharedEditVersion !== undefined) {
+    if (stage !== "edit" || typeof input.sharedEditVersion !== "string" || !uuid.test(input.sharedEditVersion)
+      || typeof input.sharedEditRevision !== "number" || !Number.isSafeInteger(input.sharedEditRevision)
+      || input.sharedEditRevision < 0) throw new HttpError(422, "INVALID_CONTEXT");
+    const review = record(await read("read_work_edit", { p_studio: workspaceId, p_project: projectId }));
+    if (!review) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
+    if (review.revision !== input.sharedEditRevision) throw new HttpError(409, "EDIT_CHANGED");
+    const version = Array.isArray(review.versions) ? review.versions.map(record).find(candidate => candidate?.id === input.sharedEditVersion) : null;
+    if (!version || !Array.isArray(review.comments)) throw new HttpError(422, "INVALID_CONTEXT");
+    const comments = review.comments.flatMap(value => {
+      const c = record(value);
+      if (!c || c.versionLabel !== version.label || c.visibility !== "external") return [];
+      return [{ id: c.id, body: c.body, timecodeSeconds: c.timecodeSeconds, resolved: c.resolved }];
+    });
+    sources.push({ label: `Cut ${String(version.label).slice(0, 80)} · review notes`,
+      text: JSON.stringify({ filename: version.fileName, durationSeconds: version.durationSeconds, comments }).slice(0, 12000) });
   } else if (uuid.test(projectId)) {
     const access = record(await read("read_project_access", { p_project_id: projectId }));
     if (access?.project_id !== projectId || access.studio_id !== workspaceId || access.user_id !== userId || !["studio", "client", "freelancer"].includes(String(access.side))) throw new HttpError(403, "ACCESS_DENIED");
