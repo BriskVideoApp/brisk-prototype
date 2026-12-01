@@ -21,6 +21,7 @@ export function studioPrototypeDraft(setup: StudioOnboardingState, profile: NonN
 export const studioOnboardingRead = "read_studio_onboarding";
 export const studioOnboardingSave = "save_studio_onboarding_profile";
 export const studioOnboardingFinish = "finish_studio_onboarding";
+export const studioOnboardingWebsite = "suggest_studio_website_profile";
 export const studioLogoMaxBytes = 256 * 1024;
 export const studioLogoMaxLength = 350_000;
 const logoPattern = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
@@ -53,6 +54,25 @@ export const studioOnboardingTools = [{
 
 function object(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+export type StudioWebsiteSuggestion = {
+  name: string;
+  description: string;
+  sourceUrl: string;
+  logo: string | null;
+};
+
+export function parseStudioWebsiteSuggestion(input: unknown): StudioWebsiteSuggestion | null {
+  const value = object(input);
+  const name = validStudioName(value?.name);
+  const description = value?.description;
+  const sourceUrl = typeof value?.sourceUrl === "string" && value.sourceUrl.length <= 2048
+    ? normaliseStudioWebsite(value.sourceUrl) : null;
+  const logo = value?.logo;
+  if (!name || typeof description !== "string" || description.length > 600 || !sourceUrl
+    || (logo !== null && (typeof logo !== "string" || logo.length > studioLogoMaxLength || !logoPattern.test(logo)))) return null;
+  return { name, description, sourceUrl, logo };
 }
 
 export function parseStudioOnboardingProfile(input: unknown) {

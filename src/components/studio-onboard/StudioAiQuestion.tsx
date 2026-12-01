@@ -14,9 +14,11 @@ type StudioAiQuestionProps = {
   onDraftChange: (answer: StudioOnboardingAnswer) => void;
   manual?: boolean;
   onManual?: () => void;
+  loading?: boolean;
 };
 
-export function StudioAiQuestion({ initialAnswer, onAnalyse, onBack, onDraftChange, manual = false, onManual }: StudioAiQuestionProps) {
+export function StudioAiQuestion({ initialAnswer, onAnalyse, onBack, onDraftChange, manual = false, onManual,
+  loading = false }: StudioAiQuestionProps) {
   const [studioName, setStudioName] = useState(() => initialAnswer?.studioName ?? "");
   const [description, setDescription] = useState(initialAnswer?.studioDescription ?? "");
   const [website, setWebsite] = useState(initialAnswer?.sources.find((source) => source.type === "website")?.label ?? "");
@@ -32,7 +34,7 @@ export function StudioAiQuestion({ initialAnswer, onAnalyse, onBack, onDraftChan
 
   function submitStudioDetails(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canContinue) return;
+    if (!canContinue || loading) return;
 
     const normalisedWebsite = normaliseStudioWebsite(website) ?? "";
     const previousWebsite = initialAnswer?.sources.find((source) => source.type === "website")?.label;
@@ -43,7 +45,7 @@ export function StudioAiQuestion({ initialAnswer, onAnalyse, onBack, onDraftChan
   }
 
   return (
-    <form className="studio-ai-question" onSubmit={submitStudioDetails}>
+    <form className="studio-ai-question" onSubmit={submitStudioDetails} aria-busy={loading}>
       <div className="studio-ai-field">
         {manual ? <>
         <Input
@@ -59,7 +61,7 @@ export function StudioAiQuestion({ initialAnswer, onAnalyse, onBack, onDraftChan
         <Textarea label="About Studio" rows={3} value={description}
           placeholder="Tell us briefly what your Studio does."
           onChange={(event) => { setDescription(event.target.value); onDraftChange(draft(studioName, event.target.value, website)); }} />
-        </> : <Input label="Website" autoComplete="url" inputMode="url" placeholder="yourstudio.com"
+        </> : <Input label="Website" autoComplete="url" inputMode="url" placeholder="yourstudio.com" disabled={loading}
           value={website} onChange={(event) => {
             setWebsite(event.target.value);
             onDraftChange(draft("", "", event.target.value));
@@ -68,13 +70,14 @@ export function StudioAiQuestion({ initialAnswer, onAnalyse, onBack, onDraftChan
 
       <footer className="studio-follow-up-footer">
         <div className="studio-follow-up-actions">
-          <Button size="S" variant="secondary" className="studio-follow-up-back" type="button" onClick={onBack}>Back</Button>
-          <Button size="M" variant="primary" className="studio-follow-up-continue" type="submit" disabled={!canContinue}>
-            Continue
+          <Button size="S" variant="secondary" className="studio-follow-up-back" type="button" onClick={onBack} disabled={loading}>Back</Button>
+          <Button size="M" variant="primary" className="studio-follow-up-continue" type="submit" disabled={!canContinue || loading}>
+            {loading ? "Checking website…" : "Continue"}
           </Button>
         </div>
       </footer>
-      {!manual && onManual ? <Button size="S" variant="ghost" className="studio-onboarding-manual-action" onClick={onManual}>I don&apos;t have a website</Button> : null}
+      {!manual && onManual ? <Button size="S" variant="ghost" className="studio-onboarding-manual-action" onClick={onManual}
+        disabled={loading}>I don&apos;t have a website</Button> : null}
     </form>
   );
 }

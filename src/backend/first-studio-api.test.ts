@@ -1,8 +1,11 @@
 // @vitest-environment node
 import { expect, it, vi } from "vitest";
 import { createFirstStudioApi } from "./first-studio-api";
+import { importStudioWebsite } from "./studio-website-import";
 import type { TestConnectionConfig } from "./connected-test-workflow";
 import type { TestSessionPort } from "./test-session";
+
+vi.mock("./studio-website-import", () => ({ importStudioWebsite: vi.fn() }));
 
 const origin = "https://test-brisk.example.test";
 const config = { enabled: "true", url: "https://ujfxeoyfpobxvvhdxqnu.supabase.co", publishableKey: "sb_publishable_fixture",
@@ -111,4 +114,20 @@ it("uses the same validated profile and Client commands from the connected scree
     expect((await mcp.json()).result.structuredContent).toEqual((await response.json()).data);
     expect(rpc.mock.calls.filter(([command]) => command === action).map(([, payload]) => payload)).toEqual([args, args]);
   }
+});
+
+it("fetches a website only for a verified, enrolled user during Studio setup", async () => {
+  const { makePort, rpc } = fixture();
+  const api = createFirstStudioApi(config, true, makePort, true, true);
+  const path = "/api/test/studio-onboarding/flow";
+  const input = { action: "suggest_studio_website_profile", input: { website: "studio.example.com" } };
+  const suggestion = { name: "Sample Studio", description: "Short films for our community.", sourceUrl: "https://studio.example.com/team", logo: null };
+  vi.mocked(importStudioWebsite).mockResolvedValue(suggestion);
+  expect((await api.setup(request(path, input, {}))).status).toBe(401);
+  rpc.mockResolvedValueOnce({ data: null, error: { code: "42501" } });
+  expect((await api.setup(request(path, input))).status).toBe(403);
+  expect((await api.setup(request(path, { ...input, input: { website: "file:///local" } }))).status).toBe(422);
+  expect(importStudioWebsite).not.toHaveBeenCalled();
+  expect(await (await api.setup(request(path, input))).json()).toEqual({ data: suggestion });
+  expect(importStudioWebsite).toHaveBeenCalledExactlyOnceWith("https://studio.example.com/");
 });

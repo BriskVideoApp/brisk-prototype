@@ -125,12 +125,16 @@ export function GoogleStudioOnboard({ config, signupEnabled = false, ownerNameEn
     return () => { mounted = false; };
   }, [config, endSession, fullFlowEnabled, getClient, ownerNameEnabled, retainStudioSession, router, setSelectedAccessLevel, signupEnabled]);
 
-  async function start() {
+  async function start(switchingAccount = false) {
     if (starting.current || busy) return;
     starting.current = true;
     setMessage("");
     setBusy(true);
     try {
+      if (switchingAccount) {
+        await endSession();
+        leaveSession();
+      }
       location.assign(await googleStudioSignInUrl(getClient(), config, location.origin));
     } catch {
       starting.current = false;
@@ -197,17 +201,18 @@ export function GoogleStudioOnboard({ config, signupEnabled = false, ownerNameEn
   if (destination === "invited-projects") return <InvitedProjects client={getClient()} onSignOut={() => void signOut()} />;
   if (destination === "workspace") return <ConnectedTestWorkspace createWorkflow={createWorkflow} onLeaveGoogleSession={leaveSession} />;
   if (destination && typeof destination === "object") {
+    const account = destination.email ? { email: destination.email, disabled: busy, onSwitch: () => void start(true) } : undefined;
     if (destination.needsOwnerName) return <div className="studio-onboard-shell">
-      <StudioOnboardHeader />
+      <StudioOnboardHeader account={account} />
       <StudioOnboardProgress activeStageId="studio-setup" />
       <StudioOwnerNameStep name={ownerName} onNameChange={setOwnerName} onSubmit={event => void saveOwnerName(event)}
         onBack={() => void signOut()} canContinue={Boolean(validStudioName(ownerName))} busy={busy}
         maxLength={maxStudioNameLength} message={message} />
     </div>;
     if (fullFlowEnabled) return <ConnectedStudioOnboarding initialSetup={destination.setup}
-      getClient={getClient} onSignOut={() => void signOut()} takeClient={retainStudioSession ? takeClient : undefined} />;
+      getClient={getClient} onSignOut={() => void signOut()} takeClient={retainStudioSession ? takeClient : undefined} account={account} />;
     return <FirstStudioSetup initialStudio={destination.firstStudio} signingOut={busy}
-      createStudio={name => requestFirstStudio(getClient(), name)} signOut={() => void signOut()} />;
+      createStudio={name => requestFirstStudio(getClient(), name)} signOut={() => void signOut()} account={account} />;
   }
   return <StudioOnboardScreen googleSignIn={{ busy: ready !== true || busy, signedIn: destination === "setup",
     message: ready === false ? "Sign-in is unavailable." : message,

@@ -1,5 +1,6 @@
 import { parseFirstStudio } from "./first-studio";
-import { parseStudioOnboardingState, studioOnboardingFinish, studioOnboardingSave, type StudioOnboardingState } from "./studio-onboarding";
+import { parseStudioOnboardingState, parseStudioWebsiteSuggestion, studioOnboardingFinish, studioOnboardingSave,
+  studioOnboardingWebsite, type StudioOnboardingState } from "./studio-onboarding";
 import type { TestSdkClient } from "./test-session";
 import { productionStudioOrigin } from "./production-studio-config";
 import { withTestRequestDeadline } from "./test-request-deadline";
@@ -60,6 +61,11 @@ export async function requestStudioOnboarding(client: TestSdkClient, update?: {
     throw new Error("Studio setup could not be confirmed. Try again.");
   }
   return data as StudioOnboardingState;
+}
+
+export async function requestStudioWebsiteSuggestion(client: TestSdkClient, website: string) {
+  const data = await requestOnboarding(client, "/flow", { action: studioOnboardingWebsite, input: { website } });
+  return parseStudioWebsiteSuggestion(data);
 }
 
 export async function requestMemberWorkSetup(client: TestSdkClient) {

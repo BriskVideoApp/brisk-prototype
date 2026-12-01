@@ -145,6 +145,7 @@ it.each([
 ])("opens the $stage Studio sign-in destination with the required access checks", async ({ stage, expected, paths }) => {
   const studio = { studioId: testStudioId, name: "Fixture Studio" };
   const setup = { studio, finished: true, profile: { description: "Fixture profile" }, firstClient: null };
+  const email = "verified-owner@studio.example";
   const fetcher = vi.fn(async (target: RequestInfo | URL, init?: RequestInit) => {
     switch (new URL(String(target), origin).pathname) {
       case "/auth/v1/token":
@@ -155,7 +156,7 @@ it.each([
         return stage === "legacy" || stage === "teammate" ? Response.json({}, { status: 403 })
           : Response.json({ data: stage === "finished" ? setup : null });
       case "/auth/v1/user":
-        return Response.json(user);
+        return Response.json({ ...user, email });
       case "/rest/v1/rpc/read_session_access":
         return Response.json({ user_id: user.id, client_memberships: [],
           studio_memberships: stage === "teammate" ? [{ studio_id: "90000000-0000-0000-0000-000000000001", access_level: "studio_staff" }] : stage === "legacy" ? [{ studio_id: testStudioId, access_level: "studio_admin" }] : [] });
@@ -174,7 +175,7 @@ it.each([
     const options = { signupEnabled: true, fullFlowEnabled: true, ownerNameEnabled: true };
     const result = await finishGoogleStudioSignIn(client, "fixture-code", null, options);
     if (expected === "workspace" || expected === "references") expect(result).toBe(expected);
-    else if (expected === "name") expect(result).toEqual({ firstStudio: null, needsOwnerName: true, setup: null });
+    else if (expected === "name") expect(result).toEqual({ firstStudio: null, needsOwnerName: true, setup: null, email });
     else expect(result).toEqual({ firstStudio: studio, needsOwnerName: false, setup });
     expect(fetcher.mock.calls.map(([target]) => new URL(String(target), origin).pathname)).toEqual(paths);
   } finally {

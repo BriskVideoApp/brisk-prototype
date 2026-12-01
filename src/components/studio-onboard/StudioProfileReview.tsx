@@ -10,7 +10,8 @@ import { StudioEditor } from "./StudioReviewEditors";
 import { connectedStudioLogoError, connectedStudioLogoTypes, readFileAsDataUrl, validConnectedStudioLogo } from "./studioLogoFiles";
 import type { StudioReviewDraft } from "@/data/studio-onboard";
 
-export function StudioProfileReview({ draft, onChange, onBack, onContinue, onOpenSettings, canOpenSettings, connected = false }: {
+export function StudioProfileReview({ draft, onChange, onBack, onContinue, onOpenSettings, canOpenSettings, connected = false,
+  descriptionSource }: {
   draft: StudioReviewDraft;
   onChange: (draft: StudioReviewDraft) => void;
   onBack: () => void;
@@ -18,6 +19,7 @@ export function StudioProfileReview({ draft, onChange, onBack, onContinue, onOpe
   onOpenSettings: () => void;
   canOpenSettings: boolean;
   connected?: boolean;
+  descriptionSource?: string;
 }) {
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
@@ -48,7 +50,7 @@ export function StudioProfileReview({ draft, onChange, onBack, onContinue, onOpe
       <section className="studio-onboard-stage" aria-labelledby="studio-profile-review-heading">
         <div className="studio-ai-question-centre studio-profile-review">
           <h1 className="headings-m-bold" id="studio-profile-review-heading">Does this look right?</h1>
-          <StudioProfileSummary draft={draft} onLogoClick={() => logoInputRef.current?.click()}
+          <StudioProfileSummary draft={draft} descriptionSource={descriptionSource} onLogoClick={() => logoInputRef.current?.click()}
             emptyLogoContent={<><DsIcon name="upload-simple" size={16} /><span className="label-xs">Add logo</span></>}
             logoInput={<input ref={logoInputRef} className="studio-hidden-file-input" type="file"
               accept={connected ? connectedStudioLogoTypes : "image/*"} onChange={updateLogo} />}

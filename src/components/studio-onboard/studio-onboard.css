@@ -33,6 +33,23 @@
   text-decoration: none;
 }
 
+.studio-onboard-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--brisk-space-xs) var(--brisk-space-s);
+  min-width: var(--brisk-space-none);
+  margin-inline-start: auto;
+  color: var(--brisk-text-secondary);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.studio-onboard-account p {
+  margin: var(--brisk-space-none);
+}
+
 .studio-onboard-entry {
   display: grid;
   flex: 1;

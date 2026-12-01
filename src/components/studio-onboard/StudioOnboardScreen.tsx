@@ -418,13 +418,20 @@ export function StudioOpeningScreen() {
   </div>;
 }
 
-export function StudioOnboardHeader() {
+export type StudioOnboardAccount = { email: string; onSwitch: () => void; disabled: boolean };
+
+export function StudioOnboardHeader({ account }: { account?: StudioOnboardAccount } = {}) {
   return (
     <header className="studio-onboard-header">
       <div className="studio-onboard-brand" aria-label="Brisk">
         <Image src="/assets/logos/brisk.svg" alt="" width={24} height={16} priority />
         <span className="label-m-semibold">Brisk</span>
       </div>
+      {account ? <div className="studio-onboard-account">
+        <p className="paragraph-s">Signed in as <strong>{account.email}</strong></p>
+        <Button size="S" variant="ghost" className="studio-review-text-button" type="button"
+          disabled={account.disabled} onClick={account.onSwitch}>Switch account</Button>
+      </div> : null}
     </header>
   );
 }
@@ -553,6 +560,7 @@ export function StudioAiSetupShell({
   followUpStepId,
   historyStep,
   phase,
+  lookingUpWebsite,
   onAnalyse,
   onManual,
   onBackToSignIn,
@@ -567,6 +575,7 @@ export function StudioAiSetupShell({
   followUpStepId: StudioFollowUpStepId;
   historyStep: OnboardingHistoryStep;
   phase: PrototypeOnboardingAiPhase;
+  lookingUpWebsite?: boolean;
   onAnalyse: (answer: StudioOnboardingAnswer) => void;
   onManual: () => void;
   onBackToSignIn: () => void;
@@ -589,6 +598,7 @@ export function StudioAiSetupShell({
             {historyStep !== "studio-manual" ? <p className="paragraph-s studio-review-dialog-note">We’ll suggest your Studio details and the kinds of videos you make.</p> : null}
             <StudioAiQuestion
               manual={historyStep === "studio-manual"}
+              loading={lookingUpWebsite}
               onManual={onManual}
               initialAnswer={answer}
               onAnalyse={onAnalyse}

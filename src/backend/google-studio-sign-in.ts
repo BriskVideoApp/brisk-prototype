@@ -16,6 +16,7 @@ type StudioEntryOptions = { invitations?: boolean; signupEnabled?: boolean; owne
 
 export type StudioSignInDestination = "workspace" | "invited-projects" | "setup" | "references" | "unavailable" | {
   firstStudio: FirstStudio | null;
+  email?: string;
   memberEntry?: boolean;
   needsOwnerName: boolean;
   setup: StudioOnboardingState | null;
@@ -154,14 +155,14 @@ async function openStudioSignIn(client: TestSdkClient, userId: string, {
     if (setup?.finished && setup.profile) return { firstStudio: setup.studio, needsOwnerName: false, setup };
   }
 
-  const access = await verifyStudioSignIn(client, userId, !production);
+  const { access, email } = await verifyStudioSignIn(client, userId, !production);
   if (typeof access === "object") {
     if (!fullFlowEnabled) return "unavailable";
     const member = await requestMemberWorkSetup(client);
     if (!member) return production ? "unavailable" : "references";
     const role = access.studios.find(s => s.studio_id === member.studio.studioId)?.access_level;
     if (!role) throw new Error("Studio access changed. Sign in again.");
-    return {firstStudio:member.studio, setup:member, needsOwnerName:false, memberEntry:role === "studio_staff"};
+    return {firstStudio:member.studio, setup:member, needsOwnerName:false, memberEntry:role === "studio_staff", email};
   }
   if (fullFlowEnabled && (access === "unavailable" || (setupDenied && access === "setup"))) {
     const work = await readInvitedWork(client);
@@ -172,7 +173,7 @@ async function openStudioSignIn(client: TestSdkClient, userId: string, {
   const firstStudio = fullFlowEnabled ? setup?.studio ?? null : await requestFirstStudio(client);
   if (!firstStudio && access !== "setup") return access;
   const needsOwnerName = Boolean(ownerNameEnabled && !(await requestStudioOwnerName(client)));
-  return { firstStudio, needsOwnerName, setup };
+  return { firstStudio, needsOwnerName, setup, email };
 }
 
 async function verifyStudioSignIn(client: TestSdkClient, userId: string, allowTestWorkspace: boolean) {
@@ -184,13 +185,14 @@ async function verifyStudioSignIn(client: TestSdkClient, userId: string, allowTe
   const data = object(access.data);
   if (access.error || data?.user_id !== verified.data.user.id || !Array.isArray(data.studio_memberships)
     || !Array.isArray(data.client_memberships)) throw new Error("Studio access could not be verified.");
+  const email = verified.data.user.email;
   if (allowTestWorkspace && data.studio_memberships.some(value => {
     const member = object(value);
     return member?.studio_id === testStudioId && (member.access_level === "studio_admin" || member.access_level === "studio_staff");
-  })) return "workspace";
+  })) return { access: "workspace" as const, email };
   const studios = data.studio_memberships.map(object).filter((m): m is Record<string, unknown> =>
     m !== null && (m.access_level === "studio_admin" || m.access_level === "studio_staff"));
-  if (studios.length) return { studios };
-  if (data.studio_memberships.length === 0 && data.client_memberships.length === 0) return "setup";
-  return "unavailable";
+  if (studios.length) return { access: { studios }, email };
+  const isNewAccount = data.studio_memberships.length === 0 && data.client_memberships.length === 0;
+  return { access: isNewAccount ? "setup" as const : "unavailable" as const, email };
 }

@@ -2,9 +2,10 @@ import { studioConnectionReady, type TestConnectionConfig } from "./connected-te
 import { maxStudioNameLength, parseFirstStudio, validStudioName } from "./first-studio";
 import { createScopedBearerSessionPort, HttpError, readTestJsonBody } from "./http-test-api";
 import { parseStudioOnboardingProfile, parseStudioOnboardingState, studioOnboardingFinish,
-  studioOnboardingRead, studioOnboardingSave, studioOnboardingTools } from "./studio-onboarding";
+  studioOnboardingRead, studioOnboardingSave, studioOnboardingTools, studioOnboardingWebsite } from "./studio-onboarding";
 import { withTestRequestDeadline } from "./test-request-deadline";
 import type { TestSessionPort } from "./test-session";
+import { normaliseStudioWebsite } from "@/data/studio-website-profiles";
 
 const headers = { "Cache-Control": "private, no-store", "Vary": "Authorization, Origin" };
 const toolName = "create_first_studio";
@@ -141,7 +142,18 @@ export function createFirstStudioApi(config: TestConnectionConfig, enabled: bool
         if (request.method === "GET") return Response.json({ data: await runSetup(port, studioOnboardingRead) }, { headers });
         if (request.method !== "POST") throw new HttpError(405, "METHOD_NOT_ALLOWED");
         const body = await readTestJsonBody(request, setupBodyLimit);
-        if (Object.keys(body).length !== 2 || (body.action !== studioOnboardingSave && body.action !== studioOnboardingFinish)) {
+        if (Object.keys(body).length !== 2) throw new HttpError(400, "INVALID_REQUEST");
+        if (body.action === studioOnboardingWebsite) {
+          const input = object(body.input);
+          const url = typeof input?.website === "string" && input.website.length <= 2048
+            ? normaliseStudioWebsite(input.website) : null;
+          if (!url || !input || Object.keys(input).length !== 1) throw new HttpError(422, "INVALID_STUDIO_WEBSITE");
+          const state = await runSetup(port, studioOnboardingRead);
+          if (state?.finished) throw new HttpError(403, "STUDIO_ACCESS_DENIED");
+          const { importStudioWebsite } = await import("./studio-website-import");
+          return Response.json({ data: await importStudioWebsite(url) }, { headers });
+        }
+        if (body.action !== studioOnboardingSave && body.action !== studioOnboardingFinish) {
           throw new HttpError(400, "INVALID_REQUEST");
         }
         return Response.json({ data: await runSetup(port, body.action, body.input) }, { headers });

@@ -3,13 +3,14 @@ import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { Input } from "../../../Brisk DS/src/app/components/Input";
 import { maxStudioNameLength, validStudioName, type FirstStudio } from "@/backend/first-studio";
 import { StudioEntryCard } from "./StudioEntryCard";
-import { StudioOnboardHeader } from "./StudioOnboardScreen";
+import { StudioOnboardHeader, type StudioOnboardAccount } from "./StudioOnboardScreen";
 
-export function FirstStudioSetup({ initialStudio, signingOut, createStudio, signOut }: {
+export function FirstStudioSetup({ initialStudio, signingOut, createStudio, signOut, account }: {
   initialStudio: FirstStudio | null;
   signingOut: boolean;
   createStudio: (name: string) => Promise<FirstStudio | null>;
   signOut: () => void;
+  account?: StudioOnboardAccount;
 }) {
   const [studio, setStudio] = useState(initialStudio);
   const [name, setName] = useState("");
@@ -32,7 +33,7 @@ export function FirstStudioSetup({ initialStudio, signingOut, createStudio, sign
   }
 
   return <div className="studio-onboard-shell is-sign-in">
-    <StudioOnboardHeader />
+    <StudioOnboardHeader account={account && { ...account, disabled: account.disabled || saving }} />
     <StudioEntryCard labelledBy="first-studio-heading">
       <div className="studio-sign-in-intro"><div>
         <h1 className="headings-m-bold" id="first-studio-heading">{studio ? "Your Studio is ready" : "Name your Studio"}</h1>
