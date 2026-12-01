@@ -6,6 +6,7 @@ import type { StudioBriefConfiguration } from "@/data/studio-onboard";
 export const draftBriefTool = "draft_brief_from_notes";
 export const briefDraftNotesLimit = 2400;
 export const briefReferenceImageLimit = 96_000;
+export const briefSourceLinkLimit = 3;
 export const briefDraftFields = [
   "workingTitle", "description", "videoType", "platform", "purpose", "audience", "callToAction", "feeling", "liveFootage", "voiceover",
 ] as const;
@@ -15,6 +16,7 @@ type QuestionField = (typeof briefQuestionFields)[number];
 export type BriefFollowUp = { field: QuestionField; question: string };
 export type BriefDraftRequest = {
   notes: string;
+  sourceLinks?: readonly string[];
   studioGuidance?: string;
   referenceNotes?: string;
   projectName?: string;
@@ -41,9 +43,19 @@ export function validReferenceImage(image: unknown): image is string {
   return typeof image === "string" && image.length <= briefReferenceImageLimit && /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(image);
 }
 
+export function validBriefSourceLink(value: unknown): value is string {
+  if (typeof value !== "string" || value !== value.trim() || value.length > 2048) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && !url.port;
+  } catch {
+    return false;
+  }
+}
+
 export function parseBriefDraftRequest(input: unknown): BriefDraftRequest | null {
   const args = record(input);
-  if (!args || Object.keys(args).some(key => !["notes", "currentBrief", "referenceImage", "videoTypeOptions", "pendingQuestions", "studioGuidance", "projectName", "referenceNotes"].includes(key))
+  if (!args || Object.keys(args).some(key => !["notes", "sourceLinks", "currentBrief", "referenceImage", "videoTypeOptions", "pendingQuestions", "studioGuidance", "projectName", "referenceNotes"].includes(key))
     || typeof args.notes !== "string") return null;
   const { studioGuidance, projectName, referenceNotes } = args;
   if (referenceNotes !== undefined && (typeof referenceNotes !== "string" || referenceNotes.length > 6000)) return null;
@@ -58,14 +70,19 @@ export function parseBriefDraftRequest(input: unknown): BriefDraftRequest | null
     || encoder.encode(JSON.stringify(currentBrief)).length > briefDraftNotesLimit * 2) return null;
   const referenceImage = args.referenceImage;
   if (referenceImage !== undefined && !validReferenceImage(referenceImage)) return null;
-  if (!notes && !referenceImage && !Object.values(currentBrief).some(value => typeof value === "string" && value.trim())) return null;
+  const sourceLinks = args.sourceLinks;
+  if (sourceLinks !== undefined && (!Array.isArray(sourceLinks)
+    || sourceLinks.length > briefSourceLinkLimit || !sourceLinks.every(validBriefSourceLink))) return null;
+  if (!notes && !referenceImage && !sourceLinks?.length
+    && !Object.values(currentBrief).some(value => typeof value === "string" && value.trim())) return null;
   const { videoTypeOptions } = args;
   if (videoTypeOptions !== undefined && (!Array.isArray(videoTypeOptions)
     || videoTypeOptions.length > briefVideoTypeOptionsLimit
     || videoTypeOptions.some(name => !validStudioName(name)))) return null;
   const pendingQuestions = args.pendingQuestions === undefined ? undefined : parseBriefFollowUps(args.pendingQuestions);
   if (pendingQuestions && (!Array.isArray(args.pendingQuestions) || pendingQuestions.length !== args.pendingQuestions.length)) return null;
-  return { notes, referenceNotes, studioGuidance: studioGuidance?.trim(), projectName: projectName?.trim(), pendingQuestions, currentBrief, referenceImage, videoTypeOptions: videoTypeOptions?.map(name => name.trim()) };
+  return { notes, sourceLinks: sourceLinks ? [...new Set(sourceLinks as string[])] : undefined,
+    referenceNotes, studioGuidance: studioGuidance?.trim(), projectName: projectName?.trim(), pendingQuestions, currentBrief, referenceImage, videoTypeOptions: videoTypeOptions?.map(name => name.trim()) };
 }
 
 function isAiDraftGuess(field: BriefFields[BriefFieldId]) {
@@ -91,6 +108,8 @@ export type BriefDraftResult = {
   budget: BriefDraftBudget;
   followUps: BriefFollowUp[];
   referenceAnalysed: boolean;
+  sources?: { label: string; href: string }[];
+  unreadableLinks?: string[];
 };
 
 export function record(value: unknown): Record<string, unknown> | null {
@@ -150,6 +169,11 @@ export function parseBriefDraftResult(value: unknown, videoTypeOptions?: readonl
     data, deferredFields, acknowledgement: typeof payload?.acknowledgement === "string" ? payload.acknowledgement.trim() : undefined,
     budget: { model: budget.model, estimatedNanoUsd, remainingNanoUsd },
     followUps: parseBriefFollowUps(payload?.followUps), referenceAnalysed: payload?.referenceAnalysed === true,
+    sources: Array.isArray(payload?.sources) ? payload.sources.slice(0, briefSourceLinkLimit).map(record)
+      .flatMap(source => source && typeof source.label === "string" && validBriefSourceLink(source.href)
+        ? [{ label: source.label.slice(0, 140), href: source.href }] : []) : undefined,
+    unreadableLinks: Array.isArray(payload?.unreadableLinks)
+      ? payload.unreadableLinks.filter(validBriefSourceLink).slice(0, briefSourceLinkLimit) : undefined,
   };
 }
 

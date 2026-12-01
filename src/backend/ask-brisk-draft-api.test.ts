@@ -2,6 +2,8 @@
 import { expect, it, vi } from "vitest";
 import type { TestSessionPort } from "./test-session";
 import { createAskBriskDraftApi } from "./ask-brisk-draft-api";
+import { readBriefWebSources } from "./brief-web-sources";
+import { productionStudioDatabase, productionStudioOrigin } from "./production-studio-config";
 import { applyBriefDraftSuggestion, draftBriefTool, parseBriefDraftResult, parseBriefDraftSuggestion } from "./ask-brisk-draft";
 import { scriptBriefContext } from "@/data/script-brief-context";
 import { createInitialBriefFields } from "@/data/brief";
@@ -23,19 +25,20 @@ const followUps = [
 ];
 const referenceImage = "data:image/jpeg;base64,/9j/2Q==";
 
-function harness(enabled = true, allowed = true, amount = 10_000_000_000, turn: object = {}) {
+function harness(enabled = true, allowed = true, amount = 10_000_000_000, turn: object = {},
+  options?: { production?: boolean; readSources?: typeof readBriefWebSources }) {
   let remaining = amount;
   const holds = new Map<string, number>();
   const rpc = vi.fn(async (command: string, params: Record<string, unknown>): Promise<Awaited<ReturnType<TestSessionPort["rpc"]>>> => {
     if (!allowed) return { data: null, error: { code: "42501" } };
     const id = String(params.p_request_id);
     const estimate = Number(params.p_estimate_nano_usd);
-    if (command === "reserve_ask_brisk_budget") {
+    if (command === "reserve_ask_brisk_budget" || params.p_action === "reserve") {
       if (estimate > remaining) return { data: null, error: null };
       remaining -= estimate;
       holds.set(id, estimate);
     }
-    if (command === "settle_ask_brisk_budget") {
+    if (command === "settle_ask_brisk_budget" || params.p_action === "settle") {
       remaining += holds.get(id)! - estimate;
       holds.delete(id);
     }
@@ -50,15 +53,54 @@ function harness(enabled = true, allowed = true, amount = 10_000_000_000, turn: 
     });
   });
   const getServerKey = vi.fn(() => "synthetic_brisk_key");
-  const api = createAskBriskDraftApi(config, { enabled, budgetId, getServerKey, fetcher,
+  const connection = options?.production
+    ? { ...config, url: productionStudioDatabase, publicTestOrigin: productionStudioOrigin, deploymentMode: "production" } : config;
+  const api = createAskBriskDraftApi(connection, { enabled, budgetId, getServerKey, fetcher, ...options,
     makePort: (_url, _key, token) => ({ getUser: async () => token === "fixture" ? { id: "studio-fixture" } : null, rpc, onIdentityChange: () => () => {} }) });
   return { api, fetcher, rpc, getServerKey };
 }
 
-function request(body: object, token = "fixture") {
-  return new Request(origin + "/api/test/ask-brisk/brief-draft", { method: "POST", body: JSON.stringify(body),
+function request(body: object, token = "fixture", production = false) {
+  const url = production ? productionStudioOrigin + "/api/studio/brief-draft" : origin + "/api/test/ask-brisk/brief-draft";
+  return new Request(url, { method: "POST", body: JSON.stringify(body),
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + token } });
 }
+
+it("gives the model the readable article and cites only sources the server read", async () => {
+  const page = "https://example.test/article";
+  const privatePage = "https://example.test/private";
+  const excerpt = "The team is launching free, captioned training videos for volunteer surf lifesavers.";
+  const readSources = vi.fn<typeof readBriefWebSources>().mockResolvedValue([
+    { href: page, text: excerpt, title: "Training launch" }, { href: privatePage, text: null },
+  ]);
+  const h = harness(true, true, undefined, {}, { production: true, readSources });
+  const project = { workspaceId: budgetId, projectId: "test-project" };
+  const result = await h.api(request({ ...project, notes: "", sourceLinks: [page, privatePage] }, "fixture", true));
+  expect(result.status).toBe(200);
+  expect(h.rpc).toHaveBeenCalledWith("studio_brief_ai_budget", {
+    p_studio: project.workspaceId, p_project: project.projectId, p_action: "read",
+  }, expect.any(AbortSignal));
+  expect(JSON.parse(String(h.fetcher.mock.calls[1][1]?.body)).input).toContain(excerpt);
+  expect(JSON.parse(String(h.fetcher.mock.calls[1][1]?.body)).input).not.toContain(privatePage);
+  expect(await result.json()).toMatchObject({
+    sources: [{ label: "Training launch", href: page }], unreadableLinks: [privatePage],
+  });
+});
+
+it("checks Studio project access before fetching links and skips OpenAI for an unreadable link alone", async () => {
+  const page = "https://example.test/private";
+  const readSources = vi.fn<typeof readBriefWebSources>().mockResolvedValue([{ href: page, text: null }]);
+  const allowed = harness(true, true, undefined, {}, { production: true, readSources });
+  const denied = harness(true, false, undefined, {}, { production: true, readSources });
+  const input = { workspaceId: budgetId, projectId: "test-project", notes: "", sourceLinks: [page] };
+  expect((await denied.api(request(input, "fixture", true))).status).toBe(403);
+  expect(readSources).not.toHaveBeenCalled();
+  const response = await allowed.api(request(input, "fixture", true));
+  expect(response.status).toBe(422);
+  expect(await response.json()).toEqual({ error: { code: "BRIEF_SOURCE_UNREADABLE" } });
+  expect(allowed.fetcher).not.toHaveBeenCalled();
+  expect(denied.fetcher).not.toHaveBeenCalled();
+});
 
 it("uses the same model request and validated draft for the Brief screen and MCP", async () => {
   const ui = harness();

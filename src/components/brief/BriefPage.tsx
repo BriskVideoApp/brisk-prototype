@@ -13,7 +13,7 @@ import { canViewBrief, canActOnProject } from "@/data/prototype-access";
 
 import { DialogSurface } from "../../../Brisk DS/src/app/components/DialogSurface";
 import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/ConfirmationDialog";
-import { applyBriefDraftSuggestion, briefDraftContext, briefReferenceImageLimit, matchBriefVideoTypes, type BriefDraftBudget, type BriefDraftRequest, type BriefDraftResult } from "@/backend/ask-brisk-draft";
+import { applyBriefDraftSuggestion, briefDraftContext, briefReferenceImageLimit, briefSourceLinkLimit, matchBriefVideoTypes, validBriefSourceLink, type BriefDraftBudget, type BriefDraftRequest, type BriefDraftResult } from "@/backend/ask-brisk-draft";
 
 import { useSearchSource } from "@/components/search/SearchContext";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -193,6 +193,8 @@ type BriefAiSubmit = {
 
 const maxBriefWords = 1000;
 const briefDraftReadyMessage = "I have enough to draft your Brief.";
+const briefSourceNote = "Attached sources for the brief.";
+const unreadableBriefSources = "I couldn’t read every attached page. You can add a public link or paste the relevant text.";
 const summaryMissingSelector =
   ".brief-summary-page .brief-summary-reference-caption .is-guess, .brief-summary-page .brief-summary-add-references.is-missing, .brief-summary-page .brief-written-slot.is-missing, .brief-summary-page .brief-written-slot.is-guess, .brief-summary-page .brief-summary-static-chip.is-missing, .brief-summary-page .brief-summary-static-chip.is-guess, .brief-summary-page .brief-summary-deadline-value.is-missing, .brief-summary-page .brief-summary-deadline-value.is-guess";
 
@@ -1080,10 +1082,13 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
       const messages = [...chatMessages, ...(clientMessage ? [clientMessage] : [])];
       const notes = messages.flatMap(message => {
         if (message.scope === "project") return [];
-        if (message.role === "client" && message.body !== "Attached sources for the brief.") return [`User: ${message.body.trim()}`];
+        if (message.role === "client" && message.body !== briefSourceNote) return [`User: ${message.body.trim()}`];
         if (message.tone === "question" && message.questionIndex === undefined) return [`Question from Brisk: ${message.body}`];
         return [];
       }).filter(Boolean).join("\n");
+      const sourceLinks = [...new Set(messages.flatMap(message => message.role !== "client" || message.scope === "project"
+        ? [] : (message.attachments ?? []).filter(attachment => attachment.kind === "link").map(attachment => attachment.source)))]
+        .filter(validBriefSourceLink).slice(-briefSourceLinkLimit);
       const lastReply = chatMessages.filter(message => message.role === "ai" && !message.scope &&
         (message.tone === "question" || message.tone === "draft-ready")).at(-1);
       const pendingQuestions = lastReply?.pendingQuestions?.filter(({ field }) => !briefConfiguration?.excludedFieldIds.includes(field));
@@ -1100,25 +1105,30 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
         const image = selectedReference
           ? await (selectedReference.image ??= captureVideoContactSheet(selectedReference.file)) : undefined;
         const referenceImage = image && image.length <= briefReferenceImageLimit ? image : undefined;
-        if (!notes && !referenceImage && !Object.keys(currentBrief).length) {
+        if (!notes && !referenceImage && !sourceLinks.length && !Object.keys(currentBrief).length) {
           appendAiMessage("Add a short description to draft the Brief, or upload your reference clip.");
           return;
         }
         setBriefProgress(askQuestions ? (referenceImage ? "reviewing-reference" : "reviewing") : "drafting");
         const result = await requestAiDraft({
-          notes, currentBrief, pendingQuestions, referenceImage, videoTypeOptions: videoTypeNames,
+          notes, sourceLinks: sourceLinks.length ? sourceLinks : undefined, currentBrief, pendingQuestions, referenceImage, videoTypeOptions: videoTypeNames,
           projectName: project.name.slice(0, 240),
           studioGuidance: playbook.customInstructions, referenceNotes,
         });
+        const sourceWarning = result.unreadableLinks?.length ? unreadableBriefSources : undefined;
         pendingAiDraft.current = result;
         if (askQuestions) {
           const questions = result.followUps.filter(({ field }) => !briefConfiguration?.excludedFieldIds.includes(field));
           const reply = questions[0]?.question ?? briefDraftReadyMessage;
-          appendAiMessage([result.acknowledgement, reply].filter(Boolean).join(" "), {
+          appendAiMessage([sourceWarning, result.acknowledgement, reply].filter(Boolean).join(" "), {
             tone: questions.length ? "question" : "draft-ready",
             pendingQuestions: questions,
+            sources: result.sources,
           });
           return;
+        }
+        if (sourceWarning || result.sources?.length) {
+          appendAiMessage(sourceWarning ?? "I used these pages to draft your Brief.", { sources: result.sources });
         }
         useAiDraft(result, messages);
       })().catch((error: unknown) => {

@@ -9,7 +9,9 @@ import { parseBriefDraftResult } from "@/backend/ask-brisk-draft";
 import { selectProject, selectProjectBrief } from "@/data/prototype-state";
 import { ProjectUnavailable } from "./CanonicalStageProject";
 
-export function CanonicalProjectBriefRoute({ projectId, askBriskDraft = false }: { projectId: string; askBriskDraft?: boolean }) {
+export function CanonicalProjectBriefRoute({ projectId, askBriskDraft = false, production = false }: {
+  projectId: string; askBriskDraft?: boolean; production?: boolean;
+}) {
   const { state, hasHydrated, updateProjectBrief, getOnboardedBearer } = usePrototypeState();
   const { sessionKey } = useBriskAi();
   if (!hasHydrated) return null;
@@ -27,15 +29,22 @@ export function CanonicalProjectBriefRoute({ projectId, askBriskDraft = false }:
       onFieldsChange={(fields) => updateProjectBrief(project.id, fields)}
       requestDescriptionRewrite={askBriskDraft ? (request, signal) =>
         requestPassageRewrite("brief-rewrite", getOnboardedBearer, request, signal) : undefined}
-      requestAiDraft={askBriskDraft ? async request => {
+      requestAiDraft={askBriskDraft || production ? async request => {
         const bearer = await getOnboardedBearer();
         if (!bearer) throw new Error("Sign in to Brisk in this tab before requesting an AI draft.");
-        const response = await fetch("/api/test/ask-brisk/brief-draft", {
+        const response = await fetch(production ? "/api/studio/brief-draft" : "/api/test/ask-brisk/brief-draft", {
           method: "POST", headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
-          body: JSON.stringify(request), mode: "same-origin", redirect: "error", cache: "no-store",
+          body: JSON.stringify(production ? { ...request, workspaceId: project.workspaceId, projectId: project.id } : request),
+          mode: "same-origin", redirect: "error", cache: "no-store",
         });
-        if (response.status === 409) throw new Error("This preview’s AI budget is unavailable or too low for another draft.");
-        if (response.status === 422) throw new Error("Add a short description or shorten the notes, then try again.");
+        if (response.status === 409) throw new Error("The AI budget is unavailable or too low for another draft.");
+        if (response.status === 422) {
+          const payload = await response.json();
+          if (payload.error?.code === "BRIEF_SOURCE_UNREADABLE") {
+            throw new Error("I couldn’t read the page you attached. Add a public link or paste the relevant text.");
+          }
+          throw new Error("Add a short description or shorten the notes, then try again.");
+        }
         const result = response.ok ? parseBriefDraftResult(await response.json(), request.videoTypeOptions) : null;
         if (!result) throw new Error("Brisk couldn’t draft these notes. You can keep editing the Brief manually.");
         return result;
