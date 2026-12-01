@@ -11,7 +11,7 @@ import { DsIcon } from "@/components/video-review/DsIcon";
 import { useClients } from "@/components/clients/ClientDataContext";
 import { getClientInitials, type Client, type ClientContact, type NewClientInput } from "@/data/clients";
 
-export function ClientAvatar({ client, size = "M" }: { client: Client; size?: "S" | "M" | "L" }) {
+export function ClientAvatar({ client, size = "M" }: { client: Pick<Client, "name"> & Partial<Pick<Client, "logoUrl">>; size?: "S" | "M" | "L" }) {
   const [logoFailed, setLogoFailed] = useState(false);
   return (
     <span className={`client-avatar is-${size.toLocaleLowerCase("en-AU")}`} aria-label={`${client.name} logo`}>
@@ -21,7 +21,11 @@ export function ClientAvatar({ client, size = "M" }: { client: Client; size?: "S
 }
 
 export function ClientStatusBadge({ status }: { status: Client["status"] | Client["portal"]["status"] | ClientContact["portalAccess"] }) {
-  return <span className={`client-status-badge is-${status.toLocaleLowerCase("en-AU")} label-xs-semibold`}>{status}</span>;
+  return <DirectoryStatusBadge label={status} appearance={status.toLocaleLowerCase("en-AU")} />;
+}
+
+export function DirectoryStatusBadge({ label, appearance }: { label: string; appearance: string }) {
+  return <span className={`client-status-badge is-${appearance} label-xs-semibold`}>{label}</span>;
 }
 
 export function ClientModal({ children, className = "", description, footer, onClose, title }: { children: ReactNode; className?: string; description?: string; footer: ReactNode; onClose: () => void; title: string }) {

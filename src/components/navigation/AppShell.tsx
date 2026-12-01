@@ -22,6 +22,7 @@ import { DeferredChatPage as ChatPage } from "@/components/chat/DeferredChatPage
 import { DsIcon } from "@/components/video-review/DsIcon";
 import { HybridSidebar } from "@/components/navigation/HybridSidebar";
 import { StudioOpeningScreen } from "@/components/studio-onboard/StudioOnboardScreen";
+import { studioDashboardPath, studioWorkspaceId, studioWorkspaceParameter } from "./studio-workspace-shortcut";
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { isOpen: isSearchOpen } = useGlobalSearch();
@@ -42,7 +43,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isStudioUser = selectedRole !== "Customer";
   const videosHref = selectedRole === "Customer" ? clientPortalHref ?? "/prototype/scenarios" : "/active-videos";
   const isClientJourneyEntry = pathname === "/prototype/journey-entry" && activeScenario?.entry === "client-magic-link";
-  const gated = production && pathname !== "/studio-onboard";
+  const requestedStudio = pathname === studioDashboardPath ? searchParams.get(studioWorkspaceParameter) : null;
+  const gated = production && pathname !== "/studio-onboard" && requestedStudio === null;
   const fixtureRoute = pathname.startsWith("/prototype/") || pathname === "/test-connection" || pathname === "/internal-review";
   const redirect = !gated || checkingStudioSession || !hasHydrated ? null
     : studioPreviewAccess !== "ready" ? "/studio-onboard"
@@ -70,6 +72,17 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", closeWithEscape);
   }, [isGlobalChatOpen, isSearchOpen]);
 
+  if (requestedStudio !== null) {
+    if (!hasMounted || checkingStudioSession || !hasHydrated) return <StudioOpeningScreen />;
+    if (studioPreviewAccess !== "ready" || state.session.activeWorkspaceId !== studioWorkspaceId(requestedStudio)) {
+      return <main className="clients-permission-state">
+        <span><DsIcon name="lock" size={28} /></span>
+        <h1 className="headings-s-bold">This Studio dashboard is unavailable</h1>
+        <p className="paragraph-s">Sign in to Brisk with an account that has access to this Studio, then try the shortcut again.</p>
+        <Link href="/studio-onboard" className="client-secondary-button label-s-semibold">Sign in to Brisk</Link>
+      </main>;
+    }
+  }
   if (gated && (redirect || checkingStudioSession || !hasHydrated)) return <StudioOpeningScreen />;
   if (!hasMounted && presentation !== "standalone") return null;
 

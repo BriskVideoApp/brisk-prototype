@@ -51,6 +51,7 @@ import { withTestRequestDeadline } from "@/backend/test-request-deadline";
 import { createGoogleStudioClient, hasStoredStudioSession, signOutStudioClient, studioBrowserSessionKey } from "@/backend/google-studio-sign-in";
 import { requestStudioOnboarding, requestMemberWorkSetup, StudioOnboardingAccessDenied } from "@/backend/first-studio-client";
 import { studioPrototypeDraft } from "@/backend/studio-onboarding";
+import { studioDashboardPath, studioWorkspaceId, studioWorkspaceParameter } from "@/components/navigation/studio-workspace-shortcut";
 import { shadeFolderPreviewEnabled } from "@/data/shade-folder-templates";
 
 type CreateProjectInput = {
@@ -305,11 +306,18 @@ export function PrototypeStateProvider({ children, previewSessionConfig }: {
       return;
     }
     let cancelled = false;
-    void requestStudioOnboarding(client).catch(error => {
-      if (!(error instanceof StudioOnboardingAccessDenied)) throw error;
-      return null;
-    }).then(setup => setup ?? requestMemberWorkSetup(client)).then(setup => {
-      if (cancelled || !setup?.finished || !setup.profile) return;
+    const target = pathname === studioDashboardPath
+      ? new URLSearchParams(location.search).get(studioWorkspaceParameter) : null;
+    const requested = target === null ? null : studioWorkspaceId(target);
+    const setupPromise = target === null
+      ? requestStudioOnboarding(client).catch(error => {
+        if (!(error instanceof StudioOnboardingAccessDenied)) throw error;
+        return null;
+      }).then(result => result ?? requestMemberWorkSetup(client))
+      : requested ? requestMemberWorkSetup(client, requested) : Promise.resolve(null);
+
+    void setupPromise.then(setup => {
+      if (cancelled || !setup?.finished || !setup.profile || (requested && requested !== setup.studio.studioId)) return;
       openOnboardedStudio(setup.studio.studioId, studioPrototypeDraft(setup, setup.profile), setup.firstClient, client);
     }).catch(() => {
       // Keep a saved session available for retry after a temporary read failure.

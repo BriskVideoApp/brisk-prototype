@@ -11,6 +11,7 @@ import { Checkbox } from "../../../Brisk DS/src/app/components/Checkbox";
 import { Tabs } from "../../../Brisk DS/src/app/components/Tabs";
 import { BriskSelect } from "@/components/form/BriskSelect";
 import type { Project } from "@/components/active-videos/types";
+import { DirectoryProfileHeader } from "@/components/clients/DirectoryProfileHeader";
 import { ClientPicker, ClientAvatar, ClientModal, ClientStatusBadge } from "@/components/clients/ClientPrimitives";
 import { useClients } from "@/components/clients/ClientDataContext";
 import { formatRelativeDate, getWithinProjectStatus } from "@/components/clients/ClientsPage";
@@ -84,30 +85,15 @@ export function ClientProfilePage({ clientId }: { clientId: string }) {
   const portalHref = `/workspaces/${encodeURIComponent(state.session.activeWorkspaceId)}/clients/${encodeURIComponent(client.id)}/portal?studio-preview=1`;
   return (
     <main className="client-profile-page">
-      <header className="client-profile-header">
-        <div className="client-profile-header-inner">
-          <div className="client-profile-breadcrumb">
-            <Link className="label-s-semibold" href="/clients"><DsIcon name="arrow-left" size={16} /> Clients</Link>
-          </div>
-          <div className="client-profile-heading">
-            <div className="client-profile-identity">
-              <ClientAvatar client={client} size="L" />
-              <div>
-                <span className="label-xs-semibold">Client</span>
-                <h1 className="headings-m-bold">{client.name}</h1>
-                <span className="label-s">{client.website || "No website added"}</span>
-              </div>
-            </div>
-            <div className="client-profile-actions">
-              <Button size="M" variant="secondary" onClick={openInvite}>Invite teammate</Button>
-              <Link className="client-secondary-button label-m-semibold" href={portalHref}>Go to {client.name}&apos;s dashboard</Link>
-              <Button size="M" onClick={() => setModal("start-project")}>
-                <span className="client-button-content"><DsIcon name="plus" size={16} /> Start project</span>
-              </Button>
-            </div>
-          </div>
-        </div>
-      </header>
+      <DirectoryProfileHeader name={client.name} avatar={<ClientAvatar client={client} size="L" />}
+        directory={{ href: "/clients", label: "Clients" }} category="Client" subtitle={client.website || "No website added"}
+        actions={<>
+          <Button size="M" variant="secondary" onClick={openInvite}>Invite teammate</Button>
+          <Link className="client-secondary-button label-m-semibold" href={portalHref}>Go to {client.name}&apos;s dashboard</Link>
+          <Button size="M" onClick={() => setModal("start-project")}>
+            <span className="client-button-content"><DsIcon name="plus" size={16} /> Start project</span>
+          </Button>
+        </>} />
 
       {client.status === "Archived" ? (
         <section className="client-archive-banner" role="status">

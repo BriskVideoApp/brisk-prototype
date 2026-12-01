@@ -68,9 +68,9 @@ export async function requestStudioWebsiteSuggestion(client: TestSdkClient, webs
   return parseStudioWebsiteSuggestion(data);
 }
 
-export async function requestMemberWorkSetup(client: TestSdkClient) {
+export async function requestMemberWorkSetup(client: TestSdkClient, studioId?: string) {
   const result = await withTestRequestDeadline(signal => client.schema("brisk_test_api")
-    .rpc("read_member_studio_work_setup", {}).retry(false).abortSignal(signal));
+    .rpc("read_member_studio_work_setup", studioId ? { p_studio: studioId } : {}).retry(false).abortSignal(signal));
   if (result.error) throw new Error("The shared Studio could not be opened. Try again.");
   return result.data ? parseStudioOnboardingState(result.data) : null;
 }

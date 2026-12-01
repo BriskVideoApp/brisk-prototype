@@ -4,6 +4,8 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { usePrototypeRole } from "@/components/navigation/PrototypeRoleContext";
+import { usePrototypeScenario } from "@/components/prototype-scenarios/PrototypeScenarioContext";
+import { usePrototypeState } from "@/components/prototype-state/PrototypeStateContext";
 import {
   AddOnConfirmationModal,
   frequencyLabel,
@@ -27,12 +29,56 @@ import {
   type BillingUsage,
   type SubscriptionStatus,
 } from "@/data/billing";
+import { selectWorkspaceProjects } from "@/data/prototype-state";
 
 const defaultPreviewState: BillingPreviewState = "active";
 
 export function PlanBillingPage({ embedded = false }: { embedded?: boolean }) {
-  const searchParams = useSearchParams();
+  const { production } = usePrototypeScenario();
   const { selectedRole } = usePrototypeRole();
+  if (selectedRole !== "Studio Staff") return null;
+
+  return (
+    <main className={`plan-billing-page ${embedded ? "is-embedded" : ""}`}>
+      {embedded ? null : <header className="plan-billing-header">
+        <div className="plan-billing-header-inner">
+          <h1 className="headings-m-bold">Brisk plan &amp; billing</h1>
+          <p className="paragraph-s">Manage your Brisk plan, usage and billing details.</p>
+        </div>
+      </header>}
+      {production ? <StudioBillingStatus /> : <PlanBillingPreview />}
+    </main>
+  );
+}
+
+function StudioBillingStatus() {
+  const { state, studioPreviewAccess } = usePrototypeState();
+  const activeProjects = selectWorkspaceProjects(state, state.session.activeWorkspaceId)
+    .filter(project => project.status === "In Production").length;
+
+  return (
+    <div className="plan-billing-content">
+      <section className="billing-section-card billing-account-card" aria-labelledby="billing-account-heading">
+        <div className="billing-section-heading">
+          <h2 className="headings-xs-bold" id="billing-account-heading">Billing account</h2>
+          <p className="paragraph-s">Brisk billing is off for this Studio.</p>
+        </div>
+      </section>
+      <section className="billing-section-card billing-usage-card" aria-labelledby="billing-usage-heading">
+        <div className="billing-section-heading">
+          <h2 className="headings-xs-bold" id="billing-usage-heading">Usage</h2>
+        </div>
+        <div className="billing-usage-copy">
+          <span className="label-s-semibold">Active projects</span>
+          <span className="label-s">{studioPreviewAccess === "ready" ? activeProjects : "Unavailable"}</span>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function PlanBillingPreview() {
+  const searchParams = useSearchParams();
   const previewState = resolvePreviewState(searchParams.get("preview"));
   const fixture = subscriptionFixtures[previewState];
   const [planId, setPlanId] = useState<BillingPlanId>(fixture.planId);
@@ -66,8 +112,6 @@ export function PlanBillingPage({ embedded = false }: { embedded?: boolean }) {
     const timeout = window.setTimeout(() => setToast(null), 4000);
     return () => window.clearTimeout(timeout);
   }, [toast]);
-
-  if (selectedRole !== "Studio Staff") return null;
 
   const openPlanComparison = () => {
     if (!canManageBilling) return;
@@ -109,14 +153,7 @@ export function PlanBillingPage({ embedded = false }: { embedded?: boolean }) {
   };
 
   return (
-    <main className={`plan-billing-page ${embedded ? "is-embedded" : ""}`}>
-      {embedded ? null : <header className="plan-billing-header">
-        <div className="plan-billing-header-inner">
-          <h1 className="headings-m-bold">Brisk plan &amp; billing</h1>
-          <p className="paragraph-s">Manage your Brisk plan, usage and billing details.</p>
-        </div>
-      </header>}
-
+    <>
       <div className="plan-billing-content">
         {subscriptionStatus === "overdue" ? (
           <BillingAlert
@@ -211,7 +248,7 @@ export function PlanBillingPage({ embedded = false }: { embedded?: boolean }) {
           {toast}
         </div>
       ) : null}
-    </main>
+    </>
   );
 }
 

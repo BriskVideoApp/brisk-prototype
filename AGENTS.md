@@ -2,6 +2,10 @@
 
 You are working on Brisk, a SaaS for video production teams. This repository contains the approved mock prototype and a bounded, test-only backend. Read this file fully before doing anything else. Speak to Tom in plain language; explain technical terms when needed.
 
+## Release workflow
+
+Follow the [Brisk release workflow](Docs/brisk-release-workflow.md) for all Live and protected Preview work. Start from the exact released GitHub revision, preserve unrelated work in its own checkout, and publish to Live only with Tom’s explicit approval of the candidate SHA. This workflow takes precedence over older release notes and approvals describing CLI-only sources.
+
 ## Start here and preserve the work
 
 Read `README.md` for setup/checks, `Docs/backend-test-foundation.md` for current architecture and product decisions, and `Docs/cloud-continuation-handoff.md` for the checkpoint and next steps. These four files are the current working guide. Dated reviews and the original PDFs are evidence, not current execution instructions. Do not depend on another chat or assistant's memory.
