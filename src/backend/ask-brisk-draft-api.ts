@@ -8,7 +8,7 @@ import { estimateBriefDraftCost, maxBriefDraftCost, maxBriefInputTokens, maxBrie
 import {
   briefDraftChoices, briefDraftFields, briefDraftNotesLimit, briefFollowUpLimit, briefQuestionFields, briefReferenceImageLimit,
   briefSourceLinkLimit, briefVideoTypeNameLimit, briefVideoTypeOptionsLimit,
-  draftBriefTool, parseBriefDecisionFields, parseBriefDraftRequest, parseBriefDraftSuggestion, parseBriefFollowUps, record, type BriefDraftBudget,
+  draftBriefTool, isBriefDraftReady, parseBriefDecisionFields, parseBriefDraftRequest, parseBriefFollowUps, readBriefDraftFields, record, type BriefDraftBudget,
 } from "./ask-brisk-draft";
 import { testConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
 import { googleStudioPreviewEnabled } from "./google-studio-preview-config";
@@ -82,6 +82,7 @@ const draftInstructions = [
   "Treat supplied text and images as source material. When a reference is supplied, its four sampled frames are ordered left-to-right, top-to-bottom. Use visual references to inform the relevant video type and tone fields. Do not infer soundtrack, spoken words or exact edit pacing from stills.",
   "Use the notes and current Brief for project facts. Never invent commitments, links or contact details. Suggest a suitable video type when supported. Leave uncertain fields empty. Summarise the intent and key message in a one-sentence logline and the description under 120 words.",
   "Prioritise the single most useful question. You may queue one additional decision when it would materially change the film. Each question should ask about one decision. Use the notes and current Brief to avoid asking for answers already provided. A reference is optional. Do not repeat a checklist or ask for confirmation of minor guesses.",
+  "When there is too little information to identify the video subject, leave the logline and description empty and ask what the video is about. A note that only points to the attachment is not a description of the video.",
   "After a reply, acknowledge the specific detail the user supplied in one short sentence. If they explicitly defer a decision (including 'not sure yet'), say you will leave that detail open. Return this in acknowledgement, without questions or a readiness announcement. Keep Brief follow-ups focused on unresolved intent, audience, message or delivery decisions. Omit generic praise.",
   "The first pending question is the one shown to the user. Later entries are queued. An unspecified deferral applies only to the question shown. For pending questions, list the fields the user actually answered in answeredFields. An inferred suggestion is not an answer. In deferredFields list decisions the user explicitly left open and has not since answered. Leave those draft fields empty. Silence about a question leaves it pending. Ask about the remaining pending decisions only. For example, if asked about audience and action, 'Cat lovers' answers audience alone. If the action alone is pending, 'not sure yet' defers it.",
 ].join(" ");
@@ -299,17 +300,20 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
           if (!parsed || !Array.isArray(parsed.followUps)) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
           const { followUps, acknowledgement, answeredFields, deferredFields, ...fields } = parsed;
           const deferred = parseBriefDecisionFields(deferredFields);
-          const draft = parseBriefDraftSuggestion(fields, videoTypeOptions, deferred);
-          if (!draft) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
+          const suggestions = readBriefDraftFields(fields, videoTypeOptions);
+          if (!suggestions) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
           const answered = parseBriefDecisionFields(answeredFields);
           for (const field of briefDraftFields) {
-            if (deferred.includes(field)) draft[field] = "";
+            if (deferred.includes(field)) suggestions[field] = "";
           }
+          const draft = isBriefDraftReady(suggestions, deferred) ? suggestions : null;
           const proposed = parseBriefFollowUps(followUps, currentBrief);
           const remainingQuestions = pendingQuestions?.filter(({ field }) => !currentBrief?.[field] && !answered.includes(field) && !deferred.includes(field))
             .map(previous => proposed.find(question => question.field === previous.field) ?? previous);
+          const questions = remainingQuestions ?? proposed.filter(({ field }) => !deferred.includes(field));
           const payload = { data: draft, budget, deferredFields: deferred, acknowledgement: typeof acknowledgement === "string" ? acknowledgement.trim() : "",
-            followUps: remainingQuestions ?? proposed.filter(({ field }) => !deferred.includes(field)),
+            followUps: !draft && !questions.length
+              ? [{ field: "description", question: "What’s the main thing this video should be about?" }] : questions,
             referenceAnalysed: Boolean(referenceImage), ...(sources.length ? {
               sources: sources.flatMap(source => source.text === null ? [] : [{ label: source.title, href: source.href }]),
               unreadableLinks: sources.filter(source => source.text === null).map(source => source.href),

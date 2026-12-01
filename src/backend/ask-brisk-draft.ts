@@ -102,7 +102,7 @@ export type BriefDraftSuggestion = Record<(typeof draftKeys)[number], string>;
 
 export type BriefDraftBudget = { model: string; estimatedNanoUsd: number | null; remainingNanoUsd: number };
 export type BriefDraftResult = {
-  data: BriefDraftSuggestion;
+  data: BriefDraftSuggestion | null;
   acknowledgement?: string;
   deferredFields?: QuestionField[];
   budget: BriefDraftBudget;
@@ -120,7 +120,7 @@ export function parseBriefDecisionFields(value: unknown): QuestionField[] {
   return Array.isArray(value) ? briefQuestionFields.filter(field => value.includes(field)) : [];
 }
 
-export function parseBriefDraftSuggestion(value: unknown, videoTypeOptions?: readonly string[], deferredFields: readonly QuestionField[] = []): BriefDraftSuggestion | null {
+export function readBriefDraftFields(value: unknown, videoTypeOptions?: readonly string[]): BriefDraftSuggestion | null {
   const incoming = record(value);
   if (!incoming || Object.keys(incoming).length !== draftKeys.length) return null;
   const entries: Array<[typeof draftKeys[number], string]> = [];
@@ -135,8 +135,16 @@ export function parseBriefDraftSuggestion(value: unknown, videoTypeOptions?: rea
     }
     entries.push([key, choice ? normaliseDraftChoices(value, choice).join(", ") : value]);
   }
-  const result = Object.fromEntries(entries) as BriefDraftSuggestion;
-  return result.logline && (result.description || deferredFields.includes("description")) ? result : null;
+  return Object.fromEntries(entries) as BriefDraftSuggestion;
+}
+
+export function isBriefDraftReady(draft: BriefDraftSuggestion, deferredFields: readonly QuestionField[] = []) {
+  return Boolean(draft.logline && (draft.description || deferredFields.includes("description")));
+}
+
+export function parseBriefDraftSuggestion(value: unknown, videoTypeOptions?: readonly string[], deferredFields: readonly QuestionField[] = []): BriefDraftSuggestion | null {
+  const draft = readBriefDraftFields(value, videoTypeOptions);
+  return draft && isBriefDraftReady(draft, deferredFields) ? draft : null;
 }
 
 export function parseBriefFollowUps(value: unknown, currentBrief: BriefDraftRequest["currentBrief"] = {}): BriefFollowUp[] {
@@ -159,8 +167,9 @@ export function parseBriefDraftResult(value: unknown, videoTypeOptions?: readonl
   const payload = record(value);
   const deferredFields = parseBriefDecisionFields(payload?.deferredFields);
   const data = parseBriefDraftSuggestion(payload?.data, videoTypeOptions, deferredFields);
+  const followUps = parseBriefFollowUps(payload?.followUps);
   const budget = record(payload?.budget);
-  if (!data || !budget || typeof budget.model !== "string") return null;
+  if ((!data && !(payload?.data === null && followUps.length)) || !budget || typeof budget.model !== "string") return null;
   const { estimatedNanoUsd, remainingNanoUsd } = budget;
   const validAmount = (amount: unknown): amount is number =>
     typeof amount === "number" && Number.isSafeInteger(amount) && amount >= 0;
@@ -168,7 +177,7 @@ export function parseBriefDraftResult(value: unknown, videoTypeOptions?: readonl
   return {
     data, deferredFields, acknowledgement: typeof payload?.acknowledgement === "string" ? payload.acknowledgement.trim() : undefined,
     budget: { model: budget.model, estimatedNanoUsd, remainingNanoUsd },
-    followUps: parseBriefFollowUps(payload?.followUps), referenceAnalysed: payload?.referenceAnalysed === true,
+    followUps, referenceAnalysed: payload?.referenceAnalysed === true,
     sources: Array.isArray(payload?.sources) ? payload.sources.slice(0, briefSourceLinkLimit).map(record)
       .flatMap(source => source && typeof source.label === "string" && validBriefSourceLink(source.href)
         ? [{ label: source.label.slice(0, 140), href: source.href }] : []) : undefined,

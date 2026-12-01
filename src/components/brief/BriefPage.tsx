@@ -1116,12 +1116,12 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
           studioGuidance: playbook.customInstructions, referenceNotes,
         });
         const sourceWarning = result.unreadableLinks?.length ? unreadableBriefSources : undefined;
-        pendingAiDraft.current = result;
-        if (askQuestions) {
+        pendingAiDraft.current = result.data ? result : null;
+        if (askQuestions || !result.data) {
           const questions = result.followUps.filter(({ field }) => !briefConfiguration?.excludedFieldIds.includes(field));
-          const reply = questions[0]?.question ?? briefDraftReadyMessage;
+          const reply = questions[0]?.question ?? (result.data ? briefDraftReadyMessage : "Add a little more about what you’d like the video to cover.");
           appendAiMessage([sourceWarning, result.acknowledgement, reply].filter(Boolean).join(" "), {
-            tone: questions.length ? "question" : "draft-ready",
+            tone: questions.length || !result.data ? "question" : "draft-ready",
             pendingQuestions: questions,
             sources: result.sources,
           });
@@ -1517,6 +1517,7 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
   }
 
   function useAiDraft(result: BriefDraftResult, messages: ChatMessage[]) {
+    if (!result.data) return;
     const next = applyBriefDraftSuggestion(result.data, briefFieldsRef.current, briefConfiguration, videoTypeNames, result.deferredFields);
     if (!briefConfiguration?.excludedFieldIds.includes("referenceVideos")) {
       const existing = next.fields.referenceVideos;

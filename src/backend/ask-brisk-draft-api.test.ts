@@ -102,6 +102,30 @@ it("checks Studio project access before fetching links and skips OpenAI for an u
   expect(denied.fetcher).not.toHaveBeenCalled();
 });
 
+it("keeps the Brief open when an unreadable link leaves the model with a question and no draft", async () => {
+  const link = "https://example.test/published-page";
+  const readSources = vi.fn<typeof readBriefWebSources>().mockResolvedValue([{ href: link, text: null }]);
+  const question = { field: "description", question: "What is the video about?" };
+  const h = harness(true, true, undefined, { logline: "", description: "", followUps: [question] }, { readSources });
+  const response = await h.api(request({ notes: "About this video here", sourceLinks: [link] }));
+  expect(response.status).toBe(200);
+  const payload = await response.json();
+  expect(parseBriefDraftResult(payload)).toMatchObject({
+    data: null, followUps: [question], sources: [], unreadableLinks: [link],
+  });
+  expect(parseBriefDraftResult({ ...payload, data: {}, followUps: [question] })).toBeNull();
+  expect(parseBriefDraftResult({ ...payload, followUps: [] })).toBeNull();
+});
+
+it("asks about the video subject if there is neither a draft nor a usable question", async () => {
+  const h = harness(true, true, undefined, { logline: "", description: "", followUps: [] });
+  const response = await h.api(request({ notes: "This video" }));
+  expect(response.status).toBe(200);
+  expect(parseBriefDraftResult(await response.json())).toMatchObject({
+    data: null, followUps: [{ field: "description", question: "What’s the main thing this video should be about?" }],
+  });
+});
+
 it("uses the same model request and validated draft for the Brief screen and MCP", async () => {
   const ui = harness();
   const mcp = harness();
@@ -135,8 +159,8 @@ it("limits draft video types to the Studio list and keeps custom names with comm
   expect(body.text.format.schema.properties.videoType.description).toContain(JSON.stringify(videoTypeOptions));
 
   const result = parseBriefDraftResult({ ...parsed, data: { ...parsed.data, videoType: "people, places, Documentary" } }, videoTypeOptions);
-  expect(result?.data.videoType).toBe("People, Places, Documentary");
-  expect(applyBriefDraftSuggestion(result!.data, undefined, undefined, videoTypeOptions).fields.videoType.value)
+  expect(result?.data?.videoType).toBe("People, Places, Documentary");
+  expect(applyBriefDraftSuggestion(result!.data!, undefined, undefined, videoTypeOptions).fields.videoType.value)
     .toBe("People, Places, Documentary");
 });
 
@@ -233,9 +257,9 @@ it("carries the unanswered decision forward even when the model supplies a draft
   const previous = createInitialBriefFields();
   previous.callToAction = { ...previous.callToAction, value: "Subscribe", confidence: "guess", source: "ai_inferred" };
   const parsed = parseBriefDraftResult(ready)!;
-  expect(applyBriefDraftSuggestion(parsed.data, previous, undefined, undefined, parsed.deferredFields).fields.callToAction.value).toBe("");
+  expect(applyBriefDraftSuggestion(parsed.data!, previous, undefined, undefined, parsed.deferredFields).fields.callToAction.value).toBe("");
   previous.callToAction.source = "manual_edit";
-  expect(applyBriefDraftSuggestion(parsed.data, previous, undefined, undefined, parsed.deferredFields).fields.callToAction.value).toBe("Subscribe");
+  expect(applyBriefDraftSuggestion(parsed.data!, previous, undefined, undefined, parsed.deferredFields).fields.callToAction.value).toBe("Subscribe");
 });
 
 it("passes the current project's creative preferences as user context without granting actions", async () => {
