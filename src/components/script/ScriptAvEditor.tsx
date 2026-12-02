@@ -8,8 +8,8 @@ import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/Confirm
 import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { DsIcon } from "@/components/video-review/DsIcon";
 import { MagnificStockPreview } from "@/components/stock-footage/MagnificStockPreview";
-import { magnificUrl, type MagnificClipReference, type MagnificPreviewTarget } from "@/data/stock-footage";
-import { scriptMagnificClips, scriptMediaHref } from "@/data/script-visuals";
+import { magnificClipId, magnificUrl, type MagnificClipReference, type MagnificPreviewTarget } from "@/data/stock-footage";
+import { scriptMagnificClips, scriptMediaHref, scriptVisualLinkUrls } from "@/data/script-visuals";
 import { normaliseBoldTextMarks, scriptTextMarksKey } from "@/data/script-text-marks";
 import {
   type ScriptComment,
@@ -35,6 +35,7 @@ import {
 } from "react";
 import { RowDragHandle } from "@/components/script/RowDragHandle";
 import { ScriptAnnotationPin } from "@/components/script/ScriptAnnotationPin";
+import { ScriptLinkPreview, type ScriptLinkPreviewLookup } from "@/components/script/ScriptLinkPreview";
 import { ScriptMediaPicker, scriptMediaPickerOptions } from "@/components/script/ScriptMediaPicker";
 import {
   emptyScriptPlaceholderRow,
@@ -268,6 +269,7 @@ export function AvScriptEditor({
   onDuplicateRow,
   onGuardApproved,
   onLookupStockPreview,
+  onLookupLinkPreview,
   onOpenRowAnnotation,
   onPasteWords,
   onReorderRows,
@@ -314,6 +316,7 @@ export function AvScriptEditor({
   onDuplicateRow: (rowId: string) => void;
   onGuardApproved: () => boolean;
   onLookupStockPreview?: StockPreviewLookup;
+  onLookupLinkPreview?: ScriptLinkPreviewLookup;
   onOpenRowAnnotation: (anchor: ScriptRowUniversalAnchor, triggerRect: DOMRect) => void;
   onPasteWords: (event: ClipboardEvent<HTMLTextAreaElement>, row: ScriptRow) => void;
   onReorderRows: (targetRowId: string) => void;
@@ -396,8 +399,10 @@ export function AvScriptEditor({
               <ScriptVisualCell
                 media={row.media}
                 visualText={row.visuals}
+                visualMarks={row.visualTextMarks}
                 uploadScope={uploadScope}
                 onLookupStockPreview={onLookupStockPreview}
+                onLookupLinkPreview={onLookupLinkPreview}
                 sketches={row.sketches?.map((frame, index) => sketchEditor && !isApproved
                   ? <ScriptSketchEditor key={JSON.stringify([sketchEditor.versionId, index, frame])} frame={frame}
                       label={getRowLabel(row.id, editorRows)}
@@ -499,40 +504,62 @@ export function AvScriptEditor({
 function ScriptVisualCell({
   media,
   visualText,
+  visualMarks,
   description,
   sketches,
   addVisual,
   uploadScope,
   onLookupStockPreview,
+  onLookupLinkPreview,
 }: {
   media: ScriptMediaItem[];
   visualText: string;
+  visualMarks?: ScriptTextMark[];
   description: ReactNode;
   sketches?: ReactNode[];
   addVisual: ReactNode;
   uploadScope?: string;
   onLookupStockPreview?: StockPreviewLookup;
+  onLookupLinkPreview?: ScriptLinkPreviewLookup;
 }) {
   const [availability, setAvailability] = useState<Record<string, boolean>>({});
   const reportAvailability = useCallback((key: string, available: boolean) => {
     setAvailability(current => current[key] === available ? current : { ...current, [key]: available });
   }, []);
-  const clips = scriptMagnificClips(media, onLookupStockPreview ? visualText : "").map(({ clip, lookupUrl }) => ({
+  const [linkTitles, setLinkTitles] = useState<Record<string, string>>({});
+  const reportLinkTitle = useCallback((href: string, title: string) => {
+    setLinkTitles(current => current[href] === title ? current : { ...current, [href]: title });
+  }, []);
+  const links = scriptVisualLinkUrls(media, visualText, visualMarks);
+  const pageLinks = links.filter(href => !magnificClipId(href));
+  const attachedLinks = new Set(media.map(item => scriptMediaHref(item.sourceUrl)));
+  const seenClipIds = new Set(media.map(item => item.stockClip?.id ?? magnificClipId(item.sourceUrl)));
+  const detectedLinks = links.flatMap<ScriptMediaItem>(href => {
+    const clipId = magnificClipId(href);
+    if (attachedLinks.has(href) || (clipId && seenClipIds.has(clipId))) return [];
+    if (clipId) seenClipIds.add(clipId);
+    return [{ id: `link:${href}`, type: "link", label: new URL(href).hostname.replace(/^www\./u, ""),
+      sourceUrl: href, meta: "Reference link", tone: "purple" }];
+  });
+  const clips = scriptMagnificClips(media, onLookupStockPreview ? visualText : "", onLookupStockPreview ? visualMarks : undefined).map(({ clip, lookupUrl }) => ({
     key: JSON.stringify([clip.id, clip.preview, clip.thumbnail, lookupUrl]),
     clip, lookupUrl,
   }));
   const uploads = uploadScope ? media.flatMap(item => item.type === "upload" && item.browserFile
     ? [{ key: scriptVisualFileKey(uploadScope, item.id), item }] : []) : [];
-  const hasPreview = uploads.some(({ key }) => availability[key]) || clips.some(({ key, clip }) => availability[key]
+  const hasPreview = pageLinks.some(href => availability[href]) || uploads.some(({ key }) => availability[key]) || clips.some(({ key, clip }) => availability[key]
     ?? Boolean(magnificUrl(clip.preview, true) || magnificUrl(clip.thumbnail, "thumbnail")));
-  const previews = clips.length > 0 || uploads.length > 0 ? <div className="script-media-preview-row" key="previews">
+  const previews = clips.length > 0 || uploads.length > 0 || pageLinks.length > 0 ? <div className="script-media-preview-row" key="previews">
     {uploads.map(({ key, item }) => <ScriptUploadedVisual key={key} fileKey={key} item={item} onAvailability={reportAvailability} />)}
     {clips.map(({ key, clip, lookupUrl }) => <ScriptStockPreview key={key} previewKey={key} clip={clip} lookupUrl={lookupUrl}
       onAvailability={reportAvailability} onLookup={onLookupStockPreview} />)}
+    {pageLinks.map(href => <ScriptLinkPreview key={href} href={href} onLookup={onLookupLinkPreview}
+      onAvailability={reportAvailability} onTitle={reportLinkTitle} />)}
   </div> : null;
   const caption = <Fragment key="description">{description}</Fragment>;
   const tags = <div className="script-media-chip-row" key="tags">
-    {media.map(item => <MediaThumb key={item.id} mediaItem={item} />)}
+    {[...media, ...detectedLinks].map(item => <MediaThumb key={item.id} mediaItem={item}
+      title={item.sourceUrl && linkTitles[scriptMediaHref(item.sourceUrl) ?? ""]} />)}
     {addVisual}
   </div>;
   const storyboard = sketches?.length ? <div className={`script-row-sketches${hasPreview ? " is-secondary" : ""}`} key="sketches">
@@ -664,20 +691,21 @@ function AddVisualPlaceholder({
   </div>;
 }
 
-function MediaThumb({ mediaItem }: { mediaItem: ScriptMediaItem }) {
+function MediaThumb({ mediaItem, title }: { mediaItem: ScriptMediaItem; title?: string }) {
+  const label = title || mediaItem.label;
   const stockUrl = magnificUrl(mediaItem.stockClip?.url);
   const url = stockUrl ?? scriptMediaHref(mediaItem.sourceUrl);
   const content = <>
       <span className="script-media-thumb-icon">
         <DsIcon name={mediaItem.type === "link" ? "link" : mediaItem.type === "upload" ? "upload-simple" : "image-square"} size={12} />
       </span>
-      <strong className="script-media-thumb-label label-xs-semibold">{mediaItem.label}</strong>
+      <strong className="script-media-thumb-label label-xs-semibold">{label}</strong>
   </>;
   const className = `script-media-thumb ${mediaItem.tone}`;
   return url
     ? <a className={className} href={url} target="_blank" rel="noreferrer" title={stockUrl ? mediaItem.label : url}
-        aria-label={stockUrl ? `Open ${mediaItem.label} in Magnific` : `Open link to ${mediaItem.label}`}>{content}</a>
-    : <span className={className} title={mediaItem.label}>{content}</span>;
+        aria-label={stockUrl ? `Open ${label} in Magnific` : `Open link to ${label}`}>{content}</a>
+    : <span className={className} title={label}>{content}</span>;
 }
 
 function ScriptTextArea({ row, field, comments, onCaptureSelectionAnchor, ...inputProps }: {

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { scriptVersions, type ScriptRow } from "./script";
 import { linkScriptText, toggleBoldTextMark, updateScriptRowText } from "./script-text-marks";
-import { attachMagnificClip, attachScriptLink, changeScriptSketch, insertScriptVisuals, replaceScriptVisualDescriptions, scriptMagnificClips, scriptVisualEdits, scriptVisuals, scriptWordsVersion } from "./script-visuals";
+import { attachMagnificClip, attachScriptLink, changeScriptSketch, insertScriptVisuals, replaceScriptVisualDescriptions, scriptLinkEmbed, scriptMagnificClips, scriptVisualEdits, scriptVisualLinkUrls, scriptVisuals, scriptWordsVersion } from "./script-visuals";
 
 const rows = scriptVersions[0].rows;
 const frame = { rowId: rows[1].id, caption: "House lights at dusk", lines: "M1 1L3 4", silhouette: "" };
@@ -167,4 +167,17 @@ it("rejects stale, deleted, duplicate or unknown visual edit targets", () => {
   expect(replaceScriptVisualDescriptions(duplicateDescriptions.slice(0, 1), edits)).toBeNull();
   const changed = [duplicateDescriptions[0], { ...duplicateDescriptions[1], visuals: "A teammate’s change." }];
   expect(replaceScriptVisualDescriptions(changed, edits)).toBeNull();
+});
+
+it("detects saved, formatted and pasted links and keeps useful URL punctuation", () => {
+  const source = "https://example.org/Room_(film)";
+  const items = attachScriptLink(rows, rows[0].id, source)![0].media.filter(item => item.sourceUrl === source);
+  const marks = [{ type: "link" as const, start: 0, end: 3, href: "https://youtu.be/c4tjyWswYFg" }];
+  expect(scriptVisualLinkUrls(items, `See (${source}). Or www.example.org/guide.`, marks)).toEqual([
+    source, marks[0].href, "https://www.example.org/guide",
+  ]);
+  expect(scriptLinkEmbed(marks[0].href)).toBe("https://www.youtube.com/embed/c4tjyWswYFg");
+  expect(scriptLinkEmbed("https://vimeo.com/1234567")).toBe("https://player.vimeo.com/video/1234567");
+  expect(scriptLinkEmbed("https://www.youtube.com/watch?v=abcdefghijk%3Fautoplay%3D1")).toBeUndefined();
+  expect(scriptLinkEmbed("https://youtu.be.example.org/c4tjyWswYFg")).toBeUndefined();
 });

@@ -3,6 +3,7 @@ import { record } from "./ask-brisk-draft";
 import { testConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
 import { createScopedBearerSessionPort, HttpError, readTestJsonBody } from "./http-test-api";
 import { withTestRequestDeadline } from "./test-request-deadline";
+import { readLinkedPage, scriptLinkMetadata } from "./script-link-preview";
 
 export function hasMagnificKey(key?: string) {
   return typeof key === "string" && /^[\x21-\x7e]{1,512}$/.test(key.trim());
@@ -60,11 +61,25 @@ async function readMagnificLinkedClip(id: number, href: string, key: string, sig
   const slug = new URL(href).pathname.split("/").filter(Boolean).at(-1) ?? "";
   const term = slug.slice(0, slug.lastIndexOf("_")).replaceAll("-", " ").slice(0, 120) || String(id);
   const params = new URLSearchParams({ term, "filters[ids]": String(id) });
-  const data = await readMagnificVideo(`/v1/videos?${params}`, key, signal, fetcher).catch(() => null);
+  const searchSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+  const data = await readMagnificVideo(`/v1/videos?${params}`, key, searchSignal, fetcher).catch(() => null);
   signal.throwIfAborted();
   const listed = Array.isArray(data) ? clipFrom(data.find(item => record(item)?.id === id), true) : null;
   if (!detail || !listed) return detail ?? listed;
   return { ...detail, preview: listed.preview, thumbnail: detail.thumbnail ?? listed.thumbnail };
+}
+
+async function publicMagnificPreview(id: number, href: string, signal: AbortSignal, readPage = readLinkedPage) {
+  const url = new URL(href);
+  url.search = "";
+  url.hash = "";
+  const page = await readPage(url.href, AbortSignal.any([signal, AbortSignal.timeout(5000)]));
+  if (magnificClipId(page.url.href) !== id || !["text/html", "application/xhtml+xml"].includes(page.type)) return null;
+  const metadata = scriptLinkMetadata(page.body.toString("utf8"), page.url, true);
+  const video = metadata && "video" in metadata ? magnificUrl(metadata.video, true) : undefined;
+  const preview = video && /\.(?:mp4|webm)$/iu.test(new URL(video).pathname) ? video : undefined;
+  const thumbnail = magnificUrl(metadata?.image, "thumbnail");
+  return preview || thumbnail ? { id, url: href, title: metadata?.title ?? "Magnific clip", preview, thumbnail } : null;
 }
 
 export async function searchMagnificStock(term: string, key: string, signal: AbortSignal, fetcher = fetch, previousClipIds: number[] = []) {
@@ -97,6 +112,7 @@ export function createStockPreviewApi(config: TestConnectionConfig, options: {
   enabled: boolean;
   getKey: () => string;
   fetcher?: typeof fetch;
+  readPage?: typeof readLinkedPage;
   makePort?: typeof createScopedBearerSessionPort;
 }) {
   const headers = { "Cache-Control": "private, no-store" };
@@ -124,10 +140,18 @@ export function createStockPreviewApi(config: TestConnectionConfig, options: {
         const script = await port.rpc("read_work_script", { p_studio: workspaceId, p_project: projectId }, signal);
         if (script.error || !Number.isInteger(record(script.data)?.revision)) throw new HttpError(403, "ACCESS_DENIED");
         const key = options.getKey().trim();
-        if (!hasMagnificKey(key)) throw new HttpError(503, "MAGNIFIC_KEY_REQUIRED");
+        const configured = hasMagnificKey(key);
+        if (!configured && !link) throw new HttpError(503, "MAGNIFIC_KEY_REQUIRED");
         signal.throwIfAborted();
-        const clip = link ? await readMagnificLinkedClip(id, link, key, signal, options.fetcher)
-          : await readMagnificStockClip(id, key, signal, options.fetcher);
+        let clip = configured ? (link ? await readMagnificLinkedClip(id, link, key, signal, options.fetcher)
+          : await readMagnificStockClip(id, key, signal, options.fetcher)) : null;
+        if (link && !clip?.preview) {
+          const publicPreview = await publicMagnificPreview(id, link, signal, options.readPage).catch(() => null);
+          if (publicPreview) clip = clip ? {
+            ...clip, preview: publicPreview.preview, thumbnail: clip.thumbnail ?? publicPreview.thumbnail,
+          } : publicPreview;
+        }
+        signal.throwIfAborted();
         if (!clip || (!linking && !clip.preview)) throw new HttpError(404, "PREVIEW_UNAVAILABLE");
         return Response.json(linking ? { clip } : { preview: clip.preview, thumbnail: clip.thumbnail }, { headers });
       });

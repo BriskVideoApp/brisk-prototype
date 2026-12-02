@@ -1217,6 +1217,14 @@ body:has(.script-shell.script-ai-entry-active) .brisk-ai-launcher:not(.is-minimi
   background: var(--brisk-gray-10);
 }
 
+.script-media-preview-row:empty {
+  display: none;
+}
+
+iframe.script-visual-preview {
+  border: 0;
+}
+
 .script-stock-fallback {
   display: grid;
   min-width: 0;

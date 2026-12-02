@@ -22,14 +22,15 @@ it("recognises explicit Magnific requests and short search feedback while allowi
     .toEqual({ rowId: "intro", rowNumber: 1, query: "empty parliament", clips: [] });
 });
 
-function fixture({ allowed = true, enabled = true } = {}) {
+function fixture({ allowed = true, enabled = true, key = "fixture-magnific-key" } = {}) {
   const rpc = vi.fn(async () => allowed ? { data: { revision: 2 }, error: null } : { data: null, error: { code: "42501" } });
   const fetcher = vi.fn<typeof fetch>();
+  const readPage = vi.fn().mockRejectedValue(new Error("No public preview"));
   const api = createStockPreviewApi({
     enabled: "true", deploymentMode: "public-synthetic-test", publicTestOrigin: origin,
     url: "https://ujfxeoyfpobxvvhdxqnu.supabase.co", publishableKey: "sb_publishable_fixture",
   }, {
-    enabled, getKey: () => "fixture-magnific-key", fetcher,
+    enabled, getKey: () => key, fetcher, readPage,
     makePort: () => ({ getUser: async () => ({ id: workspaceId }), onIdentityChange: () => () => {}, rpc }),
   });
   const request = (clip: { clipId: unknown } | { clipUrl: unknown }, signedIn: boolean) => api(new Request(origin + "/api/test/stock-preview", {
@@ -38,7 +39,7 @@ function fixture({ allowed = true, enabled = true } = {}) {
     body: JSON.stringify({ projectId, workspaceId, ...clip }),
   }));
   return { call: (id: unknown = clipId, signedIn = true) => request({ clipId: id }, signedIn),
-    link: (clipUrl: unknown, signedIn = true) => request({ clipUrl }, signedIn), fetcher, rpc };
+    link: (clipUrl: unknown, signedIn = true) => request({ clipUrl }, signedIn), fetcher, rpc, readPage };
 }
 
 function detail(url: string, id = clipId) {
@@ -121,4 +122,24 @@ it("keeps lookup inside Studio Preview and rejects unexpected provider URLs and 
     .mockResolvedValueOnce(detail(preview, 999));
   expect((await ready.call()).status).toBe(404);
   expect((await ready.call()).status).toBe(404);
+});
+
+it("uses public preview metadata for the exact copied clip without a Magnific sign-in", async () => {
+  const { link, fetcher, readPage } = fixture({ key: "" });
+  const href = "https://www.magnific.com/free-video/friends-playing-video-games-together_5914566";
+  const thumbnail = "https://img.freepik.com/sample-preview.jpg";
+  readPage.mockResolvedValue({
+    url: new URL(href), type: "text/html",
+    body: Buffer.from(`<meta property="og:video" content="${preview}"><meta property="og:image" content="${thumbnail}">`),
+  });
+  const address = href + "#fromView=subhome";
+  expect(await (await link(address)).json()).toMatchObject({ clip: { id: 5914566, url: address, preview, thumbnail } });
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(readPage).toHaveBeenCalledExactlyOnceWith(href, expect.any(AbortSignal));
+
+  readPage.mockResolvedValueOnce({
+    url: new URL(href.replace("5914566", "5914567")), type: "text/html",
+    body: Buffer.from(`<meta property="og:video" content="${preview}">`),
+  });
+  expect((await link(address)).status).toBe(404);
 });

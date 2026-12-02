@@ -1,5 +1,6 @@
 import type { BriskAiResponse, StoryboardSketch } from "./brisk-ai";
-import type { ScriptMediaItem, ScriptRow } from "./script";
+import type { ScriptMediaItem, ScriptRow, ScriptTextMark } from "./script";
+import { getReferenceEmbedUrl } from "./reference-embed";
 import { updateScriptRowText } from "./script-text-marks";
 import { magnificClipId, magnificUrl, type MagnificClipReference } from "./stock-footage";
 
@@ -26,7 +27,32 @@ export function attachScriptLink(rows: ScriptRow[], rowId: string, href: string)
   }] } : item);
 }
 
-export function scriptMagnificClips(media: ScriptMediaItem[], description: string) {
+export type ScriptLinkPreview = { title?: string; image?: string };
+
+export function scriptVisualLinkUrls(media: ScriptMediaItem[], description: string, marks?: ScriptTextMark[]) {
+  const textLinks = (description.match(/(?:https?:\/\/|\bwww\.)[^\s<>"']+/giu) ?? []).map(link => {
+    const withoutPunctuation = link.replace(/[.,;!?]+$/u, "");
+    return withoutPunctuation.replace(/[)\]]+$/u, end => {
+      const prefix = withoutPunctuation.slice(0, -end.length);
+      let parentheses = prefix.split("(").length - prefix.split(")").length;
+      let brackets = prefix.split("[").length - prefix.split("]").length;
+      return [...end].filter(char => char === ")" ? parentheses-- > 0 : brackets-- > 0).join("");
+    });
+  });
+  const markedLinks = (marks ?? []).flatMap(mark => mark.type === "link" ? [mark.href] : []);
+  const links = [...media.map(item => item.sourceUrl), ...markedLinks, ...textLinks].flatMap(value => {
+    const href = scriptMediaHref(value);
+    return href ? [href] : [];
+  });
+  return [...new Set(links)];
+}
+
+export function scriptLinkEmbed(href: string) {
+  const embed = getReferenceEmbedUrl(href);
+  return /^https:\/\/(?:www\.youtube\.com\/embed\/[\w-]{11}|player\.vimeo\.com\/video\/\d+|www\.loom\.com\/embed\/[a-f\d]{32})$/u.test(embed) ? embed : undefined;
+}
+
+export function scriptMagnificClips(media: ScriptMediaItem[], description: string, marks?: ScriptTextMark[]) {
   const clips = new Map<number, { clip: MagnificClipReference; lookupUrl?: string }>();
   for (const { stockClip } of media) {
     if (!stockClip) continue;
@@ -35,8 +61,7 @@ export function scriptMagnificClips(media: ScriptMediaItem[], description: strin
   }
 
   // A pasted clip may be a saved link tag, plain text, or both.
-  const textLinks = (description.match(/https?:\/\/[^\s<>"']+/gi) ?? []).map(link => link.replace(/[.,;!?)\]]+$/u, ""));
-  for (const address of [...media.map(item => item.sourceUrl), ...textLinks]) {
+  for (const address of scriptVisualLinkUrls(media, description, marks)) {
     const id = magnificClipId(address);
     const url = magnificUrl(address);
     if (!id || !url || clips.has(id)) continue;

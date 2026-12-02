@@ -2287,26 +2287,40 @@ export function ScriptPage({
     : null;
   const canResolveStock = studioPreviewAccess === "ready" && selectedRole === "Studio Staff" && studioWork?.hasProject(project.id);
 
-  const requestStockPreview = useCallback(async (clip: MagnificPreviewTarget, signal: AbortSignal) => {
+  const requestScriptPreview = useCallback(async (
+    endpoint: "stock-preview" | "script-link-preview", target: MagnificPreviewTarget | { url: string }, signal: AbortSignal,
+  ) => {
     const bearer = await getOnboardedBearer();
-    signal?.throwIfAborted();
-    if (!bearer) throw new Error("Sign in to Brisk to look up a stock clip.");
-    return fetch("/api/test/stock-preview", {
+    signal.throwIfAborted();
+    if (!bearer) throw new Error("Sign in to Brisk to preview a link.");
+    return fetch(`/api/test/${endpoint}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${bearer}` },
-      body: JSON.stringify({ workspaceId: studioId, projectId: project.id, ...clip }),
+      body: JSON.stringify({ workspaceId: studioId, projectId: project.id, ...target }),
       signal, credentials: "omit", redirect: "error", mode: "same-origin", cache: "no-store",
     });
   }, [getOnboardedBearer, studioId, project.id]);
 
   const lookupStockPreview = useCallback(async (target: MagnificPreviewTarget, signal: AbortSignal) => {
-    const reply = await requestStockPreview(target, signal);
+    const reply = await requestScriptPreview("stock-preview", target, signal);
     if (!reply.ok) return null;
     const result = await reply.json();
     return "clipUrl" in target ? readMagnificClipReference(result.clip) : {
       preview: magnificUrl(result.preview, true), thumbnail: magnificUrl(result.thumbnail, "thumbnail"),
     };
-  }, [requestStockPreview]);
+  }, [requestScriptPreview]);
+
+  const lookupLinkPreview = useCallback(async (href: string, signal: AbortSignal) => {
+    const reply = await requestScriptPreview("script-link-preview", { url: href }, signal);
+    if (!reply.ok) return null;
+    const { preview } = await reply.json();
+    if (!preview) return null;
+    return {
+      title: typeof preview.title === "string" ? preview.title : undefined,
+      image: typeof preview.image === "string" && /^data:image\/(?:jpeg|png|gif|webp|avif);base64,[A-Za-z0-9+/=]+$/u.test(preview.image)
+        ? preview.image : undefined,
+    };
+  }, [requestScriptPreview]);
 
   useLayoutEffect(() => {
     commitUpload.current = (target, item) => {
@@ -2517,6 +2531,7 @@ export function ScriptPage({
             onDuplicateRow={duplicateRowById}
             onGuardApproved={isPreviewingVersion ? () => false : guardEditable}
             onLookupStockPreview={canResolveStock ? lookupStockPreview : undefined}
+            onLookupLinkPreview={canResolveStock ? lookupLinkPreview : undefined}
             onOpenRowAnnotation={openUniversalRowAnchor}
             onPasteWords={handleWordsPaste}
             onReorderRows={(targetRowId) => {
@@ -2702,7 +2717,7 @@ export function ScriptPage({
         onClose={() => setLinkTarget(null)}
         onAdd={applyMediaLink}
         resolveClip={canResolveStock ? async (clipUrl, signal) => {
-          const reply = await requestStockPreview({ clipUrl }, signal);
+          const reply = await requestScriptPreview("stock-preview", { clipUrl }, signal);
           if (!reply.ok) return null;
           const result = await reply.json().catch(() => null);
           return readMagnificClipReference(result?.clip);
