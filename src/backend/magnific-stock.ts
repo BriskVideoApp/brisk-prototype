@@ -1,4 +1,4 @@
-import { magnificUrl, type MagnificStockClip } from "@/data/stock-footage";
+import { magnificClipId, magnificUrl, type MagnificStockClip } from "@/data/stock-footage";
 import { record } from "./ask-brisk-draft";
 import { testConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
 import { createScopedBearerSessionPort, HttpError, readTestJsonBody } from "./http-test-api";
@@ -91,9 +91,11 @@ export function createStockPreviewApi(config: TestConnectionConfig, options: {
         || request.headers.get("sec-fetch-site") === "cross-site") throw new HttpError(403, "ORIGIN_DENIED");
       const token = /^Bearer ([\w.~-]{1,8192})$/i.exec(request.headers.get("authorization") ?? "")?.[1];
       if (!token) throw new HttpError(401, "AUTH_REQUIRED");
-      const { workspaceId, projectId, clipId } = await readTestJsonBody(request, 4096);
+      const { workspaceId, projectId, clipId, clipUrl } = await readTestJsonBody(request, 4096);
+      const linking = clipUrl !== undefined;
+      const id = linking ? magnificClipId(clipUrl) : clipId;
       if (typeof workspaceId !== "string" || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(workspaceId)
-        || typeof projectId !== "string" || !/^[\w-]{1,240}$/.test(projectId) || !videoId(clipId)) {
+        || typeof projectId !== "string" || !/^[\w-]{1,240}$/.test(projectId) || (linking && clipId !== undefined) || !videoId(id)) {
         throw new HttpError(422, "INVALID_CONTEXT");
       }
       const port = (options.makePort ?? createScopedBearerSessionPort)(config.url!, config.publishableKey!, token, name => name === "read_work_script");
@@ -106,9 +108,9 @@ export function createStockPreviewApi(config: TestConnectionConfig, options: {
         const key = options.getKey().trim();
         if (!hasMagnificKey(key)) throw new HttpError(503, "MAGNIFIC_KEY_REQUIRED");
         signal.throwIfAborted();
-        const clip = await readMagnificStockClip(clipId, key, signal, options.fetcher);
-        if (!clip?.preview) throw new HttpError(404, "PREVIEW_UNAVAILABLE");
-        return Response.json({ preview: clip.preview, thumbnail: clip.thumbnail }, { headers });
+        const clip = await readMagnificStockClip(id, key, signal, options.fetcher);
+        if (!clip || (!linking && !clip.preview)) throw new HttpError(404, "PREVIEW_UNAVAILABLE");
+        return Response.json(linking ? { clip } : { preview: clip.preview, thumbnail: clip.thumbnail }, { headers });
       });
     } catch (error) {
       return Response.json({ error: error instanceof HttpError ? error.code : "PREVIEW_UNAVAILABLE" },

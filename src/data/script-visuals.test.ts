@@ -1,10 +1,20 @@
 import { expect, it } from "vitest";
 import { scriptVersions } from "./script";
-import { attachMagnificClip, changeScriptSketch, insertScriptVisuals, replaceScriptVisualDescriptions, scriptVisualEdits, scriptVisuals, scriptWordsVersion } from "./script-visuals";
+import { attachMagnificClip, attachScriptLink, changeScriptSketch, insertScriptVisuals, replaceScriptVisualDescriptions, scriptVisualEdits, scriptVisuals, scriptWordsVersion } from "./script-visuals";
 
 const rows = scriptVersions[0].rows;
 const frame = { rowId: rows[1].id, caption: "House lights at dusk", lines: "M1 1L3 4", silhouette: "" };
 const reply = { stageReply: true, title: "", body: "Storyboard", citations: [] };
+
+it("adds a safe web link to just the requested row and keeps an existing link on a repeat add", () => {
+  const row = rows[1];
+  const href = "https://example.test/reference";
+  const linked = attachScriptLink(rows, row.id, href)!;
+  expect(linked[0]).toBe(rows[0]);
+  expect(linked[1].media.at(-1)).toMatchObject({ type: "link", sourceUrl: href, label: "example.test" });
+  expect(attachScriptLink(linked, row.id, href)).toBe(linked);
+  expect(attachScriptLink(rows, row.id, "javascript:alert(1)")).toBeNull();
+});
 
 it("replaces or removes one pictured sketch while preserving row text, media and other sketches", () => {
   const second = { ...frame, caption: "The crowd", lines: "M3 3L12 12" };

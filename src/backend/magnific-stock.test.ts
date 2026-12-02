@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it, vi } from "vitest";
-import { asksForStockFootage, isStockSearchFollowUp, readScriptStockResults } from "@/data/stock-footage";
+import { asksForStockFootage, isStockSearchFollowUp, magnificClipId, readScriptStockResults } from "@/data/stock-footage";
 import { createStockPreviewApi } from "./magnific-stock";
 
 const origin = "https://brisk-studio-preview-brisk1.vercel.app";
@@ -32,12 +32,13 @@ function fixture({ allowed = true, enabled = true } = {}) {
     enabled, getKey: () => "fixture-magnific-key", fetcher,
     makePort: () => ({ getUser: async () => ({ id: workspaceId }), onIdentityChange: () => () => {}, rpc }),
   });
-  const call = (id: unknown = clipId, signedIn = true) => api(new Request(origin + "/api/test/stock-preview", {
+  const request = (clip: { clipId: unknown } | { clipUrl: unknown }, signedIn: boolean) => api(new Request(origin + "/api/test/stock-preview", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(signedIn ? { Authorization: "Bearer fixture" } : {}) },
-    body: JSON.stringify({ projectId, workspaceId, clipId: id }),
+    body: JSON.stringify({ projectId, workspaceId, ...clip }),
   }));
-  return { call, fetcher, rpc };
+  return { call: (id: unknown = clipId, signedIn = true) => request({ clipId: id }, signedIn),
+    link: (clipUrl: unknown, signedIn = true) => request({ clipUrl }, signedIn), fetcher, rpc };
 }
 
 function detail(url: string, id = clipId) {
@@ -55,6 +56,36 @@ it("looks up the requested clip’s preview after checking access to the Script"
   expect(await response.json()).toEqual({ preview });
   expect(rpc).toHaveBeenCalledWith("read_work_script", { p_studio: workspaceId, p_project: projectId }, expect.any(AbortSignal));
   expect(fetcher).toHaveBeenCalledWith("https://api.magnific.com/v1/videos/70000", expect.objectContaining({ redirect: "error" }));
+});
+
+it("looks up public clip pages with the Studio connection and returns a reference for the Script", async () => {
+  const { link, fetcher } = fixture();
+  fetcher.mockResolvedValueOnce(detail(preview)).mockResolvedValueOnce(detail(""));
+  const url = "https://magnific.com/free-video/lecture-hall_70000?from_element=search#share";
+  const response = await link(url);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ clip: {
+    id: clipId, title: "Lecture hall", url: "https://www.magnific.com/free-video/lecture-hall_70000", preview,
+  } });
+  const [destination, init] = fetcher.mock.calls[0];
+  expect(destination).toBe("https://api.magnific.com/v1/videos/70000");
+  expect(init?.credentials).toBe("omit");
+  expect(new Headers(init?.headers).get("x-magnific-api-key")).toBe("fixture-magnific-key");
+  const noPreview = await link(url);
+  expect(await noPreview.json()).toMatchObject({ clip: { id: clipId, title: "Lecture hall" } });
+  expect(magnificClipId("https://www.freepik.com/premium-video/office_70000")).toBe(clipId);
+});
+
+it("keeps clip-page lookups inside a permitted Brisk project and rejects search pages or other hosts", async () => {
+  const ready = fixture();
+  const denied = fixture({ allowed: false });
+  const url = "https://www.magnific.com/free-video/lecture-hall_70000";
+  expect((await ready.link(url, false)).status).toBe(401);
+  expect((await denied.link(url)).status).toBe(403);
+  expect((await ready.link("https://www.magnific.com/videos")).status).toBe(422);
+  expect((await ready.link("https://www.magnific.com.example.test/free-video/lecture-hall_70000")).status).toBe(422);
+  expect(ready.fetcher).not.toHaveBeenCalled();
+  expect(denied.fetcher).not.toHaveBeenCalled();
 });
 
 it("keeps lookup inside Studio Preview and rejects unexpected provider URLs and mismatched clips", async () => {

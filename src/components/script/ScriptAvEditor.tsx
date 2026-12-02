@@ -9,6 +9,7 @@ import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { DsIcon } from "@/components/video-review/DsIcon";
 import { MagnificStockPreview } from "@/components/stock-footage/MagnificStockPreview";
 import { magnificUrl, type MagnificClipReference } from "@/data/stock-footage";
+import { scriptMediaHref } from "@/data/script-visuals";
 import {
   type ScriptComment,
   type ScriptDensity,
@@ -622,7 +623,8 @@ function AddVisualPlaceholder({
 }
 
 function MediaThumb({ mediaItem }: { mediaItem: ScriptMediaItem }) {
-  const url = magnificUrl(mediaItem.stockClip?.url);
+  const stockUrl = magnificUrl(mediaItem.stockClip?.url);
+  const url = stockUrl ?? scriptMediaHref(mediaItem.sourceUrl);
   const content = <>
       <span className="script-media-thumb-icon">
         <DsIcon name={mediaItem.type === "link" ? "link" : mediaItem.type === "upload" ? "upload-simple" : "image-square"} size={12} />
@@ -631,7 +633,8 @@ function MediaThumb({ mediaItem }: { mediaItem: ScriptMediaItem }) {
   </>;
   const className = `script-media-thumb ${mediaItem.tone}`;
   return url
-    ? <a className={className} href={url} target="_blank" rel="noreferrer" title={mediaItem.label} aria-label={`Open ${mediaItem.label} in Magnific`}>{content}</a>
+    ? <a className={className} href={url} target="_blank" rel="noreferrer" title={stockUrl ? mediaItem.label : url}
+        aria-label={stockUrl ? `Open ${mediaItem.label} in Magnific` : `Open link to ${mediaItem.label}`}>{content}</a>
     : <span className={className} title={mediaItem.label}>{content}</span>;
 }
 

@@ -26,6 +26,25 @@ export function magnificUrl(value: unknown, media = false) {
   }
 }
 
+export function magnificClipId(value: unknown): number | undefined {
+  const href = magnificUrl(value);
+  if (!href) return;
+  const match = /\/(?:free-video|premium-video)\/[^/]+_(\d+)\/?$/i.exec(new URL(href).pathname);
+  if (!match) return;
+  const id = Number(match[1]);
+  if (Number.isSafeInteger(id) && id > 0) return id;
+}
+
+export function readMagnificClipReference(value: unknown): MagnificClipReference | null {
+  if (!value || typeof value !== "object") return null;
+  const clip = value as Partial<MagnificClipReference>;
+  const url = magnificUrl(clip.url);
+  if (!url || typeof clip.id !== "number" || !Number.isSafeInteger(clip.id) || clip.id < 1
+    || typeof clip.title !== "string" || !clip.title.trim()) return null;
+  return { id: clip.id, title: clip.title.trim().slice(0, 160), url,
+    thumbnail: magnificUrl(clip.thumbnail, true), preview: magnificUrl(clip.preview, true) };
+}
+
 export function asksForStockFootage(prompt: unknown): boolean {
   return typeof prompt === "string" && /\b(?:magnific|stock (?:footage|videos?|clips?))\b/i.test(prompt)
     && /\b(?:find|search|source|show|suggest|recommend|look for)\b/i.test(prompt);
@@ -44,11 +63,8 @@ export function readScriptStockResults(value: unknown): ScriptStockResults | und
   if (!result || typeof result.rowId !== "string" || typeof result.rowNumber !== "number"
     || !Number.isSafeInteger(result.rowNumber) || result.rowNumber < 1 || !Array.isArray(result.clips)) return;
   const clips = result.clips.slice(0, 3).flatMap(clip => {
-    const url = magnificUrl(clip?.url);
-    if (!url || !Number.isSafeInteger(clip?.id) || clip.id < 1 || typeof clip.title !== "string" || !clip.title.trim()) return [];
-    return [{ id: clip.id, title: clip.title, url,
-      thumbnail: magnificUrl(clip.thumbnail, true), preview: magnificUrl(clip.preview, true),
-      duration: typeof clip.duration === "string" ? clip.duration : undefined }];
+    const reference = readMagnificClipReference(clip);
+    return reference ? [{ ...reference, duration: typeof clip.duration === "string" ? clip.duration : undefined }] : [];
   });
   const query = typeof result.query === "string" && result.query.length <= 120 ? result.query : undefined;
   return { rowId: result.rowId, rowNumber: result.rowNumber, query, clips };

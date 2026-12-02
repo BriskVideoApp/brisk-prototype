@@ -5,6 +5,23 @@ import { magnificUrl, type MagnificClipReference } from "./stock-footage";
 export type ScriptVisual = { rowId?: string; rowNumber?: number; caption: string; sketch?: StoryboardSketch };
 export type ScriptVisualEdit = { rowId: string; before: string; description: string };
 
+export function scriptMediaHref(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 2048 || !URL.canParse(value)) return;
+  const url = new URL(value);
+  if ((url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password) return url.href;
+}
+
+export function attachScriptLink(rows: ScriptRow[], rowId: string, href: string): ScriptRow[] | null {
+  const row = rows.find(item => item.id === rowId && !item.deletedMeta);
+  const url = scriptMediaHref(href);
+  if (!row || !url) return null;
+  if (row.media.some(item => item.sourceUrl === url || item.stockClip?.url === url)) return rows;
+  return rows.map(item => item === row ? { ...item, media: [...item.media, {
+    id: `link:${url}`, type: "link", label: new URL(url).hostname.replace(/^www\./, ""),
+    sourceUrl: url, tone: "purple", meta: "Reference link",
+  }] } : item);
+}
+
 export function readStoryboardSketch(value: unknown): StoryboardSketch | null {
   if (!value || typeof value !== "object") return null;
   const { rowId, caption, silhouette, lines } = value as Partial<StoryboardSketch>;

@@ -40,7 +40,7 @@ import type {
   ScriptAiPanelPreset,
   ScriptAiRowDraft,
 } from "@/components/script-ai/ScriptAiPanel";
-import { attachMagnificClip, changeScriptSketch, insertScriptVisuals, readStoryboardSketch, replaceScriptVisualDescriptions } from "@/data/script-visuals";
+import { attachMagnificClip, attachScriptLink, changeScriptSketch, insertScriptVisuals, readStoryboardSketch, replaceScriptVisualDescriptions } from "@/data/script-visuals";
 import type { StoryboardSketch } from "@/data/brisk-ai";
 import { useBriskAi, type BriskAiResponseDraft } from "@/components/ai/BriskAiContext";
 import {
@@ -59,6 +59,7 @@ import {
 } from "@/components/script/FloatingSelectionToolbar";
 import { ScriptSelectionRewrite } from "@/components/script/ScriptSelectionRewrite";
 import { ScriptVoiceoverDialog } from "@/components/script/ScriptVoiceoverDialog";
+import { ScriptLinkDialog } from "@/components/script/ScriptLinkDialog";
 import { useMediaLibrary } from "@/components/media/MediaLibraryContext";
 import { parseVoiceoverValue } from "@/data/brief";
 import type { RequestReviewRecipient } from "@/components/share/RequestReviewModal";
@@ -100,7 +101,7 @@ import {
 } from "@/components/script/script-editor-utils";
 import type { ScriptRowUniversalAnchor } from "@/components/script/script-editor-utils";
 import { AvScriptEditor } from "@/components/script/ScriptAvEditor";
-import { magnificUrl } from "@/data/stock-footage";
+import { magnificUrl, readMagnificClipReference, type MagnificClipReference } from "@/data/stock-footage";
 
 type SelectionState = {
   lastRowId: string | null;
@@ -267,6 +268,7 @@ export function ScriptPage({
   const [draggingRowId, setDraggingRowId] = useState<string | null>(null);
   const [dropRowId, setDropRowId] = useState<string | null>(null);
   const [openMediaMenuRowId, setOpenMediaMenuRowId] = useState<string | null>(null);
+  const [linkTarget, setLinkTarget] = useState<{ rowId: string; versionId: string } | null>(null);
   const [isApprovedEditModalOpen, setIsApprovedEditModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState(initialToastMessage);
   const [saveState, setSaveState] = useState<"Saved" | "Saving...">("Saved");
@@ -1133,6 +1135,12 @@ export function ScriptPage({
 
   const addMediaItem = (rowId: string, type: ScriptMediaType) => {
     setOpenMediaMenuRowId(null);
+    if (type === "link") {
+      if (guardEditable() && canActOnProject(viewer, project, prototypeState, "edit", "script")) {
+        setLinkTarget({ rowId, versionId: selectedVersionId });
+      }
+      return;
+    }
     updateRows((currentRows) =>
       currentRows.map((row) =>
         row.id === rowId
@@ -2273,6 +2281,34 @@ export function ScriptPage({
   const voicePreferences = voiceoverOpen
     ? parseVoiceoverValue(selectProjectBrief(prototypeState, project.id)?.fields.voiceover?.value ?? "")
     : null;
+  const canResolveStock = studioPreviewAccess === "ready" && selectedRole === "Studio Staff" && studioWork?.hasProject(project.id);
+
+  async function requestStockPreview(clip: { clipId: number } | { clipUrl: string }, signal?: AbortSignal) {
+    const bearer = await getOnboardedBearer();
+    if (!bearer) throw new Error("Sign in to Brisk to look up a stock clip.");
+    return fetch("/api/test/stock-preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${bearer}` },
+      body: JSON.stringify({ workspaceId: studioId, projectId: project.id, ...clip }),
+      signal, credentials: "omit", redirect: "error", mode: "same-origin", cache: "no-store",
+    });
+  }
+
+  function applyMediaLink(href: string, clip?: MagnificClipReference) {
+    if (!linkTarget || linkTarget.versionId !== selectedVersionId || !canEditCurrentScript || !guardEditable()) return false;
+    const draftRows = rows.length === 0 && linkTarget.rowId === emptyScriptRowId ? [emptyScriptPlaceholderRow] : rows;
+    const next = clip ? attachMagnificClip(draftRows, linkTarget.rowId, clip) : attachScriptLink(draftRows, linkTarget.rowId, href);
+    if (!next) return false;
+    if (next === rows) setToastMessage("This link is already on the row.");
+    else {
+      pushRows(next);
+      setHasEditedThisSession(true);
+      setToastMessage(clip?.preview ? "Magnific preview added to Visuals." : clip
+        ? "Magnific reference added. A video preview is unavailable."
+        : "Link added to Visuals.");
+    }
+    return true;
+  }
 
   function applySketchEdit(rowId: string, index: number, original: StoryboardSketch, replacement: StoryboardSketch | null) {
     if (!canEditCurrentScript || !guardEditable()) return false;
@@ -2413,14 +2449,8 @@ export function ScriptPage({
             onDragStartRow={setDraggingRowId}
             onDuplicateRow={duplicateRowById}
             onGuardApproved={isPreviewingVersion ? () => false : guardEditable}
-            onLookupStockPreview={studioPreviewAccess === "ready" && selectedRole === "Studio Staff" && studioWork?.hasProject(project.id) ? async clipId => {
-              const bearer = await getOnboardedBearer();
-              if (!bearer) return null;
-              const reply = await fetch("/api/test/stock-preview", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", Authorization: `Bearer ${bearer}` },
-                body: JSON.stringify({ workspaceId: studioId, projectId: project.id, clipId }),
-              });
+            onLookupStockPreview={canResolveStock ? async clipId => {
+              const reply = await requestStockPreview({ clipId });
               if (!reply.ok) return null;
               const { preview, thumbnail } = await reply.json();
               return { preview: magnificUrl(preview, true), thumbnail: magnificUrl(thumbnail, true) };
@@ -2595,6 +2625,20 @@ export function ScriptPage({
           },
         ]}
       /> : null}
+
+      {linkTarget && linkTarget.versionId === selectedVersionId && canEditCurrentScript && <ScriptLinkDialog
+        key={JSON.stringify([studioId, actorId, linkTarget.versionId, linkTarget.rowId])}
+        onClose={() => setLinkTarget(null)}
+        onAdd={applyMediaLink}
+        resolveClip={canResolveStock ? async (clipUrl, signal) => {
+          const reply = await requestStockPreview({ clipUrl }, signal);
+          const result = await reply.json().catch(() => null);
+          if (result?.error === "MAGNIFIC_KEY_REQUIRED") throw new Error("The Studio’s Magnific connection is unavailable.");
+          const clip = readMagnificClipReference(result?.clip);
+          if (!reply.ok || !clip) throw new Error("Brisk couldn’t find this Magnific clip. Check the link or add the link only.");
+          return clip;
+        } : undefined}
+      />}
 
       {voiceoverOpen && canGenerateVoiceover && <ScriptVoiceoverDialog
         key={JSON.stringify([studioId, actorId, project.id, selectedVersion.id])}

@@ -26,6 +26,8 @@ While Magnific results are the latest reply, short footage feedback refines the 
 
 On 2 December 2026, Tom requested that **Stock footage search** in a Script row’s Visuals menu open [Magnific’s video search](https://www.magnific.com/videos) in a new tab. Use the existing native-link menu row. Brisk AI suggests stock clips in response to a chat prompt.
 
+On 2 December 2026, Tom requested that **Add link** accept a Magnific clip page and bring its preview into the selected Script row. Use the shared editing dialog and URL field. Look up the clip through the Studio’s Magnific connection. Teammates use their Brisk account to add the source and preview. Other web addresses attach as clickable links.
+
 In Studio Preview, **Script → Generate voiceover** fills the narration from the selected version’s Words column. Review the words, choose a voice, and confirm generation with Magnific. Each completed take appears as a playable, downloadable MP3 in the project’s Media tab in the same browser. It uses the existing Magnific connection.
 
 

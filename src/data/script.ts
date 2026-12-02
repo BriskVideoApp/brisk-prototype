@@ -27,6 +27,7 @@ export type ScriptMediaItem = {
   meta: string;
   tone: "cyan" | "lime" | "pink" | "purple" | "yellow";
   stockClip?: MagnificClipReference;
+  sourceUrl?: string;
 };
 
 export type ScriptRow = {
