@@ -96,6 +96,29 @@ it("inserts legacy numbered visual passes without classifying spoken scripts as 
   expect(scriptVisuals({ ...response, scriptVersionQuery: "?version=one" })).toEqual([]);
 });
 
+it("inserts a grouped visual plan using its row labels and keeps the overall guidance in chat", () => {
+  const current = rows.slice(0, 4);
+  const response = {
+    ...reply,
+    body: "Here’s a simple approach.",
+    draft: "1. Row 1 — An induction folder.\n2. Rows 2–3 — A staff and funding checklist.\n3. Row 4 — A grid of seats.\n\nKeep the graphics square.",
+    scriptRowIds: current.map(row => row.id),
+  };
+  const visuals = scriptVisuals(response);
+  expect(visuals.map(({ rowNumber, caption }) => [rowNumber, caption])).toEqual([
+    [1, "An induction folder."], [2, "A staff and funding checklist."], [4, "A grid of seats."],
+  ]);
+  const reordered = [...current].reverse();
+  const inserted = insertScriptVisuals(reordered, visuals)!;
+  expect(inserted[0].visuals).toContain("A grid of seats.");
+  expect(inserted[1]).toBe(current[2]);
+  expect(inserted.map(row => row.words)).toEqual(reordered.map(row => row.words));
+  expect(scriptVisuals({ ...response, draft: "1. Book filming.\n2. Hire an editor." })).toEqual([]);
+  expect(scriptVisuals({ ...response, scriptVersionQuery: "?version=one" })).toEqual([]);
+  expect(scriptVisuals({ ...response, draft: "Rows 4–2: A checklist." })).toEqual([]);
+  expect(scriptVisuals({ ...response, draft: "Rows 3–5: A checklist." })).toEqual([]);
+});
+
 it("routes an older on-screen words draft to its original Words column", () => {
   const response = { ...reply, body: "Here are just the words to put on screen, in order. No voiceover.",
     visualVersionQuery: "?version=one", draft: "1. The first shot.\n2. The last shot." };

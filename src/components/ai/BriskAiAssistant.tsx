@@ -1701,7 +1701,7 @@ function AssistantResponse({
   const firstDraftAction = message.response.firstScriptDraft && canApplyStageScript;
   const showCopy = message.response.draft && !isVisualPass && !firstDraftAction && (copyOnly || stage === "script");
   const hasReviewableOutput = Boolean(message.response.draft) || (isVisualPass && !updatesVisuals);
-  const useLabel = updatesVisuals ? "Update visuals" : isVisualPass ? "Use visuals" : getPrimaryResponseAction(stage);
+  const useLabel = updatesVisuals ? "Update visuals" : isVisualPass ? "Insert visuals" : getPrimaryResponseAction(stage);
   const successLabel = updatesVisuals ? "Visual descriptions updated" : isVisualPass ? "Visuals added to the script" : getResponseSuccessLabel(stage);
   const links = message.response.links?.filter(({ label }) => stage !== "script"
     || (label !== "Working Brief" && !label.startsWith("Saved Brief revision ")));

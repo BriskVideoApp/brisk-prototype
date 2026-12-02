@@ -78,11 +78,9 @@ export function scriptVisuals(response: BriskAiResponse, editedDraft = response.
   if (response.storyboardFrames?.length) {
     return response.storyboardFrames.map(sketch => ({ rowId: sketch.rowId, caption: sketch.caption, sketch }));
   }
-  // Older visual passes used numbered lines instead of frame records.
+  // Written plans can use explicit row labels or the older numbered format.
   const draft = response.draft ?? "";
-  if (!response.replaceVisuals && !/\b(?:visuals?|imagery|storyboard|shots?)\b/i.test(response.body + "\n" + draft)) return [];
-  const visuals: ScriptVisual[] = [];
-  const line = /^[ \t]*(?:row[ \t]+)?(\d+)[ \t]*(?:[|:]|[.)][ \t]+|[–—-])[ \t]*/gim;
+  const line = /^[ \t]*(?:(?:\d+[.)][ \t]+)?rows?[ \t]+(\d+)(?:[ \t]*[–—-][ \t]*(\d+))?|(\d+))[ \t]*(?:[|:]|[.)][ \t]+|[–—-])[ \t]*/gim;
   const text = editedDraft ?? "";
   const matches = Array.from(text.matchAll(line));
   if (!response.replaceVisuals && !matches.length && text !== draft && text.trim()) {
@@ -90,12 +88,21 @@ export function scriptVisuals(response: BriskAiResponse, editedDraft = response.
     const captions = original.length === 1 ? [text.trim()] : text.split(/\n+/).map(value => value.trim()).filter(Boolean);
     return captions.length === original.length ? original.map((visual, index) => ({ ...visual, caption: captions[index] })) : [];
   }
+  if (!response.replaceVisuals && !matches.some(match => match[1])
+    && !/\b(?:visuals?|imagery|storyboard|shots?)\b/i.test(response.body + "\n" + draft)) return [];
+
+  const visuals: ScriptVisual[] = [];
   for (const [index, match] of matches.entries()) {
-    const caption = text.slice(match.index + match[0].length, matches[index + 1]?.index).trim();
+    const [header, labelledRow, lastRow, numberedRow] = match;
+    const block = text.slice(match.index + header.length, matches[index + 1]?.index).trim();
+    const caption = labelledRow && !response.replaceVisuals ? block.split(/\r?\n[ \t]*\r?\n/, 1)[0] : block;
     if (!caption && !response.replaceVisuals) continue;
-    const rowNumber = Number(match[1]);
+    const rowNumber = Number(labelledRow ?? numberedRow);
+    const endNumber = lastRow === undefined ? rowNumber : Number(lastRow);
     const rowId = response.scriptRowIds?.[rowNumber - 1];
-    if (rowNumber < 1 || (response.replaceVisuals && !rowId)) return [];
+    if (!Number.isSafeInteger(rowNumber) || !Number.isSafeInteger(endNumber) || rowNumber < 1 || endNumber < rowNumber
+      || (response.scriptRowIds && endNumber > response.scriptRowIds.length)
+      || (response.replaceVisuals && (!rowId || endNumber !== rowNumber))) return [];
     visuals.push({ rowId, rowNumber, caption });
   }
   return visuals;
