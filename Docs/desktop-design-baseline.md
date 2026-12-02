@@ -20,6 +20,8 @@ Tom chose Magnific for Script stock footage discovery. **Find stock footage** se
 
 On 2 December 2026, Tom requested inline playback of Magnific clips in the Script’s Visuals column. Reuse the stock search player in the existing thumbnail slot. Save the preview with new references. **Play preview** retrieves the video for clips saved before inline playback. Keep the source link below the player for opening the clip in Magnific.
 
+On 2 December 2026, Tom set the Visuals cell order to media preview, description, clip tags, then smaller storyboard sketches. With no media preview, lead with the full-size sketch. Keep tags to one line and make the full name available on hover. A preview that still needs to load moves to the top when it becomes available.
+
 While Magnific results are the latest reply, short footage feedback refines the search for the same row. The **Refine search** suggested prompt prefills a Magnific request. Explicit Script edits use the usual Script workflow.
 
 On 2 December 2026, Tom requested that **Stock footage search** in a Script row’s Visuals menu open [Magnific’s video search](https://www.magnific.com/videos) in a new tab. Use the existing native-link menu row. Brisk AI suggests stock clips in response to a chat prompt.

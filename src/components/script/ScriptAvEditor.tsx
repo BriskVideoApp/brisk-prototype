@@ -18,6 +18,8 @@ import {
   type ScriptTextMark,
 } from "@/data/script";
 import {
+  Fragment,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -25,6 +27,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
+  type ReactNode,
 } from "react";
 import { RowDragHandle } from "@/components/script/RowDragHandle";
 import { ScriptAnnotationPin } from "@/components/script/ScriptAnnotationPin";
@@ -397,14 +400,16 @@ export function AvScriptEditor({
               {showChanges && row.change ? <RowChange change={row.change} /> : null}
             </div>
             {areVisualsVisible ? (
-              <div className="script-row-visuals">
-                {row.sketches?.map((frame, index) => sketchEditor && !isApproved
+              <ScriptVisualCell
+                media={row.media}
+                onLookupStockPreview={onLookupStockPreview}
+                sketches={row.sketches?.map((frame, index) => sketchEditor && !isApproved
                   ? <ScriptSketchEditor key={JSON.stringify([sketchEditor.versionId, index, frame])} frame={frame}
                       label={getRowLabel(row.id, editorRows)}
                       onChange={replacement => sketchEditor.change(row.id, index, frame, replacement)}
                       redraw={redrawSketch ? (basis, instruction, signal) => redrawSketch(row, basis, instruction, signal) : undefined} />
                   : <StoryboardPicture key={index} frame={frame} showCaption={false} />)}
-                <textarea
+                description={<textarea
                   aria-label={`Visuals for ${getRowLabel(row.id, editorRows)}`}
                   className="script-cell-input visuals label-s"
                   placeholder=""
@@ -419,19 +424,17 @@ export function AvScriptEditor({
                   }}
                   onChange={(event) => onSetField(row.id, "visuals", event.target.value)}
                   onInput={(event) => resizeTextAreaToContent(event.currentTarget)}
-                />
-                <VisualMediaStrip
+                />}
+                addVisual={<AddVisualPlaceholder
                   isApproved={isApproved}
-                  media={row.media}
-                  openMediaMenuRowId={openMediaMenuRowId}
+                  isOpen={openMediaMenuRowId === row.id}
                   row={row}
                   rows={editorRows}
                   onAddMediaItem={onAddMediaItem}
                   onGuardApproved={onGuardApproved}
-                  onLookupStockPreview={onLookupStockPreview}
                   onSetMediaMenuRow={onSetMediaMenuRow}
-                />
-              </div>
+                />}
+              />
             ) : null}
             <div className="script-row-comment-gutter">
               <ScriptAnnotationPin
@@ -503,69 +506,64 @@ export function AvScriptEditor({
   );
 }
 
-function VisualMediaStrip({
-  isApproved,
+function ScriptVisualCell({
   media,
-  openMediaMenuRowId,
-  row,
-  rows,
-  onAddMediaItem,
-  onGuardApproved,
+  description,
+  sketches,
+  addVisual,
   onLookupStockPreview,
-  onSetMediaMenuRow,
 }: {
-  isApproved: boolean;
   media: ScriptMediaItem[];
-  openMediaMenuRowId: string | null;
-  row: ScriptRow;
-  rows: ScriptRow[];
-  onAddMediaItem: (rowId: string, type: ScriptMediaType) => void;
-  onGuardApproved: () => boolean;
+  description: ReactNode;
+  sketches?: ReactNode[];
+  addVisual: ReactNode;
   onLookupStockPreview?: StockPreviewLookup;
-  onSetMediaMenuRow: (rowId: string | null) => void;
 }) {
-  return (
-    <div className={`script-media-strip ${media.length > 0 ? "has-media" : "empty"}`}>
-      {media.length > 0 ? (
-        <div className="script-media-preview-row">
-          {media.map((mediaItem) => (
-            <VisualThumbnail key={mediaItem.id} mediaItem={mediaItem} onLookupStockPreview={onLookupStockPreview} />
-          ))}
-        </div>
-      ) : null}
-      <div className="script-media-chip-row">
-        {media.map((mediaItem) => <MediaThumb key={mediaItem.id} mediaItem={mediaItem} />)}
-        <AddVisualPlaceholder
-          isApproved={isApproved}
-          isOpen={openMediaMenuRowId === row.id}
-          row={row}
-          rows={rows}
-          onAddMediaItem={onAddMediaItem}
-          onGuardApproved={onGuardApproved}
-          onSetMediaMenuRow={onSetMediaMenuRow}
-        />
-      </div>
-    </div>
-  );
+  const [availability, setAvailability] = useState<Record<string, boolean>>({});
+  const reportAvailability = useCallback((key: string, available: boolean) => {
+    setAvailability(current => current[key] === available ? current : { ...current, [key]: available });
+  }, []);
+  const clips = media.flatMap(item => item.stockClip ? [{
+    key: JSON.stringify([item.id, item.stockClip.id, item.stockClip.preview, item.stockClip.thumbnail]),
+    clip: item.stockClip,
+  }] : []);
+  const hasPreview = clips.some(({ key, clip }) => availability[key]
+    ?? Boolean(magnificUrl(clip.preview, true) || magnificUrl(clip.thumbnail, true)));
+  const previews = clips.length > 0 ? <div className="script-media-preview-row" key="previews">
+    {clips.map(({ key, clip }) => <ScriptStockPreview key={key} previewKey={key} clip={clip}
+      onAvailability={reportAvailability} onLookup={onLookupStockPreview} />)}
+  </div> : null;
+  const caption = <Fragment key="description">{description}</Fragment>;
+  const tags = <div className="script-media-chip-row" key="tags">
+    {media.map(item => <MediaThumb key={item.id} mediaItem={item} />)}
+    {addVisual}
+  </div>;
+  const storyboard = sketches?.length ? <div className={`script-row-sketches${hasPreview ? " is-secondary" : ""}`} key="sketches">
+    {sketches}
+  </div> : null;
+  return <div className="script-row-visuals">
+    {hasPreview ? [previews, caption, tags, storyboard] : [storyboard, caption, tags, previews]}
+  </div>;
 }
 
-function VisualThumbnail({ mediaItem, onLookupStockPreview }: { mediaItem: ScriptMediaItem; onLookupStockPreview?: StockPreviewLookup }) {
-  const clip = mediaItem.stockClip;
-  if (clip) return <ScriptStockPreview key={`${clip.id}:${clip.preview ?? ""}`} clip={clip} onLookup={onLookupStockPreview} />;
-  return (
-    <span className={`script-visual-thumbnail ${mediaItem.tone}`} aria-hidden="true">
-      <DsIcon name={mediaItem.type === "link" ? "link" : mediaItem.type === "upload" ? "upload-simple" : "image-square"} size={20} />
-    </span>
-  );
-}
-
-function ScriptStockPreview({ clip, onLookup }: { clip: MagnificClipReference; onLookup?: StockPreviewLookup }) {
+function ScriptStockPreview({ clip, previewKey, onAvailability, onLookup }: {
+  clip: MagnificClipReference;
+  previewKey: string;
+  onAvailability: (key: string, available: boolean) => void;
+  onLookup?: StockPreviewLookup;
+}) {
   const [retrieved, setRetrieved] = useState<StockPreview | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "unavailable">("idle");
+  const [posterFailed, setPosterFailed] = useState(false);
   const source = retrieved ?? clip;
   const preview = magnificUrl(source.preview, true);
-  if (preview && status === "idle") return <MagnificStockPreview clip={{ ...source, title: clip.title }}
-    className="script-visual-thumbnail script-stock-video" autoPlay={Boolean(retrieved)}
+  const poster = posterFailed ? undefined : magnificUrl(source.thumbnail ?? clip.thumbnail, true);
+  const showPlayer = Boolean(preview && status === "idle");
+  const available = showPlayer || Boolean(poster);
+  useEffect(() => onAvailability(previewKey, available), [available, onAvailability, previewKey]);
+
+  if (showPlayer) return <MagnificStockPreview clip={{ title: clip.title, preview, thumbnail: poster }}
+    className="script-visual-preview" autoPlay={Boolean(retrieved)}
     onError={() => setStatus("unavailable")} />;
 
   async function loadPreview() {
@@ -574,17 +572,20 @@ function ScriptStockPreview({ clip, onLookup }: { clip: MagnificClipReference; o
     const result = await onLookup(clip.id).catch(() => null);
     if (result && magnificUrl(result.preview, true)) {
       setRetrieved(result);
+      setPosterFailed(false);
       setStatus("idle");
     } else {
       setStatus("unavailable");
     }
   }
 
-  return <div className="script-visual-thumbnail">
+  return <div className="script-stock-fallback">
+    {poster && <MagnificStockPreview clip={{ title: clip.title, thumbnail: poster }}
+      className="script-visual-preview" onError={() => setPosterFailed(true)} />}
     {onLookup ? <Button size="S" variant="secondary" disabled={status === "loading"} onClick={() => void loadPreview()}
       aria-label={`${status === "unavailable" ? "Retry preview" : "Play preview"} of ${clip.title}`}>
       {status === "loading" ? "Loading preview…" : status === "unavailable" ? "Retry preview" : "Play preview"}
-    </Button> : <span className="label-xs">Preview unavailable</span>}
+    </Button> : !poster && <span className="label-xs">Preview unavailable</span>}
     {status === "unavailable" && onLookup ? <span className="label-xs" role="status">Preview unavailable</span> : null}
   </div>;
 }
@@ -626,14 +627,12 @@ function MediaThumb({ mediaItem }: { mediaItem: ScriptMediaItem }) {
       <span className="script-media-thumb-icon">
         <DsIcon name={mediaItem.type === "link" ? "link" : mediaItem.type === "upload" ? "upload-simple" : "image-square"} size={12} />
       </span>
-      <span>
-        <strong className="label-xs-semibold">{mediaItem.label}</strong>
-      </span>
+      <strong className="script-media-thumb-label label-xs-semibold">{mediaItem.label}</strong>
   </>;
   const className = `script-media-thumb ${mediaItem.tone}`;
   return url
-    ? <a className={className} href={url} target="_blank" rel="noreferrer" aria-label={`Open ${mediaItem.label} in Magnific`}>{content}</a>
-    : <span className={className}>{content}</span>;
+    ? <a className={className} href={url} target="_blank" rel="noreferrer" title={mediaItem.label} aria-label={`Open ${mediaItem.label} in Magnific`}>{content}</a>
+    : <span className={className} title={mediaItem.label}>{content}</span>;
 }
 
 function SelectionHighlightOverlay({ ranges, words }: { ranges: TextRange[]; words: string }) {

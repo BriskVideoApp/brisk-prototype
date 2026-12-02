@@ -10,5 +10,5 @@ export function MagnificStockPreview({ clip, className, autoPlay, onError }: {
   const thumbnail = magnificUrl(clip.thumbnail, true);
   if (preview) return <video className={className} controls playsInline preload="none" src={preview} poster={thumbnail}
     autoPlay={autoPlay} muted={autoPlay} onError={onError} aria-label={`Preview ${clip.title}`} />;
-  return thumbnail ? <img className={className} src={thumbnail} alt="" loading="lazy" /> : null;
+  return thumbnail ? <img className={className} src={thumbnail} alt="" loading="lazy" onError={onError} /> : null;
 }

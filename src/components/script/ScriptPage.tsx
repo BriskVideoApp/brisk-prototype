@@ -336,9 +336,9 @@ export function ScriptPage({
   const scriptReady = loadedDraftKey === draftStorageKey && (!connected || (shared.status !== "loading" && shared.status !== "denied"));
   const selectedRows = rows.filter((row) => selectionState.selectedRowIds.has(row.id));
   const visibleRows = rows.filter((row) => !row.deletedMeta);
-  const hasVisuals = visibleRows.some((row) => row.visuals.trim() || row.media.length > 0);
+  const hasVisuals = visibleRows.some((row) => row.visuals.trim() || row.media.length > 0 || row.sketches?.length);
   const areVisualsVisible = visualsOverride ?? hasVisuals;
-  const hasScriptContent = visibleRows.some((row) => row.words.trim() || row.visuals.trim() || row.media.length > 0);
+  const hasScriptContent = hasVisuals || visibleRows.some((row) => row.words.trim());
   const aiSelectionContext = {
     activeRowLabel:
       activeCommentAnchor.rowId
