@@ -247,10 +247,11 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
           const stockRows = stageResult?.stockRows;
           const magnificKey = stockRows ? options.getMagnificKey?.().trim() ?? "" : "";
           if (stockRows && !hasMagnificKey(magnificKey)) {
-            return response({ answer: "Magnific stock search is waiting for an API key in Studio Preview.", draft: "", sourceLabels: [] });
+            return response({ answer: "Magnific stock search is waiting for an API key in Studio Preview.", stockSearch: true, draft: "", sourceLabels: [] });
           }
           if (stockRows && !stockRows.length) {
-            return response({ answer: "Add some words or a visual description to a Script row first.", draft: "", sourceLabels: [] });
+            return response({ answer: input.stockRowId ? "That Script row is unavailable. Tell me which row to search for."
+              : "Add some words or a visual description to a Script row first.", stockSearch: true, draft: "", sourceLabels: [] });
           }
           const links = args?.sourceLinks ?? [];
           const sources = links.length ? await readSources(links, signal) : [];
@@ -322,17 +323,19 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
           }
           if (stockRows) {
             const row = stockRows.find(candidate => candidate.id === parsed?.rowId);
-            const query = typeof parsed?.query === "string" ? parsed.query.trim() : "";
-            const stockReply = (answer: string, stock?: { rowId: string; rowNumber: number; clips: Awaited<ReturnType<typeof searchMagnificStock>> }) =>
-              response({ answer, stock, draft: "", sourceLabels: [], budget });
-            if (!row || !query || query.length > 120 || /(?:https?:|@|[\n\r])/i.test(query)) {
+            const phrase = typeof parsed?.query === "string" ? parsed.query.trim() : "";
+            const query = phrase.length <= 120 && !/(?:https?:|@|[\n\r])/i.test(phrase) ? phrase : "";
+            const stockReply = (answer: string, clips: Awaited<ReturnType<typeof searchMagnificStock>> = []) =>
+              response({ answer, stockSearch: true, stock: row && query ? { rowId: row.id, rowNumber: row.rowNumber, query, clips } : undefined,
+                draft: "", sourceLabels: [], budget });
+            if (!row || !query) {
               return stockReply(!parsed?.rowId && !parsed?.query && typeof parsed?.answer === "string" && parsed.answer.trim()
                 ? parsed.answer.trim() : "Which Script row should I find footage for?");
             }
             try {
-              const clips = await searchMagnificStock(query, magnificKey, signal, requestProvider);
+              const clips = await searchMagnificStock(query, magnificKey, signal, requestProvider, stageResult?.previousStockClipIds);
               return clips.length
-                ? stockReply("Here are some Magnific clips you can use as references.", { rowId: row.id, rowNumber: row.rowNumber, clips })
+                ? stockReply("Here are some Magnific clips you can use as references.", clips)
                 : stockReply("Magnific didn’t find any clips for that shot. Try a broader description.");
             } catch {
               signal.throwIfAborted();

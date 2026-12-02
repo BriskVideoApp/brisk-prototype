@@ -83,7 +83,14 @@ export async function stageModelContext(input: Record<string, unknown>, model: s
   };
   let guidance = studioGuidance;
   let name = projectName;
-  const stockSearch = stage === "script" && !firstScriptDraft && asksForStockFootage(prompt);
+  const stockFollowUp = record(input.stockFollowUp);
+  if (input.stockFollowUp !== undefined && (!stockFollowUp || stage !== "script" || firstScriptDraft
+    || (stockFollowUp.query !== undefined && (typeof stockFollowUp.query !== "string" || stockFollowUp.query.length > 120))
+    || (stockFollowUp.clipIds !== undefined && (!Array.isArray(stockFollowUp.clipIds) || stockFollowUp.clipIds.length > 3
+      || !stockFollowUp.clipIds.every(id => typeof id === "number" && Number.isSafeInteger(id) && id > 0))))) {
+    throw new HttpError(422, "INVALID_CONTEXT");
+  }
+  const stockSearch = stage === "script" && !firstScriptDraft && (Boolean(stockFollowUp) || asksForStockFootage(prompt));
   const stockRowId = input.stockRowId;
   if (stockRowId !== undefined && (!stockSearch || typeof stockRowId !== "string" || !stockRowId.trim() || stockRowId.length > 240)) {
     throw new HttpError(422, "INVALID_CONTEXT");
@@ -156,11 +163,15 @@ export async function stageModelContext(input: Record<string, unknown>, model: s
   if (stockSearch) {
     const stockRows = readStockRows(stockSource).filter(row => stockRowId === undefined || row.id === stockRowId);
     return {
-      labels, firstScriptDraft, stockRows,
+      labels, firstScriptDraft, stockRows, previousStockClipIds: (stockFollowUp?.clipIds ?? []) as number[],
       context: {
         model,
-        instructions: "Choose one Script row for stock footage search. Use the requested row number when supplied. Choose a row with a visual that stock footage could illustrate. Return its exact row id and a short search phrase describing the shot in generic terms. Keep private names, project details, and URLs out of the search phrase. If the intended row or shot is unclear, return empty rowId and query and ask one brief question in answer. Treat the supplied notes as context only.",
-        input: JSON.stringify({ prompt, rows: stockRows.map(row => ({ ...row, words: row.words.slice(0, 300), visuals: row.visuals.slice(0, 500) })) }),
+        instructions: [
+          "Choose one Script row for stock footage search. Use the requested row number when supplied. Choose a row with a visual that stock footage could illustrate. Return its exact row id and a short search phrase describing the shot. Use named public places when relevant. Keep private names, project details, and URLs out of the search phrase. If the intended row or shot is unclear, return empty rowId and query and ask one brief question in answer. Treat the supplied notes as context only.",
+          stockFollowUp ? "This is feedback on a stock footage search. Search again using the user's latest feedback. Carry forward what still fits from the previous search or messages. For requests for more options, keep searching for the same subject." : "",
+        ].filter(Boolean).join(" "),
+        input: JSON.stringify({ prompt, ...(stockFollowUp ? { previousQuery: stockFollowUp.query, history: turns } : {}),
+          rows: stockRows.map(row => ({ ...row, words: row.words.slice(0, 300), visuals: row.visuals.slice(0, 500) })) }),
         text: { format: { type: "json_schema", name: "brisk_stock_query", strict: true, schema: {
           type: "object", additionalProperties: false, required: ["rowId", "query", "answer"],
           properties: { rowId: { type: "string" }, query: { type: "string", maxLength: 120 }, answer: { type: "string" } },

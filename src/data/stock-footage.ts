@@ -7,6 +7,7 @@ export type MagnificStockClip = MagnificClipReference & {
 export type ScriptStockResults = {
   rowId: string;
   rowNumber: number;
+  query?: string;
   clips: MagnificStockClip[];
 };
 
@@ -26,8 +27,16 @@ export function magnificUrl(value: unknown, media = false) {
 }
 
 export function asksForStockFootage(prompt: unknown): boolean {
-  return typeof prompt === "string" && /\bstock (?:footage|videos?|clips?)\b/i.test(prompt)
+  return typeof prompt === "string" && /\b(?:magnific|stock (?:footage|videos?|clips?))\b/i.test(prompt)
     && /\b(?:find|search|source|show|suggest|recommend|look for)\b/i.test(prompt);
+}
+
+export function isStockSearchFollowUp(prompt: string) {
+  if (/\b(?:rewrite|revise|rephrase|draft|script|narration|dialogue|voice[ -]?over|brief|storyboard|words? column|visuals? column|clean up)\b/i.test(prompt)) return false;
+  if (/^(?:thanks|thank you|great|perfect|okay|ok|got it)[.!\s]*$/i.test(prompt)) return false;
+  // Short shot descriptions and comparative feedback often omit "footage".
+  return /\b(?:find|search|show|look|try|something|more|less|another|instead|different|without|only|prefer|like|footage|clips?|shots?|wider|closer)\b/i.test(prompt)
+    || !/\?$|^(?:what|when|where|who|why|how|tell me)\b/i.test(prompt) && prompt.split(/\s+/).length <= 12;
 }
 
 export function readScriptStockResults(value: unknown): ScriptStockResults | undefined {
@@ -41,5 +50,6 @@ export function readScriptStockResults(value: unknown): ScriptStockResults | und
       thumbnail: magnificUrl(clip.thumbnail, true), preview: magnificUrl(clip.preview, true),
       duration: typeof clip.duration === "string" ? clip.duration : undefined }];
   });
-  if (clips.length) return { rowId: result.rowId, rowNumber: result.rowNumber, clips };
+  const query = typeof result.query === "string" && result.query.length <= 120 ? result.query : undefined;
+  return { rowId: result.rowId, rowNumber: result.rowNumber, query, clips };
 }

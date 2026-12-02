@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { expect, it, vi } from "vitest";
+import { asksForStockFootage, isStockSearchFollowUp, readScriptStockResults } from "@/data/stock-footage";
 import { createStockPreviewApi } from "./magnific-stock";
 
 const origin = "https://brisk-studio-preview-brisk1.vercel.app";
@@ -7,6 +8,19 @@ const workspaceId = "20000000-0000-4000-8000-000000000001";
 const projectId = "preview-project";
 const clipId = 70000;
 const preview = "https://video.cdnpk.net/footage/preview.mp4";
+
+it("recognises explicit Magnific requests and short search feedback while allowing Script edits", () => {
+  expect(asksForStockFootage("Search Magnific for Melbourne street footage")).toBe(true);
+  expect(asksForStockFootage("What is Magnific?")).toBe(false);
+  for (const text of ["Find something about Victoria", "More local", "Melbourne Parliament exterior", "Can we see a wider shot?"]) {
+    expect(isStockSearchFollowUp(text)).toBe(true);
+  }
+  for (const text of ["Rewrite the opening", "Simplify the Visuals column", "Make the narration more direct", "Thanks!"]) {
+    expect(isStockSearchFollowUp(text)).toBe(false);
+  }
+  expect(readScriptStockResults({ rowId: "intro", rowNumber: 1, query: "empty parliament", clips: [] }))
+    .toEqual({ rowId: "intro", rowNumber: 1, query: "empty parliament", clips: [] });
+});
 
 function fixture({ allowed = true, enabled = true } = {}) {
   const rpc = vi.fn(async () => allowed ? { data: { revision: 2 }, error: null } : { data: null, error: { code: "42501" } });

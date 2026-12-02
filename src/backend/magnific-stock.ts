@@ -50,7 +50,7 @@ export async function readMagnificStockClip(id: number, key: string, signal: Abo
   return detail?.id === id ? detail : null;
 }
 
-export async function searchMagnificStock(term: string, key: string, signal: AbortSignal, fetcher = fetch) {
+export async function searchMagnificStock(term: string, key: string, signal: AbortSignal, fetcher = fetch, previousClipIds: number[] = []) {
   const searchSignal = AbortSignal.any([signal, AbortSignal.timeout(7000)]);
   const params = new URLSearchParams({ term, order: "relevance", "filters[category]": "footage" });
   const data = await readMagnificVideo(`/v1/videos?${params}`, key, searchSignal, fetcher);
@@ -58,7 +58,9 @@ export async function searchMagnificStock(term: string, key: string, signal: Abo
   const candidates = new Map<number, unknown>();
   for (const value of data) {
     const candidate = record(value);
-    if (candidate && videoId(candidate.id) && candidate.is_ai_generated !== true) candidates.set(candidate.id, value);
+    if (candidate && videoId(candidate.id) && candidate.is_ai_generated !== true && !previousClipIds.includes(candidate.id)) {
+      candidates.set(candidate.id, value);
+    }
     if (candidates.size === 3) break;
   }
   const clips = await Promise.all([...candidates].map(async ([id, value]) => {

@@ -434,6 +434,35 @@ it("requires the Studio role and a configured key before requesting stock sugges
   expect(missing.fetcher).not.toHaveBeenCalled();
 });
 
+it("uses short footage feedback to search Magnific again for the same row and skips clips already shown", async () => {
+  const query = "Victoria Parliament House Melbourne exterior";
+  const h = harness(true, true, undefined, { rowId: "budget", query, answer: "" }, { getMagnificKey: () => "fixture-magnific" });
+  h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });
+  h.rpc.mockResolvedValueOnce({ data: stockAccess, error: null });
+  const openAi = h.fetcher.getMockImplementation()!;
+  h.fetcher.mockImplementation(async (destination, init) => {
+    const target = new URL(String(destination));
+    if (target.hostname !== "api.magnific.com") return openAi(destination, init);
+    expect(target.pathname).toBe("/v1/videos");
+    expect(target.searchParams.get("term")).toBe(query);
+    return Response.json({ data: [
+      { id: 70000 },
+      { id: 70001, name: "Parliament in Victoria", url: "https://www.magnific.com/free-video/parliament_70001",
+        previews: [{ url: "https://v4.cdnpk.net/stock/parliament.mp4" }] },
+    ] });
+  });
+  const prompt = "Find something about Victoria";
+  const previousQuery = "government building";
+  const result = await h.api(request({ ...stockTurn, prompt, stockFollowUp: { query: previousQuery, clipIds: [70000] } }), "stage");
+  expect(result.status).toBe(200);
+  const response = await result.json();
+  expect(response).toMatchObject({ draft: "", stockSearch: true, stock: { rowId: "budget", query } });
+  expect(response.stock.clips.map((clip: { id: number }) => clip.id)).toEqual([70001]);
+  const payload = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
+  expect(JSON.parse(payload.input)).toMatchObject({ prompt, previousQuery, rows: [{ id: "budget" }] });
+  expect(h.fetcher).toHaveBeenCalledTimes(3);
+});
+
 it("does not search for a row outside the requested stock search context", async () => {
   const h = harness(true, true, undefined, { rowId: "intro", query: "city at dawn" }, { getMagnificKey: () => "fixture-magnific" });
   h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });

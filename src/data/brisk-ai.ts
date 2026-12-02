@@ -93,6 +93,7 @@ export type BriskAiResponse = {
   videoProposal?: import("@/components/ai/studio-question").VideoProposal;
   storyboardFrames?: StoryboardSketch[];
   stock?: import("./stock-footage").ScriptStockResults;
+  stockSearch?: boolean;
   replaceVisuals?: boolean;
   scriptDescriptions?: Array<{ id: string; visuals: string }>;
   scriptRowIds?: string[];
