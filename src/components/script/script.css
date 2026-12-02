@@ -1067,14 +1067,18 @@
   outline: 0;
 }
 
-.script-cell-input.words {
+.script-text-field {
   position: relative;
-  z-index: 1;
-  font-weight: 400;
+  min-width: 0;
 }
 
-.script-cell-input.words.has-formatting,
-.script-cell-input.words.has-formatting:read-only {
+.script-text-field .script-cell-input {
+  position: relative;
+  z-index: 1;
+}
+
+.script-text-field .script-cell-input.has-formatting,
+.script-text-field .script-cell-input.has-formatting:read-only {
   color: transparent;
   caret-color: var(--brisk-gray-90);
 }
@@ -1083,11 +1087,11 @@ body:has(.script-shell.script-ai-entry-active) .brisk-ai-launcher:not(.is-minimi
   display: none;
 }
 
-.script-formatted-words-overlay {
+.script-formatted-text-overlay {
   position: absolute;
   top: 0;
-  right: var(--brisk-space-xl);
-  left: var(--brisk-space-xl);
+  right: 0;
+  left: 0;
   z-index: 0;
   min-height: 24px;
   color: var(--brisk-gray-90);
@@ -1099,19 +1103,34 @@ body:has(.script-shell.script-ai-entry-active) .brisk-ai-launcher:not(.is-minimi
   white-space: pre-wrap;
 }
 
-.script-formatted-words-overlay.is-read-only {
+.script-text-field.visuals .script-formatted-text-overlay {
+  color: var(--brisk-gray-60);
+}
+
+.script-formatted-text-overlay.is-read-only,
+.script-formatted-text-overlay:focus-within {
+  z-index: 2;
+}
+
+.script-formatted-text-overlay.is-read-only {
   color: var(--brisk-text-secondary);
 }
 
-.script-formatted-words-overlay strong {
+.script-text-link {
+  color: var(--brisk-brand-primary);
+  pointer-events: auto;
+  text-decoration: underline;
+}
+
+.script-formatted-text-overlay strong {
   font-weight: 700;
 }
 
 .script-selection-highlight-overlay {
   position: absolute;
   top: 0;
-  right: var(--brisk-space-xl);
-  left: var(--brisk-space-xl);
+  right: 0;
+  left: 0;
   z-index: 0;
   min-height: 24px;
   color: transparent;

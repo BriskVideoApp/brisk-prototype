@@ -1,5 +1,6 @@
 import type { BriskAiResponse, StoryboardSketch } from "./brisk-ai";
 import type { ScriptRow } from "./script";
+import { updateScriptRowText } from "./script-text-marks";
 import { magnificUrl, type MagnificClipReference } from "./stock-footage";
 
 export type ScriptVisual = { rowId?: string; rowNumber?: number; caption: string; sketch?: StoryboardSketch };
@@ -123,7 +124,7 @@ export function replaceScriptVisualDescriptions(rows: ScriptRow[], edits: Script
   }
   return rows.map(row => {
     const description = replacements.get(row.id);
-    return description === undefined || description === row.visuals ? row : { ...row, visuals: description };
+    return description === undefined ? row : updateScriptRowText(row, "visuals", description);
   });
 }
 

@@ -10,12 +10,14 @@ import { DsIcon } from "@/components/video-review/DsIcon";
 import { MagnificStockPreview } from "@/components/stock-footage/MagnificStockPreview";
 import { magnificUrl, type MagnificClipReference } from "@/data/stock-footage";
 import { scriptMediaHref } from "@/data/script-visuals";
+import { normaliseBoldTextMarks, scriptTextMarksKey } from "@/data/script-text-marks";
 import {
   type ScriptComment,
   type ScriptDensity,
   type ScriptMediaItem,
   type ScriptMediaType,
   type ScriptRow,
+  type ScriptTextField,
   type ScriptTextMark,
 } from "@/data/script";
 import {
@@ -25,6 +27,7 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
+  type ComponentPropsWithRef,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
@@ -37,7 +40,6 @@ import {
   emptyScriptPlaceholderRow,
   getRowLabel,
   getRowNumber,
-  normaliseBoldTextMarks,
   resizeTextAreaToContent,
   scriptSurfaceId,
 } from "@/components/script/script-editor-utils";
@@ -303,7 +305,7 @@ export function AvScriptEditor({
   onAddRowAfter: (rowId: string | null) => void;
   onAddRowBefore: (rowId: string) => void;
   onCancelRowDelete: () => void;
-  onCaptureSelectionAnchor: (row: ScriptRow, target: HTMLTextAreaElement) => void;
+  onCaptureSelectionAnchor: (row: ScriptRow, field: ScriptTextField, target: HTMLTextAreaElement) => void;
   onDeleteRow: (rowId: string, shouldSkipConfirm?: boolean) => void;
   onToggleVisuals: () => void;
   onDragEnd: () => void;
@@ -344,7 +346,6 @@ export function AvScriptEditor({
         };
         const hasAnchor = rowComments.length > 0 || row.media.length > 0;
         const shouldShowEmptyState = isEmptyScript && index === 0 && !hasTypedThisSession;
-        const selectionHighlightRanges = getSelectionHighlightRanges(row, rowComments);
 
         return (
           <div
@@ -375,31 +376,19 @@ export function AvScriptEditor({
               </span>
             </div>
             <div className="script-row-words">
-              {row.textMarks?.length ? (
-                <FormattedWordsOverlay isApproved={isApproved} marks={row.textMarks} words={row.words} />
-              ) : null}
-              {selectionHighlightRanges.length > 0 ? (
-                <SelectionHighlightOverlay ranges={selectionHighlightRanges} words={row.words} />
-              ) : null}
-              <textarea
-                className={`script-cell-input words label-s ${row.textMarks?.length ? "has-formatting" : ""}`}
+              <ScriptTextArea
+                row={row}
+                field="words"
+                comments={rowComments}
+                onCaptureSelectionAnchor={onCaptureSelectionAnchor}
+                aria-label={`Words for ${getRowLabel(row.id, editorRows)}`}
                 placeholder={shouldShowEmptyState ? "Write the opening line..." : ""}
                 readOnly={isApproved}
                 ref={(node) => registerTextArea(wordInputRefs.current, row.id, node)}
-                rows={1}
-                value={row.words}
-                onMouseDown={() => {
-                  if (isApproved) {
-                    onGuardApproved();
-                  }
-                }}
+                onMouseDown={() => { if (isApproved) onGuardApproved(); }}
                 onChange={(event) => onSetField(row.id, "words", event.target.value)}
-                onInput={(event) => resizeTextAreaToContent(event.currentTarget)}
                 onKeyDown={(event) => onWordsKeyDown(event, row)}
-                onKeyUp={(event) => onCaptureSelectionAnchor(row, event.currentTarget)}
-                onMouseUp={(event) => onCaptureSelectionAnchor(row, event.currentTarget)}
                 onPaste={(event) => onPasteWords(event, row)}
-                onSelect={(event) => onCaptureSelectionAnchor(row, event.currentTarget)}
               />
               {showChanges && row.change ? <RowChange change={row.change} /> : null}
             </div>
@@ -414,21 +403,16 @@ export function AvScriptEditor({
                       onChange={replacement => sketchEditor.change(row.id, index, frame, replacement)}
                       redraw={redrawSketch ? (basis, instruction, signal) => redrawSketch(row, basis, instruction, signal) : undefined} />
                   : <StoryboardPicture key={index} frame={frame} showCaption={false} />)}
-                description={<textarea
+                description={<ScriptTextArea
+                  row={row}
+                  field="visuals"
+                  comments={rowComments}
+                  onCaptureSelectionAnchor={onCaptureSelectionAnchor}
                   aria-label={`Visuals for ${getRowLabel(row.id, editorRows)}`}
-                  className="script-cell-input visuals label-s"
-                  placeholder=""
                   readOnly={isApproved}
                   ref={(node) => registerTextArea(visualInputRefs.current, row.id, node)}
-                  rows={1}
-                  value={row.visuals}
-                  onMouseDown={() => {
-                    if (isApproved) {
-                      onGuardApproved();
-                    }
-                  }}
+                  onMouseDown={() => { if (isApproved) onGuardApproved(); }}
                   onChange={(event) => onSetField(row.id, "visuals", event.target.value)}
-                  onInput={(event) => resizeTextAreaToContent(event.currentTarget)}
                 />}
                 addVisual={<AddVisualPlaceholder
                   isApproved={isApproved}
@@ -681,6 +665,44 @@ function MediaThumb({ mediaItem }: { mediaItem: ScriptMediaItem }) {
     : <span className={className} title={mediaItem.label}>{content}</span>;
 }
 
+function ScriptTextArea({ row, field, comments, onCaptureSelectionAnchor, ...inputProps }: {
+  row: ScriptRow;
+  field: ScriptTextField;
+  comments: ScriptComment[];
+  onCaptureSelectionAnchor: (row: ScriptRow, field: ScriptTextField, target: HTMLTextAreaElement) => void;
+} & ComponentPropsWithRef<"textarea">) {
+  const text = row[field];
+  const marks = row[scriptTextMarksKey(field)];
+  const highlights = getSelectionHighlightRanges(text, field, comments);
+
+  function openLink(event: ReactMouseEvent<HTMLTextAreaElement>) {
+    if (!event.metaKey && !event.ctrlKey) return;
+    const cell = event.currentTarget.parentElement;
+    const link = document.elementsFromPoint(event.clientX, event.clientY).find(
+      (element): element is HTMLAnchorElement => element instanceof HTMLAnchorElement && cell?.contains(element) === true,
+    );
+    if (!link) return;
+    event.preventDefault();
+    link.click();
+  }
+
+  return <div className={`script-text-field ${field}`}>
+    {marks?.length ? <FormattedTextOverlay readOnly={inputProps.readOnly} marks={marks} text={text} /> : null}
+    {highlights.length ? <SelectionHighlightOverlay ranges={highlights} words={text} /> : null}
+    <textarea
+      {...inputProps}
+      className={`script-cell-input ${field} label-s${marks?.length ? " has-formatting" : ""}`}
+      rows={1}
+      value={text}
+      onClick={openLink}
+      onInput={(event) => resizeTextAreaToContent(event.currentTarget)}
+      onKeyUp={(event) => onCaptureSelectionAnchor(row, field, event.currentTarget)}
+      onMouseUp={(event) => onCaptureSelectionAnchor(row, field, event.currentTarget)}
+      onSelect={(event) => onCaptureSelectionAnchor(row, field, event.currentTarget)}
+    />
+  </div>;
+}
+
 function SelectionHighlightOverlay({ ranges, words }: { ranges: TextRange[]; words: string }) {
   const parts: Array<{ highlighted: boolean; key: string; text: string }> = [];
   let cursor = 0;
@@ -709,39 +731,44 @@ function SelectionHighlightOverlay({ ranges, words }: { ranges: TextRange[]; wor
   );
 }
 
-function FormattedWordsOverlay({
-  isApproved,
-  marks,
-  words,
-}: {
-  isApproved: boolean;
+function FormattedTextOverlay({ readOnly, marks, text }: {
+  readOnly?: boolean;
   marks: ScriptTextMark[];
-  words: string;
+  text: string;
 }) {
-  const boldMarks = normaliseBoldTextMarks(marks, words.length);
-  const parts: Array<{ bold: boolean; key: string; text: string }> = [];
-  let cursor = 0;
+  const boldMarks = normaliseBoldTextMarks(marks, text.length);
+  const links = marks.filter(mark => mark.type === "link").sort((a, b) => a.start - b.start);
 
-  boldMarks.forEach((mark, index) => {
-    if (mark.start > cursor) {
-      parts.push({ bold: false, key: `copy-${index}`, text: words.slice(cursor, mark.start) });
+  function renderRange(start: number, end: number) {
+    let cursor = start;
+    const pieces: ReactNode[] = [];
+    for (const mark of boldMarks) {
+      const boldStart = Math.max(start, mark.start);
+      const boldEnd = Math.min(end, mark.end);
+      if (boldStart >= boldEnd) continue;
+      if (cursor < boldStart) pieces.push(text.slice(cursor, boldStart));
+      pieces.push(<strong key={boldStart}>{text.slice(boldStart, boldEnd)}</strong>);
+      cursor = boldEnd;
     }
-
-    parts.push({ bold: true, key: `bold-${index}`, text: words.slice(mark.start, mark.end) });
-    cursor = mark.end;
-  });
-
-  if (cursor < words.length) {
-    parts.push({ bold: false, key: "copy-tail", text: words.slice(cursor) });
+    if (cursor < end) pieces.push(text.slice(cursor, end));
+    return pieces;
   }
 
-  return (
-    <div className={`script-formatted-words-overlay label-s ${isApproved ? "is-read-only" : ""}`} aria-hidden="true">
-      {parts.map((part) => part.bold
-        ? <strong key={part.key}>{part.text}</strong>
-        : <span key={part.key}>{part.text}</span>)}
-    </div>
-  );
+  let cursor = 0;
+  const content: ReactNode[] = [];
+  for (const link of links) {
+    const href = scriptMediaHref(link.href);
+    if (!href || link.start < cursor || !getValidTextRange(text, link)) continue;
+    if (cursor < link.start) content.push(<span key={cursor} aria-hidden="true">{renderRange(cursor, link.start)}</span>);
+    content.push(<a key={link.start} className="script-text-link" href={href} target="_blank" rel="noreferrer"
+      draggable={false} title={href}>{renderRange(link.start, link.end)}</a>);
+    cursor = link.end;
+  }
+  if (cursor < text.length) content.push(<span key={cursor} aria-hidden="true">{renderRange(cursor, text.length)}</span>);
+
+  return <div className={`script-formatted-text-overlay label-s${readOnly ? " is-read-only" : ""}`}>
+    {content}
+  </div>;
 }
 
 function RowChange({ change }: { change: NonNullable<ScriptRow["change"]> }) {
@@ -754,22 +781,22 @@ function RowChange({ change }: { change: NonNullable<ScriptRow["change"]> }) {
   );
 }
 
-function getSelectionHighlightRanges(row: ScriptRow, comments: ScriptComment[]) {
+function getSelectionHighlightRanges(text: string, field: ScriptTextField, comments: ScriptComment[]) {
   const ranges: TextRange[] = [];
 
   comments.forEach((comment) => {
-    if (comment.anchor.kind !== "selection") {
+    if (comment.anchor.kind !== "selection" || (comment.anchor.field ?? "words") !== field) {
       return;
     }
 
-    const range = getValidTextRange(row.words, comment.anchor.range);
+    const range = getValidTextRange(text, comment.anchor.range);
 
     if (range) {
       ranges.push(range);
       return;
     }
 
-    const fallbackRange = findSnippetRange(row.words, comment.anchor.snippet);
+    const fallbackRange = findSnippetRange(text, comment.anchor.snippet);
 
     if (fallbackRange) {
       ranges.push(fallbackRange);

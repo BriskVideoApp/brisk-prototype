@@ -43,6 +43,7 @@ import type {
 } from "@/components/script-ai/ScriptAiPanel";
 import { attachMagnificClip, attachScriptLink, changeScriptSketch, insertScriptVisuals, readStoryboardSketch, replaceScriptVisualDescriptions } from "@/data/script-visuals";
 import type { StoryboardSketch } from "@/data/brisk-ai";
+import { linkScriptText, scriptTextMarksKey, toggleBoldTextMark, updateScriptRowText } from "@/data/script-text-marks";
 import { useBriskAi, type BriskAiResponseDraft } from "@/components/ai/BriskAiContext";
 import {
   FloatingCommentShell,
@@ -67,6 +68,7 @@ import { parseVoiceoverValue } from "@/data/brief";
 import type { RequestReviewRecipient } from "@/components/share/RequestReviewModal";
 import { TranscriptsPanel } from "@/components/script-transcripts/TranscriptsPanel";
 import { DsIcon, type DsIconName } from "@/components/video-review/DsIcon";
+import type { User } from "@/components/video-review/types";
 import { mediaAssets } from "@/data/media";
 import { type SharedScriptDocument,
   type ScriptVersionMeta, type VersionLatestAction, type VersionRoleLabel } from "@/data/shared-script";
@@ -85,7 +87,9 @@ import {
   type ScriptRow,
   type ScriptStatus,
   type ScriptSubtabId,
+  type ScriptTextField,
   type ScriptTextMark,
+  type ScriptTextRange,
   type ScriptVersion,
 } from "@/data/script";
 import { transcriptClips, type TranscriptClip, type TranscriptWordsRowPayload } from "@/data/transcripts";
@@ -97,7 +101,6 @@ import {
   emptyScriptPlaceholderRow,
   emptyScriptRowId,
   getRowLabel,
-  normaliseBoldTextMarks,
   resizeTextAreaToContent,
   scriptSurfaceId,
 } from "@/components/script/script-editor-utils";
@@ -110,8 +113,16 @@ type SelectionState = {
   selectedRowIds: Set<string>;
 };
 
+type ScriptTextSelection = {
+  rowId: string;
+  versionId: string;
+  field: ScriptTextField;
+  range: ScriptTextRange;
+  text: string;
+};
+
 type ScriptFloatingToolbarState = FloatingSelectionToolbarState & {
-  rowId: string | null;
+  selection?: ScriptTextSelection;
 };
 
 type DocHistoryEntry = {
@@ -273,6 +284,7 @@ export function ScriptPage({
   const [draggingRowId, setDraggingRowId] = useState<string | null>(null);
   const [dropRowId, setDropRowId] = useState<string | null>(null);
   const [openMediaMenuRowId, setOpenMediaMenuRowId] = useState<string | null>(null);
+  const [textLinkTarget, setTextLinkTarget] = useState<ScriptTextSelection | null>(null);
   const [linkTarget, setLinkTarget] = useState<{ rowId: string; versionId: string } | null>(null);
   const [isApprovedEditModalOpen, setIsApprovedEditModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState(initialToastMessage);
@@ -290,7 +302,6 @@ export function ScriptPage({
   );
   const [floatingToolbar, setFloatingToolbar] = useState<ScriptFloatingToolbarState>({
     visible: false,
-    rowId: null,
     x: 0,
     y: 0,
   });
@@ -373,6 +384,29 @@ export function ScriptPage({
       && (!comment.anchor.rowId || rows.some((row) => row.id === comment.anchor.rowId))),
     [comments, isCustomer, rows],
   );
+  const commentUsers = useMemo(() => {
+    const participantIds = new Set([currentUserId]);
+    for (const comment of visibleComments) {
+      for (const entry of [comment, ...comment.replies]) {
+        participantIds.add(entry.authorId);
+        entry.reactions?.forEach(reaction => reaction.selectedBy.forEach(id => participantIds.add(id)));
+      }
+    }
+    const workspaceUsers = new Map(prototypeState.users
+      .filter(user => user.workspaceId === studioId)
+      .map(user => [user.id, user]));
+    const users = new Map(scriptUsers.map(user => [user.id, user]));
+    for (const id of participantIds) {
+      if (users.has(id)) continue;
+      const account = workspaceUsers.get(id);
+      const currentViewer = viewer?.chatUserId === id ? viewer : null;
+      const name = currentViewer?.name || account?.name || "Unknown user";
+      const team: User["team"] = currentViewer?.role === "Customer" || account?.role === "Client" ? "customer" : "studio";
+      const initials = name.trim().split(/\s+/u).slice(0, 2).map(word => word.charAt(0).toUpperCase()).join("");
+      users.set(id, { id, name, initials, team, avatarTone: "sand" });
+    }
+    return [...users.values()];
+  }, [currentUserId, prototypeState.users, studioId, viewer, visibleComments]);
   const commentsByRow = useMemo(() => groupCommentsByRow(visibleComments), [visibleComments]);
   const projectTranscriptClips = useMemo(
     () => transcriptClips.filter((clip) => clip.projectId === project.id),
@@ -664,7 +698,7 @@ export function ScriptPage({
         return;
       }
 
-      if (target.closest(".script-floating-toolbar, .script-cell-input.words")
+      if (target.closest(".script-floating-toolbar, .script-cell-input")
         || target.closest("[data-brisk-popover]")?.querySelector("[data-script-selection-rewrite]")) {
         return;
       }
@@ -836,11 +870,7 @@ export function ScriptPage({
       return currentRows.map((row) =>
         row.id === rowId
           ? {
-              ...row,
-              [field]: value,
-              textMarks: field === "words"
-                ? rebaseTextMarks(row.words, value, row.textMarks)
-                : row.textMarks,
+              ...updateScriptRowText(row, field, value),
               change: {
                 deleted: row.change?.deleted,
                 added: field === "words" ? "Edited just now" : row.change?.added,
@@ -1114,32 +1144,38 @@ export function ScriptPage({
     });
   };
 
-  const captureSelectionAnchor = (row: ScriptRow, target: HTMLTextAreaElement) => {
-    const selection = getTrimmedSelection(target);
+  const inputFor = (rowId: string, field: ScriptTextField) =>
+    (field === "words" ? wordInputRefs : visualInputRefs).current.get(rowId);
 
+  const selectionAnchor = (rowId: string, field: ScriptTextField, selection: NonNullable<ReturnType<typeof getTrimmedSelection>>): ScriptCommentAnchor => ({
+    kind: "selection",
+    label: field === "visuals" ? `${getRowLabel(rowId, rows)} · Visuals` : getRowLabel(rowId, rows),
+    rowId,
+    field,
+    snippet: selection.text.length > 44 ? `${selection.text.slice(0, 44)}...` : selection.text,
+    range: { start: selection.start, end: selection.end },
+  });
+
+  const captureSelectionAnchor = (row: ScriptRow, field: ScriptTextField, target: HTMLTextAreaElement) => {
+    const selection = getTrimmedSelection(target);
     if (!selection) {
-      setFloatingToolbar((currentToolbar) => ({ ...currentToolbar, visible: false }));
-      setActiveCommentAnchor((currentAnchor) =>
-        currentAnchor.kind === "selection" && currentAnchor.rowId === row.id
-          ? {
-              kind: "row",
-              label: getRowLabel(row.id, rows),
-              rowId: row.id,
-            }
-          : currentAnchor,
-      );
+      setFloatingToolbar(current => current.visible ? { ...current, visible: false } : current);
+      setActiveCommentAnchor(current => current.kind === "selection" && current.rowId === row.id
+        && (current.field ?? "words") === field
+        ? { kind: "row", label: getRowLabel(row.id, rows), rowId: row.id } : current);
       return;
     }
 
-    const position = getFloatingToolbarPosition(target);
-    setFloatingToolbar({ visible: true, rowId: row.id, ...position });
-    setActiveCommentAnchor({
-      kind: "selection",
-      label: getRowLabel(row.id, rows),
-      rowId: row.id,
-      snippet: selection.text.length > 44 ? `${selection.text.slice(0, 44)}...` : selection.text,
-      range: { start: selection.start, end: selection.end },
+    const anchor = selectionAnchor(row.id, field, selection);
+    setFloatingToolbar({
+      visible: true,
+      selection: {
+        rowId: row.id, field, versionId: previewVersionId ?? selectedVersionId, text: row[field],
+        range: { start: selection.start, end: selection.end },
+      },
+      ...getFloatingToolbarPosition(target),
     });
+    setActiveCommentAnchor(anchor);
   };
 
   const addMediaItem = (rowId: string, type: ScriptMediaType) => {
@@ -1597,72 +1633,39 @@ export function ScriptPage({
     unapproveScript(true);
   };
 
-  const applyTextMark = (mark: "bold" | "link") => {
-    const activeRowId = floatingToolbar.rowId ?? selectionState.lastRowId;
-
-    if (!activeRowId) {
-      return;
-    }
-
-    const input = wordInputRefs.current.get(activeRowId);
-
-    if (!input) {
-      return;
-    }
-
-    const selectionRange = activeCommentAnchor.kind === "selection"
-      && activeCommentAnchor.rowId === activeRowId
-      && activeCommentAnchor.range
-      ? activeCommentAnchor.range
-      : { start: input.selectionStart, end: input.selectionEnd };
-    const { start, end } = selectionRange;
-    const value = input.value;
-
-    if (start === end) {
-      return;
-    }
-
-    if (mark === "bold") {
-      updateRows((currentRows) => currentRows.map((row) => (
-        row.id === activeRowId
-          ? { ...row, textMarks: toggleBoldTextMark(row.textMarks, start, end) }
-          : row
-      )));
-      setFloatingToolbar((currentToolbar) => ({ ...currentToolbar, visible: false }));
-      setActiveCommentAnchor({
-        kind: "row",
-        label: getRowLabel(activeRowId, rows),
-        rowId: activeRowId,
-      });
-      window.setTimeout(() => {
-        input.focus();
-        input.setSelectionRange(end, end);
-      }, 0);
-      return;
-    }
-
-    const selectedText = value.slice(start, end);
-    const replacement = getMarkedText(mark, selectedText);
-    const nextValue = `${value.slice(0, start)}${replacement}${value.slice(end)}`;
-
-    setRowField(activeRowId, "words", nextValue);
-
-    window.setTimeout(() => input.focus(), 0);
+  const rowForSelection = (selection: ScriptTextSelection) => {
+    if (selection.versionId !== (previewVersionId ?? selectedVersionId)) return undefined;
+    return visibleRows.find(row => row.id === selection.rowId && row[selection.field] === selection.text);
   };
 
-  const openSelectionComment = () => {
-    if (activeCommentAnchor.kind !== "selection" || !activeCommentAnchor.rowId) {
-      return;
-    }
+  const finishTextSelection = ({ rowId, field }: ScriptTextSelection, caret: number) => {
+    setFloatingToolbar(current => ({ ...current, visible: false }));
+    setActiveCommentAnchor({ kind: "row", rowId, label: getRowLabel(rowId, rows) });
+    requestAnimationFrame(() => {
+      const input = inputFor(rowId, field);
+      input?.focus();
+      input?.setSelectionRange(caret, caret);
+    });
+  };
 
-    const rowId = activeCommentAnchor.rowId;
-    const input = wordInputRefs.current.get(rowId);
+  const applyTextMark = (selection: ScriptTextSelection, getMarks: (marks?: ScriptTextMark[]) => ScriptTextMark[]) => {
+    const row = rowForSelection(selection);
+    if (!row || !canEditCurrentScript || !guardEditable()) return false;
+    const key = scriptTextMarksKey(selection.field);
+    pushRows(rows.map(candidate => candidate === row ? { ...row, [key]: getMarks(row[key]) } : candidate));
+    setHasEditedThisSession(true);
+    finishTextSelection(selection, selection.range.end);
+    return true;
+  };
 
-    if (!input) {
-      return;
-    }
-
-    setOpenCommentRowId(rowId);
+  const openSelectionComment = (selection: ScriptTextSelection) => {
+    const input = inputFor(selection.rowId, selection.field);
+    if (!input || !rowForSelection(selection)) return;
+    const { start, end } = selection.range;
+    setActiveCommentAnchor(selectionAnchor(selection.rowId, selection.field, {
+      start, end, text: selection.text.slice(start, end),
+    }));
+    setOpenCommentRowId(selection.rowId);
     setIsCommentComposerOpen(true);
     setFloatingCommentPosition(getFloatingCommentPosition(input.getBoundingClientRect()));
     setIsCommentsOverviewOpen(false);
@@ -1695,21 +1698,10 @@ export function ScriptPage({
       return;
     }
 
-    updateRows((currentRows) =>
-      currentRows.map((row) => {
-        if (row.id !== activeCommentAnchor.rowId) {
-          return row;
-        }
-
-        const nextWords = `${row.words.slice(0, activeCommentAnchor.range!.start)}${text}${row.words.slice(activeCommentAnchor.range!.end)}`;
-
-        return {
-          ...row,
-          words: nextWords,
-          textMarks: rebaseTextMarks(row.words, nextWords, row.textMarks),
-        };
-      }),
-    );
+    const { rowId, range, field = "words" } = activeCommentAnchor;
+    updateRows(currentRows => currentRows.map(row => row.id === rowId
+      ? updateScriptRowText(row, field, row[field].slice(0, range.start) + text + row[field].slice(range.end))
+      : row));
     setFloatingToolbar((currentToolbar) => ({ ...currentToolbar, visible: false }));
     setToastMessage("Selection replaced by Brisk.");
   };
@@ -1747,7 +1739,7 @@ export function ScriptPage({
     }
 
     updateRows((currentRows) =>
-      currentRows.map((row) => (row.id === activeRowId ? { ...row, visuals } : row)),
+      currentRows.map(row => row.id === activeRowId ? updateScriptRowText(row, "visuals", visuals) : row),
     );
     setVisualsOverride(true);
     setToastMessage("Visual direction inserted.");
@@ -1790,6 +1782,7 @@ export function ScriptPage({
             ? {
                 ...existingRow,
                 words: "",
+                textMarks: undefined,
                 durationSeconds: 0,
                 source: undefined,
               }
@@ -1859,23 +1852,14 @@ export function ScriptPage({
       return;
     }
 
-    const row = rows.find((candidate) => candidate.id === anchor.anchorRef);
-    const target = wordInputRefs.current.get(anchor.anchorRef);
-    const selection = target ? getTrimmedSelection(target) : null;
-    const liveSelectionAnchor =
-      row && selection
-        ? ({
-            kind: "selection",
-            label: getRowLabel(row.id, rows),
-            rowId: row.id,
-            snippet: selection.text.length > 44 ? `${selection.text.slice(0, 44)}...` : selection.text,
-            range: { start: selection.start, end: selection.end },
-          } satisfies ScriptCommentAnchor)
-        : null;
     const selectedTextAnchor =
       activeCommentAnchor.kind === "selection" && activeCommentAnchor.rowId === anchor.anchorRef
         ? activeCommentAnchor
         : null;
+    const field = selectedTextAnchor?.field ?? "words";
+    const target = inputFor(anchor.anchorRef, field);
+    const selection = target && getTrimmedSelection(target);
+    const liveSelectionAnchor = selection ? selectionAnchor(anchor.anchorRef, field, selection) : null;
     const nextAnchor =
       liveSelectionAnchor ??
       selectedTextAnchor ??
@@ -1904,7 +1888,7 @@ export function ScriptPage({
     if (nextScope.length > previousScope.length) {
       const actor: VersionRoleLabel = role === "customer" ? "Customer" : "Studio";
       const commentCount = nextScope.filter((comment) => {
-        const author = scriptUsers.find((user) => user.id === comment.authorId);
+        const author = commentUsers.find((user) => user.id === comment.authorId);
         return actor === "Customer" ? author?.team === "customer" : author?.team === "studio";
       }).length;
 
@@ -2282,14 +2266,18 @@ export function ScriptPage({
   const showStart = isNewScript && scriptReady;
   const showDocument = scriptReady && activeSubtabId === "script" && !isNewScript;
   const canDraft = studioPreviewAccess === "ready" || project.id === "loom-launch-film";
-  const rewriteRange = activeCommentAnchor.kind === "selection" && activeCommentAnchor.rowId === floatingToolbar.rowId
-    ? activeCommentAnchor.range : undefined;
-  const rewriteRow = rewriteRange && visibleRows.find(row => row.id === floatingToolbar.rowId);
-  const rewriteTarget = rewriteRow && rewriteRange && {
-    before: rewriteRow.words.slice(0, rewriteRange.start),
-    passage: rewriteRow.words.slice(rewriteRange.start, rewriteRange.end),
-    after: rewriteRow.words.slice(rewriteRange.end),
+  const capturedSelection = floatingToolbar.selection;
+  const toolbarSelection = capturedSelection && rowForSelection(capturedSelection) ? capturedSelection : null;
+  const rewriteTarget = toolbarSelection && {
+    before: toolbarSelection.text.slice(0, toolbarSelection.range.start),
+    passage: toolbarSelection.text.slice(toolbarSelection.range.start, toolbarSelection.range.end),
+    after: toolbarSelection.text.slice(toolbarSelection.range.end),
   };
+  const textLinkRow = textLinkTarget && rowForSelection(textLinkTarget);
+  const existingTextHref = textLinkRow && textLinkTarget
+    ? textLinkRow[scriptTextMarksKey(textLinkTarget.field)]?.filter(mark => mark.type === "link")
+      .find(mark => mark.start <= textLinkTarget.range.start && mark.end >= textLinkTarget.range.end)?.href
+    : undefined;
   const canEditCurrentScript = !isPreviewingVersion && !isScriptApproved
     && canActOnProject(viewer, project, prototypeState, "edit", "script");
   const canRewrite = studioPreviewAccess === "ready" && canEditCurrentScript;
@@ -2581,7 +2569,7 @@ export function ScriptPage({
               composerPlacement="top"
               currentUserId={currentUserId}
               showComposer={false}
-              users={scriptUsers}
+              users={commentUsers}
               canPostInternal={!isCustomer}
               canSeeInternal={!isCustomer}
               filterMode={isCustomer ? "customer" : "studio"}
@@ -2607,7 +2595,7 @@ export function ScriptPage({
             comments={visibleOpenComments}
             currentUserId={currentUserId}
             position={floatingCommentPosition}
-            users={scriptUsers}
+            users={commentUsers}
             onCommentsChange={(nextScopedComments) => mergeScopedComments(visibleOpenComments, nextScopedComments)}
             onDismiss={() => {
               setOpenCommentRowId(null);
@@ -2635,20 +2623,25 @@ export function ScriptPage({
         </div>
       </footer> : null}
 
-      {showDocument ? <FloatingSelectionToolbar
+      {showDocument && toolbarSelection ? <FloatingSelectionToolbar
         state={floatingToolbar}
         actions={[
           {
             id: "bold",
             label: "Bold",
             symbol: "B",
-            onSelect: () => applyTextMark("bold"),
+            disabled: !canEditCurrentScript,
+            onSelect: () => applyTextMark(toolbarSelection, marks => toggleBoldTextMark(marks, toolbarSelection.range)),
           },
           {
             id: "link",
             label: "Link",
             icon: "link",
-            onSelect: () => applyTextMark("link"),
+            disabled: !canEditCurrentScript,
+            onSelect: () => {
+              setTextLinkTarget(toolbarSelection);
+              setFloatingToolbar(current => ({ ...current, visible: false }));
+            },
           },
           {
             id: "ai",
@@ -2656,9 +2649,9 @@ export function ScriptPage({
             icon: "sparkle",
             showLabel: true,
             disabled: !canRewrite || !rewriteTarget?.passage.trim(),
-            render: trigger => canRewrite && rewriteRow && rewriteRange && rewriteTarget?.passage.trim() ? (
+            render: trigger => canRewrite && rewriteTarget?.passage.trim() ? (
               <ScriptSelectionRewrite
-                key={JSON.stringify([selectedVersion.id, rewriteRow.id, rewriteRange, rewriteRow.words])}
+                key={JSON.stringify(toolbarSelection)}
                 trigger={trigger}
                 target={rewriteTarget}
                 rewrite={async (target, instruction, signal) => {
@@ -2671,16 +2664,9 @@ export function ScriptPage({
                   return result.replacement;
                 }}
                 onApply={replacement => {
-                  if (!guardEditable()) return;
-                  setRowField(rewriteRow.id, "words", rewriteTarget.before + replacement + rewriteTarget.after);
-                  setFloatingToolbar(current => ({ ...current, visible: false }));
-                  setActiveCommentAnchor({ kind: "row", rowId: rewriteRow.id, label: getRowLabel(rewriteRow.id, rows) });
-                  requestAnimationFrame(() => {
-                    const input = wordInputRefs.current.get(rewriteRow.id);
-                    const end = rewriteRange.start + replacement.length;
-                    input?.focus();
-                    input?.setSelectionRange(end, end);
-                  });
+                  if (!rowForSelection(toolbarSelection) || !canEditCurrentScript || !guardEditable()) return;
+                  setRowField(toolbarSelection.rowId, toolbarSelection.field, rewriteTarget.before + replacement + rewriteTarget.after);
+                  finishTextSelection(toolbarSelection, toolbarSelection.range.start + replacement.length);
                 }}
               />
             ) : trigger(),
@@ -2690,10 +2676,21 @@ export function ScriptPage({
             label: "Comment",
             icon: "chat-circle",
             showLabel: true,
-            onSelect: openSelectionComment,
+            onSelect: () => openSelectionComment(toolbarSelection),
           },
         ]}
       /> : null}
+
+      {textLinkTarget && textLinkRow && canEditCurrentScript && <ScriptLinkDialog
+        key={JSON.stringify([studioId, actorId, textLinkTarget])}
+        initialHref={existingTextHref}
+        onClose={() => setTextLinkTarget(null)}
+        onAdd={href => {
+          const applied = applyTextMark(textLinkTarget, marks => linkScriptText(marks, textLinkTarget.range, href));
+          if (applied) setToastMessage("Link saved. Open it with Ctrl-click or ⌘-click while editing.");
+          return applied;
+        }}
+      />}
 
       {linkTarget && linkTarget.versionId === selectedVersionId && canEditCurrentScript && <ScriptLinkDialog
         key={JSON.stringify([studioId, actorId, linkTarget.versionId, linkTarget.rowId])}
@@ -3128,6 +3125,7 @@ function cloneRow(row: ScriptRow): ScriptRow {
     ...row,
     media: row.media.map((mediaItem) => ({ ...mediaItem })),
     textMarks: row.textMarks?.map((mark) => ({ ...mark })),
+    visualTextMarks: row.visualTextMarks?.map(mark => ({ ...mark })),
     change: row.change ? { ...row.change } : undefined,
     deletedMeta: row.deletedMeta ? { ...row.deletedMeta } : undefined,
     source: row.source
@@ -3307,87 +3305,6 @@ function registerRowRef(refs: Map<string, HTMLDivElement>, rowId: string, node: 
   } else {
     refs.delete(rowId);
   }
-}
-
-function getMarkedText(mark: "link", selectedText: string) {
-  return `[${selectedText}](https://example.com)`;
-}
-
-function toggleBoldTextMark(marks: ScriptTextMark[] | undefined, start: number, end: number) {
-  const normalisedMarks = normaliseBoldTextMarks(marks, Number.POSITIVE_INFINITY);
-  const selectionIsBold = normalisedMarks.some((mark) => mark.start <= start && mark.end >= end);
-
-  if (!selectionIsBold) {
-    return normaliseBoldTextMarks([...normalisedMarks, { type: "bold", start, end }], Number.POSITIVE_INFINITY);
-  }
-
-  return normalisedMarks.flatMap((mark): ScriptTextMark[] => {
-    if (mark.end <= start || mark.start >= end) {
-      return [mark];
-    }
-
-    const remainingMarks: ScriptTextMark[] = [];
-
-    if (mark.start < start) {
-      remainingMarks.push({ ...mark, end: start });
-    }
-
-    if (mark.end > end) {
-      remainingMarks.push({ ...mark, start: end });
-    }
-
-    return remainingMarks;
-  });
-}
-
-function rebaseTextMarks(
-  previousText: string,
-  nextText: string,
-  marks: ScriptTextMark[] | undefined,
-) {
-  if (!marks?.length || previousText === nextText) {
-    return marks;
-  }
-
-  let editStart = 0;
-  const sharedPrefixLength = Math.min(previousText.length, nextText.length);
-
-  while (editStart < sharedPrefixLength && previousText[editStart] === nextText[editStart]) {
-    editStart += 1;
-  }
-
-  let previousEditEnd = previousText.length;
-  let nextEditEnd = nextText.length;
-
-  while (
-    previousEditEnd > editStart
-    && nextEditEnd > editStart
-    && previousText[previousEditEnd - 1] === nextText[nextEditEnd - 1]
-  ) {
-    previousEditEnd -= 1;
-    nextEditEnd -= 1;
-  }
-
-  const characterDelta = (nextEditEnd - editStart) - (previousEditEnd - editStart);
-  const rebasedMarks = marks.flatMap((mark): ScriptTextMark[] => {
-    if (mark.end <= editStart) {
-      return [mark];
-    }
-
-    if (mark.start >= previousEditEnd) {
-      return [{ ...mark, start: mark.start + characterDelta, end: mark.end + characterDelta }];
-    }
-
-    const nextMark = {
-      ...mark,
-      start: Math.min(mark.start, editStart),
-      end: Math.max(editStart, mark.end + characterDelta),
-    };
-
-    return nextMark.end > nextMark.start ? [nextMark] : [];
-  });
-
-  return normaliseBoldTextMarks(rebasedMarks, nextText.length);
 }
 
 function getFloatingToolbarPosition(target: HTMLTextAreaElement) {

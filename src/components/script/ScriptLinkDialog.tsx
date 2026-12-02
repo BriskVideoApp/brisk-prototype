@@ -7,13 +7,14 @@ import { Input } from "../../../Brisk DS/src/app/components/Input";
 import { magnificClipId, type MagnificClipReference } from "@/data/stock-footage";
 import { scriptMediaHref } from "@/data/script-visuals";
 
-export function ScriptLinkDialog({ onClose, onAdd, resolveClip }: {
+export function ScriptLinkDialog({ initialHref, onClose, onAdd, resolveClip }: {
+  initialHref?: string;
   onClose: () => void;
   onAdd: (href: string, clip?: MagnificClipReference) => boolean;
   resolveClip?: (href: string, signal: AbortSignal) => Promise<MagnificClipReference | null>;
 }) {
   const formId = useId();
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(initialHref ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
@@ -63,10 +64,10 @@ export function ScriptLinkDialog({ onClose, onAdd, resolveClip }: {
     }
   }
 
-  return <EditingDialog title="Add link" onCancel={close} size="compact" actions={<>
+  return <EditingDialog title={initialHref ? "Edit link" : "Add link"} onCancel={close} size="compact" actions={<>
     <Button size="S" variant="secondary" onClick={close}>Cancel</Button>
     <Button size="S" type="submit" form={formId} disabled={!input.trim() || busy}>
-      {busy ? "Adding link…" : "Add link"}
+      {busy ? "Adding link…" : initialHref ? "Save link" : "Add link"}
     </Button>
   </>}>
     <form id={formId} noValidate onSubmit={event => { event.preventDefault(); void submit(); }}>

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { scriptVersions } from "./script";
+import { scriptVersions, type ScriptRow } from "./script";
+import { linkScriptText, toggleBoldTextMark, updateScriptRowText } from "./script-text-marks";
 import { attachMagnificClip, attachScriptLink, changeScriptSketch, insertScriptVisuals, replaceScriptVisualDescriptions, scriptVisualEdits, scriptVisuals, scriptWordsVersion } from "./script-visuals";
 
 const rows = scriptVersions[0].rows;
@@ -24,6 +25,28 @@ it("preserves long web addresses and accepts copied domains without a scheme", (
   expect(linked?.[1].media.at(-1)?.sourceUrl).toBe(href);
   expect(attachScriptLink(rows, row.id, "https://user:password@example.test")).toBeNull();
   expect(attachScriptLink(rows, row.id, "/projects/example.test")).toBeNull();
+});
+
+it("keeps Visuals formatting separate from Words and moves it with a text edit", () => {
+  const selection = { start: 2, end: 6 };
+  const href = "https://example.test/room";
+  const linked = linkScriptText(undefined, selection, href);
+  const row: ScriptRow = {
+    ...rows[0], words: "Read the words", visuals: "A room at dawn",
+    textMarks: [{ type: "bold", start: 0, end: 4 }],
+    visualTextMarks: toggleBoldTextMark(linked, selection),
+  };
+  const edited = replaceScriptVisualDescriptions([row], [
+    { rowId: row.id, before: row.visuals, description: "Cut to A room at dawn" },
+  ]);
+  expect(edited?.[0].words).toBe(row.words);
+  expect(edited?.[0].textMarks).toEqual(row.textMarks);
+  expect(edited?.[0].visualTextMarks).toEqual([
+    { type: "link", href, start: 9, end: 13 },
+    { type: "bold", start: 9, end: 13 },
+  ]);
+  expect(toggleBoldTextMark(row.visualTextMarks, selection)).toEqual(linked);
+  expect(updateScriptRowText(row, "visuals", "").visualTextMarks).toEqual([]);
 });
 
 it("replaces or removes one pictured sketch while preserving row text, media and other sketches", () => {

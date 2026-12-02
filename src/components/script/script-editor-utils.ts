@@ -1,4 +1,4 @@
-import { type ScriptRow, type ScriptTextMark } from "@/data/script";
+import type { ScriptRow } from "@/data/script";
 
 export const scriptSurfaceId = "mock-project-script";
 
@@ -36,26 +36,4 @@ export function resizeTextAreaToContent(node: HTMLTextAreaElement | null) {
 
   node.style.height = "auto";
   node.style.height = `${node.scrollHeight}px`;
-}
-
-export function normaliseBoldTextMarks(marks: ScriptTextMark[] | undefined, textLength: number) {
-  const sortedMarks = (marks ?? [])
-    .map((mark) => ({
-      ...mark,
-      start: Math.max(0, Math.min(mark.start, textLength)),
-      end: Math.max(0, Math.min(mark.end, textLength)),
-    }))
-    .filter((mark) => mark.end > mark.start)
-    .sort((first, second) => first.start - second.start);
-
-  return sortedMarks.reduce<ScriptTextMark[]>((mergedMarks, mark) => {
-    const previousMark = mergedMarks[mergedMarks.length - 1];
-
-    if (previousMark && mark.start <= previousMark.end) {
-      previousMark.end = Math.max(previousMark.end, mark.end);
-      return mergedMarks;
-    }
-
-    return [...mergedMarks, { ...mark }];
-  }, []);
 }

@@ -14,11 +14,9 @@ export type ScriptGenre = "Documentary" | "Explainer" | "Character animation" | 
 export type ScriptMediaType = "upload" | "library" | "stock" | "link";
 export type ScriptElementType = "scene" | "action" | "character" | "dialogue" | "parenthetical" | "transition";
 
-export type ScriptTextMark = {
-  type: "bold";
-  start: number;
-  end: number;
-};
+export type ScriptTextField = "words" | "visuals";
+export type ScriptTextRange = { start: number; end: number };
+export type ScriptTextMark = ScriptTextRange & ({ type: "bold" } | { type: "link"; href: string });
 
 export type ScriptMediaItem = {
   id: string;
@@ -40,6 +38,7 @@ export type ScriptRow = {
   elementType: ScriptElementType;
   media: ScriptMediaItem[];
   textMarks?: ScriptTextMark[];
+  visualTextMarks?: ScriptTextMark[];
   change?: {
     deleted?: string;
     added?: string;
@@ -87,10 +86,8 @@ export type ScriptCommentAnchor = {
   label: string;
   rowId?: string;
   snippet?: string;
-  range?: {
-    start: number;
-    end: number;
-  };
+  field?: ScriptTextField;
+  range?: ScriptTextRange;
   clipId?: string;
   paragraphId?: string;
 };
