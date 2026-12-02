@@ -53,7 +53,6 @@ export type BriskAiOpenRequest = {
   prompt?: string;
   submit?: boolean;
   scriptDraftProjectId?: string;
-  scriptStock?: { projectId: string; rowId: string };
 };
 
 export type BriskAiResponseDraft = {
@@ -71,7 +70,6 @@ type OpenAssistantOptions = {
   prompt?: string;
   submit?: boolean;
   scriptDraftProjectId?: string;
-  scriptStock?: { projectId: string; rowId: string };
 };
 
 type StageExcerpt = {
@@ -235,7 +233,6 @@ export function BriskAiProvider({ children }: { children: ReactNode }) {
       prompt: options.prompt,
       submit: options.submit,
       scriptDraftProjectId: options.scriptDraftProjectId,
-      scriptStock: options.scriptStock,
     });
     setView("panel");
   }, []);

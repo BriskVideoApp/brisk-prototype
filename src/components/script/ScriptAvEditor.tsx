@@ -45,6 +45,10 @@ type TextRange = {
 type StockPreview = Pick<MagnificClipReference, "preview" | "thumbnail">;
 type StockPreviewLookup = (clipId: number) => Promise<StockPreview | null>;
 
+const scriptRowMediaPickerOptions = scriptMediaPickerOptions.map(option => option.value === "stock"
+  ? { ...option, href: "https://www.magnific.com/videos", target: "_blank", rel: "noreferrer" }
+  : option);
+
 function ScriptColumnHeaders({
   areVisualsVisible,
   visualsActionLabel,
@@ -592,7 +596,7 @@ function AddVisualPlaceholder({
     <ScriptMediaPicker
       isOpen={isOpen}
       stockRowId={row.id}
-      options={scriptMediaPickerOptions}
+      options={scriptRowMediaPickerOptions}
       triggerLabel={`Add visual to ${getRowLabel(row.id, rows)}`}
       quietIconTrigger
       triggerTooltip="Add image or footage"

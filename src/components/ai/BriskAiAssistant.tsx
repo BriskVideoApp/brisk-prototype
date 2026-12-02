@@ -198,7 +198,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const threadRef = useRef<HTMLDivElement>(null);
   const sourceAnchorRef = useRef<HTMLDivElement>(null);
   const historyAnchorRef = useRef<HTMLDivElement>(null);
-  const [pendingScriptRequest, setPendingScriptRequest] = useState<{ projectId: string; prompt: string; firstDraft: boolean; stockRowId?: string } | null>(null);
+  const [pendingScriptRequest, setPendingScriptRequest] = useState<{ projectId: string; prompt: string } | null>(null);
   const handledRequestIdRef = useRef<number | null>(null);
   const stageRequest = useRef<AbortController | null>(null);
   const responseTimerRef = useRef<number | null>(null);
@@ -298,7 +298,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     && !briefMessages.some(message => message.attachments?.some(attachment => attachment.id === source.id)));
   const canSendBriefSources = isConnectedBrief && canEditBrief && pendingBriefSources.length > 0;
   const [studioHandoff,setStudioHandoff]=useState<{key:string;prompt:string}|null>(null);
-  const submitPrompt = useCallback((requestedPrompt?: string, draft = false, connectedMail?:GmailSession, firstScriptDraft = false, stockRowId?: string) => {
+  const submitPrompt = useCallback((requestedPrompt?: string, draft = false, connectedMail?:GmailSession, firstScriptDraft = false) => {
     const prompt = (requestedPrompt ?? inputValue).trim();
     if (conversationContext.projectId && !contextProject) return;
     if ((!prompt && !draft && !canSendBriefSources) || isProcessing || isBriefReplyPending) return;
@@ -426,10 +426,10 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
       stageRequest.current = controller;
       const explicitStockSearch = stage === "script" && !firstScriptDraft && asksForStockFootage(prompt);
       const previousStock = stockThread?.stock;
-      const refineStock = Boolean(stockThread && !firstScriptDraft && stockRowId === undefined
+      const refineStock = Boolean(stockThread && !firstScriptDraft
         && (explicitStockSearch || isStockSearchFollowUp(prompt)));
       const changesRow = /\b(?:row|line)\s*#?\s*\d+\b/i.test(prompt);
-      const targetStockRow = stockRowId ?? (refineStock && !changesRow ? previousStock?.rowId : undefined);
+      const targetStockRow = refineStock && !changesRow ? previousStock?.rowId : undefined;
       const stockFollowUp = refineStock ? changesRow ? {} : {
         query: previousStock?.query,
         clipIds: previousStock?.clips.map(clip => clip.id),
@@ -555,7 +555,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   useEffect(() => {
     if (!openRequest || handledRequestIdRef.current === openRequest.id) return;
     handledRequestIdRef.current = openRequest.id;
-    const scriptProjectId = openRequest.scriptDraftProjectId ?? openRequest.scriptStock?.projectId;
+    const scriptProjectId = openRequest.scriptDraftProjectId;
     if (scriptProjectId && openRequest.prompt) {
       const prompt = openRequest.prompt;
       if (routeContext.projectId !== scriptProjectId || routeContext.stage !== "script") return;
@@ -564,8 +564,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
           setScope("current");
           setReminder(null);
           setChooseReminder(false);
-          setPendingScriptRequest({ projectId: scriptProjectId, prompt,
-            firstDraft: Boolean(openRequest.scriptDraftProjectId), stockRowId: openRequest.scriptStock?.rowId });
+          setPendingScriptRequest({ projectId: scriptProjectId, prompt });
         }
       });
       return;
@@ -583,7 +582,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     setPendingScriptRequest(null);
     if (routeContext.projectId === pendingScriptRequest.projectId && routeContext.stage === "script"
       && conversationContext.projectId === pendingScriptRequest.projectId && stage === "script" && scope === "current") {
-      submitPrompt(pendingScriptRequest.prompt, false, undefined, pendingScriptRequest.firstDraft, pendingScriptRequest.stockRowId);
+      submitPrompt(pendingScriptRequest.prompt, false, undefined, true);
     }
   }, [pendingScriptRequest, routeContext, conversationContext.projectId, stage, scope, submitPrompt]);
 

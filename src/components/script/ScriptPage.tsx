@@ -1132,11 +1132,6 @@ export function ScriptPage({
 
   const addMediaItem = (rowId: string, type: ScriptMediaType) => {
     setOpenMediaMenuRowId(null);
-    if (type === "stock" && studioPreviewAccess === "ready" && selectedRole === "Studio Staff") {
-      if (!guardEditable()) return;
-      openAssistant({ prompt: "Find stock footage for this Script row.", scriptStock: { projectId: project.id, rowId } });
-      return;
-    }
     updateRows((currentRows) =>
       currentRows.map((row) =>
         row.id === rowId

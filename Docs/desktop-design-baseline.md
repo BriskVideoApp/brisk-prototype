@@ -20,6 +20,8 @@ On 2 December 2026, Tom requested inline playback of Magnific clips in the Scrip
 
 While Magnific results are the latest reply, short footage feedback refines the search for the same row. The **Refine search** suggested prompt prefills a Magnific request. Explicit Script edits use the usual Script workflow.
 
+On 2 December 2026, Tom requested that **Stock footage search** in a Script row’s Visuals menu open [Magnific’s video search](https://www.magnific.com/videos) in a new tab. Use the existing native-link menu row. Brisk AI suggests stock clips in response to a chat prompt.
+
 In Studio Preview, **Script → Generate voiceover** fills the narration from the selected version’s Words column. Review the words, choose a voice, and confirm generation with Magnific. Each completed take appears as a playable, downloadable MP3 in the project’s Media tab in the same browser. It uses the existing Magnific connection.
 
 

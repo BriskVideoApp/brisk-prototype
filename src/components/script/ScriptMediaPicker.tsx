@@ -5,13 +5,11 @@ import { usePrototypeRole } from "@/components/navigation/PrototypeRoleContext";
 import { stockConnectionsHref } from "@/data/stock-connections";
 import { useMemo } from "react";
 import { IconButton } from "../../../Brisk DS/src/app/components/IconButton";
-import { BriskSelect, type BriskActionContext } from "../../../Brisk DS/src/app/components/Select";
+import { BriskSelect, type BriskActionContext, type BriskSelectOption } from "../../../Brisk DS/src/app/components/Select";
 import { DsIcon, type DsIconName } from "@/components/video-review/DsIcon";
 import type { ScriptMediaType } from "@/data/script";
 
-export type ScriptMediaPickerOption<T extends string = string> = {
-  value: T;
-  label: string;
+export type ScriptMediaPickerOption<T extends string = string> = Pick<BriskSelectOption<T>, "value" | "label" | "href" | "target" | "rel"> & {
   icon: DsIconName;
 };
 
@@ -84,7 +82,7 @@ export function ScriptMediaPicker<T extends string>({
       onOpenChange={onOpenChange}
       actionContext={actionContext}
       options={[
-        ...options.map(option => ({ value: option.value, label: option.label })),
+        ...options.map(({ value, label, href, target, rel }) => ({ value, label, href, target, rel })),
         ...(showConnections ? [{ value: "manage-stock-connections" as const, label: "Manage stock connections" }] : []),
       ]}
       onChange={(value) => {
@@ -93,7 +91,7 @@ export function ScriptMediaPicker<T extends string>({
           return;
         }
         const option = options.find((candidate) => candidate.value === value);
-        if (option) onSelect(option.value);
+        if (option && !option.href) onSelect(option.value);
       }}
       actionTrigger={(props) => quietIconTrigger ? (
         <IconButton {...props} aria-label={triggerLabel} tooltip={triggerTooltip} tooltipAlign="start">
