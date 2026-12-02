@@ -75,11 +75,16 @@ export function ScriptSketchEditor({ frame, label, onChange, redraw }: {
         trigger={props => <IconButton {...props} variant="secondary" aria-label={`Edit storyboard sketch for ${label}`}
           tooltip="Edit storyboard sketch"><DsIcon name="dots-three" size={16} /></IconButton>}
         footer={close => <>
+          {(busy || error || suggestion) && <div className="script-sketch-feedback">
+            {busy ? <BriskAiProgress label="Brisk is redrawing your sketch…" />
+              : error ? <span className="paragraph-s" role="alert">{error}</span>
+              : <span className="label-s" role="status">New sketch ready to review.</span>}
+          </div>}
           <Button size="S" variant="ghost" onClick={close}>Cancel</Button>
           {suggestion && <Button size="S" disabled={busy} onClick={() => apply(suggestion, close)}>Use this sketch</Button>}
         </>}>
-        <div className="script-sketch-fields">
-          {suggestion ? <div className="brief-rewrite-review" aria-label="Suggested sketch" role="status">
+        <div className="script-sketch-fields" aria-busy={busy || undefined}>
+          {suggestion ? <div className="brief-rewrite-review" aria-label="Suggested sketch">
             <StoryboardPicture frame={suggestion} />
           </div> : <StoryboardPicture frame={frame} />}
           {redraw && <ScriptAnnotationPrompt instruction={instruction} busy={busy} followUp={Boolean(suggestion)}
@@ -90,8 +95,6 @@ export function ScriptSketchEditor({ frame, label, onChange, redraw }: {
               onClick={() => void generate(lastInstruction.current, suggestion ?? frame)}>Try again</Button>}
             <Button size="S" variant="ghost" onClick={() => apply(null, () => toggle(false))}>Remove sketch</Button>
           </div>
-          {busy && <BriskAiProgress label="Drawing a new sketch…" />}
-          {error && <p className="paragraph-s" role="alert">{error}</p>}
         </div>
       </Popover>
     </div>

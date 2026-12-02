@@ -1229,6 +1229,12 @@ body:has(.script-shell.script-ai-entry-active) .brisk-ai-launcher:not(.is-minimi
   gap: var(--brisk-space-s);
 }
 
+.script-sketch-feedback {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .script-visual-empty-wrap {
   display: inline-flex;
   align-items: center;
