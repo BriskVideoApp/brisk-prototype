@@ -1065,3 +1065,5 @@ On 27 November 2026, Tom approved showing the Brief purpose as an editable sente
 ## Brisk project Chat drafts in Studio Preview
 
 Studio staff can use **Draft update** above the project Chat composer or **Draft reply** in an open thread. Brisk puts the draft into an empty composer. If there is already a message in progress, it shows the suggested wording beside it. Drafts belong to the project, channel and thread in which they were requested. Client drafts use the client conversation and Studio drafts can also use project stage status. The existing Send action stays with the person reviewing the draft.
+
+Brisk keeps the original Chat draft request in the assistant conversation. In project Chat, the request and editable draft are restored in the same browser tab. Retry uses the original wording, and switching projects or audiences keeps drafts with their original conversation.

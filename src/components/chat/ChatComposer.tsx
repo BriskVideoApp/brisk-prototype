@@ -7,7 +7,7 @@ import { BriskSelect } from "@/components/form/BriskSelect";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent } from "react";
 import { BriskAiProgress } from "@/components/ai/BriskAiProgress";
-import type { ChatDraftAction } from "@/components/chat/chat-reply-draft";
+import { ChatDraftError, readSavedChatDraft, saveChatDraft, type ChatDraftAction, type ChatReplyDraft } from "@/components/chat/chat-reply-draft";
 import { MentionChip } from "@/components/comments/CommentPrimitives";
 import { getSourceLabel, SourceLogo } from "@/components/chat/SourceLogo";
 import { DsIcon } from "@/components/video-review/DsIcon";
@@ -100,11 +100,24 @@ export function ChatComposer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const draftActionRef = useRef(draftAction);
   const draftController = useRef<AbortController | null>(null);
-  const [replyDraft, setReplyDraft] = useState<
-    { state: "working" | "inserted" | "failed" }
-    | { state: "ready" | "review"; text: string }
-    | null
-  >(null);
+  const [replyDraft, setReplyDraft] = useState<ChatReplyDraft | null>(null);
+  const [restoredDraftKey, setRestoredDraftKey] = useState<string>();
+  const draftStorageKey = draftAction?.storageKey;
+  useEffect(() => {
+    if (!draftStorageKey || restoredDraftKey === draftStorageKey) return;
+    const saved = readSavedChatDraft(draftStorageKey);
+    if (saved) {
+      setReplyDraft(saved.draft);
+      setBody(current => current || saved.body);
+    }
+    setRestoredDraftKey(draftStorageKey);
+  }, [draftStorageKey, restoredDraftKey]);
+
+  useEffect(() => {
+    if (draftStorageKey && restoredDraftKey === draftStorageKey && !editingMessageId) {
+      saveChatDraft(draftStorageKey, body, replyDraft);
+    }
+  }, [body, draftStorageKey, editingMessageId, replyDraft, restoredDraftKey]);
 
   useEffect(() => {
     draftActionRef.current = draftAction;
@@ -115,18 +128,21 @@ export function ChatComposer({
   }, [draftAction]);
   useEffect(() => () => draftController.current?.abort(), []);
 
-  const generateDraft = useCallback(async (prompt: string) => {
+  const generateDraft = useCallback(async (prompt: string, requestId?: string) => {
     const action = draftActionRef.current;
-    if (!action || draftController.current) return;
+    if (!action || (draftController.current && !requestId)) return;
+    draftController.current?.abort();
     const controller = new AbortController();
     draftController.current = controller;
-    if (action.request) action.consumeRequest?.(action.request.id);
-    setReplyDraft({ state: "working" });
+    if (requestId) action.consumeRequest?.(requestId);
+    setReplyDraft({ state: "working", prompt });
     try {
       const text = await action.generate(prompt, controller.signal);
-      if (!controller.signal.aborted) setReplyDraft({ state: "ready", text });
-    } catch {
-      if (!controller.signal.aborted) setReplyDraft({ state: "failed" });
+      if (!controller.signal.aborted) setReplyDraft({ state: "ready", prompt, text });
+    } catch (error) {
+      if (!controller.signal.aborted) setReplyDraft({
+        state: "failed", prompt, error: error instanceof ChatDraftError ? error.message : "Brisk couldn’t finish the draft.",
+      });
     } finally {
       if (draftController.current === controller) draftController.current = null;
     }
@@ -134,10 +150,10 @@ export function ChatComposer({
 
   const requestedDraft = draftAction?.request;
   useEffect(() => {
-    if (!requestedDraft) return;
-    const start = window.setTimeout(() => void generateDraft(requestedDraft.prompt), 0);
+    if (!requestedDraft || restoredDraftKey !== draftStorageKey) return;
+    const start = window.setTimeout(() => void generateDraft(requestedDraft.prompt, requestedDraft.id), 0);
     return () => window.clearTimeout(start);
-  }, [generateDraft, requestedDraft]);
+  }, [draftStorageKey, generateDraft, requestedDraft, restoredDraftKey]);
 
   const composerOccupied = Boolean(body.trim() || attachments.length || editingMessageId || scheduledDraft);
   useEffect(() => {
@@ -147,9 +163,8 @@ export function ChatComposer({
       return;
     }
     setBody(replyDraft.text);
-    setReplyDraft({ state: "inserted" });
+    setReplyDraft({ state: "inserted", prompt: replyDraft.prompt });
   }, [composerOccupied, replyDraft]);
-
 
   const availableUsers = useMemo(
     () =>
@@ -294,6 +309,8 @@ export function ChatComposer({
   };
 
   const clearDraft = () => {
+    setReplyDraft(null);
+    if (draftStorageKey) saveChatDraft(draftStorageKey, "", null);
     setBody("");
     setAttachments([]);
     setMentions([]);
@@ -431,6 +448,7 @@ export function ChatComposer({
 
       {draftAction ? (
         <div className="chat-reply-draft">
+          {replyDraft?.prompt && <p className="label-s chat-reply-request">{replyDraft.prompt}</p>}
           {replyDraft?.state === "working" ? (
             <BriskAiProgress label="Brisk is drafting…" />
           ) : replyDraft?.state === "review" ? (
@@ -438,18 +456,18 @@ export function ChatComposer({
               <p className="paragraph-s">{replyDraft.text}</p>
               <Button type="button" size="S" variant="secondary" disabled={composerOccupied} onClick={() => {
                 setBody(replyDraft.text);
-                setReplyDraft({ state: "inserted" });
+                setReplyDraft({ state: "inserted", prompt: replyDraft.prompt });
               }}>Use draft</Button>
               <Button type="button" size="S" variant="ghost" onClick={() => setReplyDraft(null)}>Dismiss</Button>
             </>
           ) : (
             <>
-              <Button type="button" size="S" variant="ghost" onClick={() => void generateDraft("")}>
+              <Button type="button" size="S" variant="ghost" onClick={() => void generateDraft(replyDraft?.prompt ?? "")}>
                 <DsIcon name="star-four" size={14} />
-                {draftAction.label}
+                {replyDraft?.state === "failed" ? "Retry draft" : draftAction.label}
               </Button>
               {replyDraft?.state === "inserted" && body ? <span role="status" className="label-s">Draft ready to edit</span> : null}
-              {replyDraft?.state === "failed" ? <span role="status" className="label-s">Couldn’t write a draft. Try again.</span> : null}
+              {replyDraft?.state === "failed" ? <span role="status" className="label-s">{replyDraft.error} Your request is saved.</span> : null}
             </>
           )}
         </div>

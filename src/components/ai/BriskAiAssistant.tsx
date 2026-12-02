@@ -1,6 +1,6 @@
 "use client";
 
-import { chatDraftAudience } from "@/components/chat/chat-reply-draft";
+import { chatDraftAudience, chatDraftHref } from "@/components/chat/chat-reply-draft";
 
 import { MagnificStockPreview } from "@/components/stock-footage/MagnificStockPreview";
 
@@ -98,20 +98,16 @@ function scriptQuickPrompts(hasWords: boolean, hasDraft: boolean, hasVisuals: bo
   ];
 }
 
-type AssistantMessage =
+type AssistantMessage = { id: string; chatDraftHandoff?: true } & (
+  | { role: "user"; body: string }
   | {
-      id: string;
-      role: "user";
-      body: string;
-    }
-  | {
-      id: string;
       role: "assistant";
       response: BriskAiResponse;
       status: AssistantMessageStatus;
       editableDraft: string;
       addedStockIds?: number[];
-    };
+    }
+);
 
 type ConversationStateId = "default" | "failure" | "insufficient" | "profile-learning";
 type SourcePickerView = "sources";
@@ -285,7 +281,8 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const chipSources = [...composerSources, ...referenceSources];
   const shownContextSources = getCompactContextSources(chipSources, promotedSourceId).slice(0, 3);
   const previewIsAnchoredToChip = previewSource ? shownContextSources.some((source) => source.id === previewSource.id) : false;
-  const hasConversationContent = (isSharedBrief ? briefMessages.length : messages.length) > 0
+  const assistantMessages = isSharedBrief ? messages.filter(message => message.chatDraftHandoff) : messages;
+  const hasConversationContent = assistantMessages.length > 0 || (isSharedBrief && briefMessages.length > 0)
     || isProcessing || isBriefReplyPending || Boolean(visibleVideoDraft) || conversationState !== "default";
 
   const stage = conversationContext.stage;
@@ -319,13 +316,55 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     if (conversationContext.projectId && !contextProject) return;
     if ((!prompt && !draft && !canSendBriefSources) || isProcessing || isBriefReplyPending) return;
 
+    function recordPrompt(handoff?: { label: string; href: string }) {
+      const now = Date.now();
+      const userMessage: AssistantMessage = {
+        id: `brisk-ai-user-${now}`,
+        role: "user",
+        body: prompt,
+        ...(handoff ? { chatDraftHandoff: true } : {}),
+      };
+      const chatId = activeChatId ?? `brisk-ai-chat-${now}`;
+      const nextMessages = [...messages, userMessage];
+      if (handoff) nextMessages.push({
+        id: `brisk-ai-assistant-${now}`,
+        role: "assistant",
+        chatDraftHandoff: true,
+        response: {
+          title: "Chat draft",
+          body: "You can review this request and its draft in project Chat.",
+          citations: [],
+          links: [handoff],
+        },
+        status: "ready",
+        editableDraft: "",
+      });
+
+      setMessages(nextMessages);
+      setActiveChatId(chatId);
+      setChatHistory((current) => upsertChatHistoryItem(current, {
+        id: chatId,
+        title: current.find((chat) => chat.id === chatId)?.title ?? generateMockChatTitle(prompt),
+        period: "Today",
+        clientName: conversationContext.clientName ?? "Studio workspace",
+        projectId: conversationContext.projectId,
+        projectName: conversationContext.projectName ?? "General project work",
+        stage: conversationContext.stage,
+        manualSourceIds: manualSources.filter(source => source.selected).map(source => source.id),
+        messages: nextMessages,
+      }));
+      setInputValue("");
+      return chatId;
+    }
+
     const chatAudience = !draft && !firstScriptDraft ? chatDraftAudience(prompt) : null;
     if (chatAudience && contextProject && contextProject.status !== "Archived" && scope === "current" && !isHistoricalConversation
       && contextProject.id === routeContext.projectId && sharedWork?.hasProject(contextProject.id)) {
+      const href = chatDraftHref(contextProject.id, chatAudience);
+      recordPrompt({ label: chatAudience === "external" ? "Open client Chat" : "Open internal Chat", href });
       queueChatDraft({ id: crypto.randomUUID(), projectId: contextProject.id, channel: chatAudience, prompt });
-      setInputValue("");
       closeAssistant();
-      router.push(`/chat?project=${encodeURIComponent(contextProject.id)}`);
+      router.push(href);
       return;
     }
 
@@ -411,29 +450,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
       }
       if (selectedRole === "Studio Staff" && candidates.length > 1) { setChooseReminder(true); setInputValue(""); return; }
     }
-    const userMessage: AssistantMessage = {
-      id: `brisk-ai-user-${Date.now()}`,
-      role: "user",
-      body: prompt,
-    };
-    const chatId = activeChatId ?? `brisk-ai-chat-${Date.now()}`;
-    const nextMessages = [...messages, userMessage];
-    const manualSourceIds = manualSources.filter((source) => source.selected).map((source) => source.id);
-
-    setMessages(nextMessages);
-    setActiveChatId(chatId);
-    setChatHistory((current) => upsertChatHistoryItem(current, {
-      id: chatId,
-      title: current.find((chat) => chat.id === chatId)?.title ?? generateMockChatTitle(prompt),
-      period: "Today",
-      clientName: conversationContext.clientName ?? "Studio workspace",
-      projectId: conversationContext.projectId,
-      projectName: conversationContext.projectName ?? "General project work",
-      stage: conversationContext.stage,
-      manualSourceIds,
-      messages: nextMessages,
-    }));
-    setInputValue("");
+    const chatId = recordPrompt();
     setConversationState("default");
     setIsDraftingScriptWords(firstScriptDraft);
     setIsProcessing(true);
@@ -671,8 +688,10 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
       stageRequest.current?.abort();
       if (responseTimerRef.current) window.clearTimeout(responseTimerRef.current);
       setIsProcessing(false);
-      setActiveChatId(null);
-      setMessages([]);
+      const originalChat = chatHistory.find(chat => chat.projectId === routeContext.projectId && chat.stage === routeContext.stage
+        && chat.messages.some(message => message.role === "user" && message.chatDraftHandoff));
+      setActiveChatId(originalChat?.id ?? null);
+      setMessages(originalChat ? cloneMessages(originalChat.messages) : []);
       setInputValue("");
       setConversationContext(routeContext);
     }
@@ -1336,7 +1355,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
               {briefProgress ? <BriskAiProgress label={briefProgressLabels[briefProgress]} /> : null}
               {sharedBrief?.drafted && !isBriefReplyPending ? <Button size="S" variant="secondary" onClick={() => { getBriefHandler(contextProject!.id)?.reveal(); closeAssistant(); }}>Review Brief</Button> : null}
             </section> : null}
-            {!chooseReminder && !reminder && !showBriefing && !isSharedBrief && (!conversationContext.projectId || contextProject) ? <>
+            {!chooseReminder && !reminder && !showBriefing && (!isSharedBrief || assistantMessages.length > 0) && (!conversationContext.projectId || contextProject) ? <>
 
             {conversationState === "failure" ? (
               <ConversationState
@@ -1366,10 +1385,10 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
                 actionLabel="Continue"
                 onAction={() => setConversationState("default")}
               />
-            ) : messages.length === 0 && !isProcessing ? (
+            ) : assistantMessages.length === 0 && !isProcessing ? (
               null
             ) : (
-              messages.map((message) => message.role === "user" ? (
+              assistantMessages.map((message) => message.role === "user" ? (
                 <article className="brisk-ai-message is-user" key={message.id} aria-label="You">
                   <p className="paragraph-s">{message.body}</p>
                 </article>
@@ -1381,6 +1400,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
                     && canUseVisuals(message.response)}
                   key={message.id}
                   message={message}
+                  onOpenLink={message.chatDraftHandoff ? closeAssistant : undefined}
                   stage={conversationContext.stage}
                   assistantName={assistantName}
                   onAddStock={message.response.stock && canUseVisuals(message.response) ? clip => {
@@ -1727,6 +1747,7 @@ function AssistantResponse({
   onAction,
   onDraftChange,
   onAddStock,
+  onOpenLink,
   rewrite,
   stage,
 }: {
@@ -1737,6 +1758,7 @@ function AssistantResponse({
   onAction: (action: ResponseAction) => void;
   onDraftChange: (draft: string) => void;
   onAddStock?: (clip: MagnificStockClip) => void;
+  onOpenLink?: () => void;
   rewrite?: PassageRewrite;
   stage: BriskAiStage;
 }) {
@@ -1845,7 +1867,7 @@ function AssistantResponse({
         </div>
       ) : null}
       {message.response.sourceLabels?.length ? <small className="label-xs">Sources · {message.response.sourceLabels.join(" · ")}</small> : null}
-      {links?.length ? <div className="ask-brisk-answer-sources">{links.map((link) => <Link className="label-xs-semibold" href={link.href} key={link.label + link.href}>{link.label}</Link>)}</div> : null}
+      {links?.length ? <div className="ask-brisk-answer-sources">{links.map((link) => <Link className="label-xs-semibold" href={link.href} onNavigate={onOpenLink} key={link.label + link.href}>{link.label}</Link>)}</div> : null}
       {message.response.draft && message.status !== "used" ? (
         <BriskPassageEditor inline value={message.editableDraft} onChange={onDraftChange} rewrite={rewrite}
           renderField={(menu, editor, reviewing) => <>

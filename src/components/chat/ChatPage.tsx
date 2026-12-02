@@ -8,7 +8,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useBriskAi } from "@/components/ai/BriskAiContext";
-import { chatDraftMessages, type ChatDraftAction } from "@/components/chat/chat-reply-draft";
+import { chatDraftMessages, ChatDraftError, requestChatReplyDraft, type ChatDraftAction } from "@/components/chat/chat-reply-draft";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import type { ComposerSubmission } from "@/components/chat/ChatComposer";
 import { ChatCallLauncher } from "@/components/chat/ChatCallLauncher";
@@ -126,7 +126,7 @@ export function ChatPage({ initialProjectId, initialMessageId, embedded = false,
   const [selectedCompanyChatClientName, setSelectedCompanyChatClientName] = useState<string | null>(null);
   const [selectedDmId, setSelectedDmId] = useState<string | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
-  const [activeChannel, setActiveChannel] = useState<ChatChannel>("external");
+  const [activeChannel, setActiveChannel] = useState<ChatChannel>(() => selectedRole !== "Customer" && searchParams.get("channel") === "internal" ? "internal" : "external");
   const [threadParentId, setThreadParentId] = useState<string | null>(null);
   const { isOpen: isSearchOpen } = useGlobalSearch();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -408,30 +408,24 @@ export function ChatPage({ initialProjectId, initialMessageId, embedded = false,
       ? draftHandoffProject : undefined;
     return {
       label: threadId ? "Draft reply" : "Draft update",
+      storageKey: `brisk-chat-draft:${chatDraftScope}:${threadId ?? "channel"}`,
       request,
       consumeRequest: consumeChatDraft,
       async generate(prompt, signal) {
         const bearer = await getOnboardedBearer();
         signal.throwIfAborted();
-        if (!bearer) throw new Error("Studio access required");
+        if (!bearer) throw new ChatDraftError("Sign in to Studio Preview, then retry.");
         const factProject = activeChannel === "internal"
           ? prototypeState.projects.find(project => project.id === projectChat.id && project.workspaceId === prototypeState.session.activeWorkspaceId)
           : undefined;
         const stages = factProject ? Object.entries(factProject.stages)
           .map(([stage, status]) => `${stage}: ${status.state}`).join(", ") : "";
-        const response = await fetch("/api/test/ask-brisk/chat-draft", {
-          method: "POST", mode: "same-origin", credentials: "omit", cache: "no-store", redirect: "error", signal,
-          headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            workspaceId: prototypeState.session.activeWorkspaceId, projectId: projectChat.id,
-            projectName: projectChat.title.slice(0, 240), channel: activeChannel, thread: Boolean(threadId), instruction: prompt.slice(0, 1200),
-            stages: activeChannel === "internal" ? stages : undefined,
-            messages: chatDraftMessages(messages, projectChat.id, activeChannel, threadId),
-          }),
-        });
-        const result = response.ok ? await response.json() as { draft?: string } : null;
-        if (!result?.draft?.trim()) throw new Error("Draft unavailable");
-        return result.draft;
+        return requestChatReplyDraft(bearer, {
+          workspaceId: prototypeState.session.activeWorkspaceId, projectId: projectChat.id,
+          projectName: projectChat.title.slice(0, 240), channel: activeChannel, thread: Boolean(threadId), instruction: prompt.slice(0, 1200),
+          stages: activeChannel === "internal" ? stages : undefined,
+          messages: chatDraftMessages(messages, projectChat.id, activeChannel, threadId),
+        }, signal);
       },
     };
   }

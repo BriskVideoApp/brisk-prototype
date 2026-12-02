@@ -1615,6 +1615,12 @@
   overflow-wrap: anywhere;
 }
 
+.chat-reply-draft .chat-reply-request {
+  color: var(--brisk-text-secondary);
+  max-height: 4.5em;
+  overflow: auto;
+}
+
 .chat-composer-editing {
   justify-content: space-between;
   color: var(--brisk-brand-primary);
