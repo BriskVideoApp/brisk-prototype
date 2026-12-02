@@ -84,9 +84,9 @@ export function ScriptSketchEditor({ frame, label, onChange, redraw }: {
           {suggestion && <Button size="S" disabled={busy} onClick={() => apply(suggestion, close)}>Use this sketch</Button>}
         </>}>
         <div className="script-sketch-fields" aria-busy={busy || undefined}>
-          {suggestion ? <div className="brief-rewrite-review" aria-label="Suggested sketch">
+          {suggestion && <div className="brief-rewrite-review" aria-label="Suggested sketch">
             <StoryboardPicture frame={suggestion} />
-          </div> : <StoryboardPicture frame={frame} />}
+          </div>}
           {redraw && <ScriptAnnotationPrompt instruction={instruction} busy={busy} followUp={Boolean(suggestion)}
             label="How should Brisk redraw this sketch?" onChange={setInstruction}
             onSend={() => void generate(instruction, suggestion ?? frame)} />}
