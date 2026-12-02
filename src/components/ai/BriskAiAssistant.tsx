@@ -46,7 +46,6 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { Popover } from "../../../Brisk DS/src/app/components/Popover";
@@ -124,26 +123,7 @@ type CurrentAiContext = {
   stage: BriskAiStage;
 };
 
-type LauncherPosition = {
-  x: number;
-  y: number;
-};
-
-type LauncherDrag = {
-  pointerId: number;
-  startX: number;
-  startY: number;
-  originX: number;
-  originY: number;
-  width: number;
-  height: number;
-  moved: boolean;
-};
-
-const launcherPositionStorageKey = "brisk-ai-launcher-position-v1";
-const launcherDragThreshold = 5;
-
-export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: boolean }) {
+export function BriskAiAssistant() {
   const { confirm, confirmationDialog } = useConfirmation();
   const pathname = usePathname();
   const router = useRouter();
@@ -161,7 +141,6 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     closeAssistant,
     minimiseAssistant,
     conversationModeId,
-    openAssistant,
     openRequest,
     playbook, standardInstructions,
     view,
@@ -196,8 +175,6 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const [previewSourceId, setPreviewSourceId] = useState<string | null>(null);
   const [conversationState, setConversationState] = useState<ConversationStateId>("default");
   const [toast, setToast] = useState("");
-  const [launcherPosition, setLauncherPosition] = useState<LauncherPosition | null>(null);
-  const [isLauncherDragging, setIsLauncherDragging] = useState(false);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const sourceAnchorRef = useRef<HTMLDivElement>(null);
@@ -206,11 +183,6 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const handledRequestIdRef = useRef<number | null>(null);
   const stageRequest = useRef<AbortController | null>(null);
   const responseTimerRef = useRef<number | null>(null);
-  const launcherRef = useRef<HTMLButtonElement>(null);
-  const launcherDragRef = useRef<LauncherDrag | null>(null);
-  const suppressLauncherClickRef = useRef(false);
-  const isMinimised = view === "minimised";
-  const showRestoreLauncher = isMinimised || (showLauncher && view === "closed");
   const isStandaloneDocument = pathname.startsWith("/print/") || pathname.startsWith("/share/call-sheet/");
   const automaticSources = useMemo(() => getAutomaticBriskAiSources({
     clientName: scope === "current" ? conversationContext.clientName : null,
@@ -662,9 +634,8 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   }, [pendingScriptRequest, routeContext, conversationContext.projectId, stage, scope, submitPrompt]);
 
   useEffect(() => {
-    const target = view === "minimised" ? launcherRef : view === "compact" || view === "panel" ? promptRef : null;
-    if (!target) return;
-    const frame = window.requestAnimationFrame(() => target.current?.focus());
+    if (view !== "compact" && view !== "panel") return;
+    const frame = window.requestAnimationFrame(() => promptRef.current?.focus());
     return () => window.cancelAnimationFrame(frame);
   }, [view]);
 
@@ -742,49 +713,6 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     stageRequest.current?.abort();
     if (responseTimerRef.current) window.clearTimeout(responseTimerRef.current);
   }, []);
-
-  useEffect(() => {
-    const storedPosition = window.sessionStorage.getItem(launcherPositionStorageKey);
-    if (!storedPosition) return;
-
-    try {
-      const parsedPosition: unknown = JSON.parse(storedPosition);
-      if (!isLauncherPosition(parsedPosition)) return;
-
-      window.requestAnimationFrame(() => {
-        const launcher = launcherRef.current;
-        setLauncherPosition(clampLauncherPosition(
-          parsedPosition,
-          launcher?.offsetWidth ?? 0,
-          launcher?.offsetHeight ?? 0,
-        ));
-      });
-    } catch {
-      window.sessionStorage.removeItem(launcherPositionStorageKey);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!launcherPosition) return;
-    window.sessionStorage.setItem(launcherPositionStorageKey, JSON.stringify(launcherPosition));
-  }, [launcherPosition]);
-
-  useEffect(() => {
-    if (!showRestoreLauncher) return;
-    const keepLauncherInViewport = () => {
-      const launcher = launcherRef.current;
-      if (!launcher) return;
-      setLauncherPosition((current) => {
-        if (!current) return current;
-        const clamped = clampLauncherPosition(current, launcher.offsetWidth, launcher.offsetHeight);
-        return current.x === clamped.x && current.y === clamped.y ? current : clamped;
-      });
-    };
-
-    keepLauncherInViewport();
-    window.addEventListener("resize", keepLauncherInViewport);
-    return () => window.removeEventListener("resize", keepLauncherInViewport);
-  }, [showRestoreLauncher]);
 
   if (isStandaloneDocument) return null;
 
@@ -1201,93 +1129,9 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     </div>
   );
 
-  const handleLauncherPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) return;
-
-    const bounds = event.currentTarget.getBoundingClientRect();
-    launcherDragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      originX: bounds.left,
-      originY: bounds.top,
-      width: bounds.width,
-      height: bounds.height,
-      moved: false,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-
-  const handleLauncherPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const drag = launcherDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-
-    const deltaX = event.clientX - drag.startX;
-    const deltaY = event.clientY - drag.startY;
-    if (!drag.moved && Math.hypot(deltaX, deltaY) < launcherDragThreshold) return;
-
-    drag.moved = true;
-    setIsLauncherDragging(true);
-    setLauncherPosition(clampLauncherPosition(
-      { x: drag.originX + deltaX, y: drag.originY + deltaY },
-      drag.width,
-      drag.height,
-    ));
-  };
-
-  const finishLauncherDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const drag = launcherDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-
-    suppressLauncherClickRef.current = drag.moved;
-    if (drag.moved) {
-      window.setTimeout(() => {
-        suppressLauncherClickRef.current = false;
-      }, 0);
-    }
-    launcherDragRef.current = null;
-    setIsLauncherDragging(false);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-  };
-
   return (
     <>
       {confirmationDialog}
-      {showRestoreLauncher ? (
-        <button
-          ref={launcherRef}
-          className={`brisk-ai-launcher ${isMinimised ? "is-minimised" : ""} ${isLauncherDragging ? "is-dragging" : ""}`}
-          type="button"
-          aria-label={isMinimised ? `Resume ${assistantName}` : assistantName}
-          data-tooltip={isMinimised ? `Resume ${assistantName}` : assistantName}
-          style={{
-            position: "fixed",
-            top: launcherPosition ? `${launcherPosition.y}px` : "auto",
-            right: launcherPosition ? "auto" : "var(--brisk-space-2xl)",
-            bottom: launcherPosition ? "auto" : "calc(var(--brisk-space-3xl) * 3)",
-            left: launcherPosition ? `${launcherPosition.x}px` : "auto",
-            zIndex: isMinimised ? undefined : 1000,
-          }}
-          onClick={() => {
-            if (suppressLauncherClickRef.current) {
-              suppressLauncherClickRef.current = false;
-              return;
-            }
-            if (isMinimised) setAssistantView("panel");
-            else openAssistant();
-          }}
-          onPointerCancel={finishLauncherDrag}
-          onPointerDown={handleLauncherPointerDown}
-          onPointerMove={handleLauncherPointerMove}
-          onPointerUp={finishLauncherDrag}
-        >
-          <DsIcon name={isMinimised ? "star-four" : "sparkle"} size={isMinimised ? 16 : 22} />
-          <span className="brisk-ai-launcher-label label-s-semibold">{isMinimised ? assistantName : "Plan with Brisk"}</span>
-        </button>
-      ) : null}
-
       {view === "compact" || view === "panel" ? (
         <aside className={`brisk-ai-floating ask-brisk-panel ${hasConversationContent || reminder || chooseReminder || showBriefing ? "is-expanded" : "is-preview"} ${hasConversationContent ? "has-conversation" : "is-empty"}`} aria-label={`${assistantName} conversation`}>
           <AssistantHeader
@@ -2066,20 +1910,6 @@ function getStageLabel(stage: BriskAiStage) {
     workspace: "Workspace",
   };
   return labels[stage];
-}
-
-function isLauncherPosition(value: unknown): value is LauncherPosition {
-  if (!value || typeof value !== "object") return false;
-
-  const candidate = value as Partial<LauncherPosition>;
-  return Number.isFinite(candidate.x) && Number.isFinite(candidate.y);
-}
-
-function clampLauncherPosition(position: LauncherPosition, width: number, height: number): LauncherPosition {
-  return {
-    x: Math.min(Math.max(position.x, 0), Math.max(window.innerWidth - width, 0)),
-    y: Math.min(Math.max(position.y, 0), Math.max(window.innerHeight - height, 0)),
-  };
 }
 
 function getCurrentAiContext(pathname: string): CurrentAiContext {

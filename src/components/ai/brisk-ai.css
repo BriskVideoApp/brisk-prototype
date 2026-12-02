@@ -9,45 +9,30 @@
 }
 
 .brisk-ai-launcher {
+  position: fixed;
+  z-index: 156;
   display: inline-flex;
-  width: calc(var(--brisk-space-3xl) + var(--brisk-space-m));
   height: calc(var(--brisk-space-3xl) + var(--brisk-space-m));
   align-items: center;
   justify-content: center;
+  gap: var(--brisk-space-s);
+  padding: var(--brisk-space-none) var(--brisk-space-l);
   border: 2px solid var(--brisk-border-primary);
   border-radius: var(--brisk-radius-full);
-  background: var(--brisk-bg-elevated-primary);
+  background: var(--brisk-brand-secondary);
+  box-shadow: var(--brisk-shadow-s);
   color: var(--brisk-text-primary);
   cursor: grab;
-  padding: var(--brisk-space-none);
   touch-action: none;
-  transition: background-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+  transition: box-shadow 120ms ease, transform 120ms ease;
   user-select: none;
-}
-
-.brisk-ai-launcher-label {
-  display: none;
   white-space: nowrap;
 }
 
-.brisk-ai-launcher.is-minimised,
-body:has(.shoot-plan-entry-choice) .brisk-ai-launcher {
-  width: auto;
-  gap: var(--brisk-space-s);
-  padding: var(--brisk-space-none) var(--brisk-space-l);
+.brisk-ai-launcher .ds-icon {
+  color: var(--brisk-brand-primary);
 }
 
-.brisk-ai-launcher.is-minimised .brisk-ai-launcher-label,
-body:has(.shoot-plan-entry-choice) .brisk-ai-launcher-label {
-  display: inline;
-}
-
-.brisk-ai-launcher.is-minimised::after,
-body:has(.shoot-plan-entry-choice) .brisk-ai-launcher::after {
-  display: none;
-}
-
-.brisk-ai-launcher::after,
 .brisk-ai-header-actions button:not([data-brisk-icon-button])::after {
   position: absolute;
   z-index: 10;
@@ -68,22 +53,12 @@ body:has(.shoot-plan-entry-choice) .brisk-ai-launcher::after {
   white-space: nowrap;
 }
 
-.brisk-ai-launcher::after {
-  right: calc(100% + var(--brisk-space-s));
-  bottom: 50%;
-  transform: translateY(50%);
-}
-
 .brisk-ai-launcher:hover,
 .brisk-ai-launcher:focus-visible {
-  background: var(--brisk-brand-secondary);
-  box-shadow: var(--brisk-shadow-s);
-  color: var(--brisk-brand-primary-click);
+  box-shadow: var(--brisk-shadow-m);
   transform: translate(calc(var(--brisk-space-xxs) * -1), calc(var(--brisk-space-xxs) * -1));
 }
 
-.brisk-ai-launcher:hover::after,
-.brisk-ai-launcher:focus-visible::after,
 .brisk-ai-header-actions button:not([data-brisk-icon-button]):hover::after,
 .brisk-ai-header-actions button:not([data-brisk-icon-button]):focus-visible::after {
   opacity: 1;
@@ -102,17 +77,9 @@ body:has(.shoot-plan-entry-choice) .brisk-ai-launcher::after {
   transition: none;
 }
 
-.brisk-ai-launcher.is-dragging::after {
-  opacity: 0;
-}
-
-.brisk-ai-launcher.is-minimised,
-.brisk-ai-floating {
-  z-index: 156;
-}
-
 .brisk-ai-floating {
   position: fixed;
+  z-index: 156;
   right: var(--brisk-space-2xl);
   bottom: var(--brisk-space-2xl);
   display: grid;
@@ -1579,7 +1546,6 @@ body:has(.shoot-plan-entry-choice) .brisk-ai-launcher::after {
 
 @media (prefers-reduced-motion: reduce) {
   .brisk-ai-launcher,
-  .brisk-ai-launcher::after,
   .brisk-ai-header-actions button:not([data-brisk-icon-button])::after {
     transition: none;
   }
@@ -1765,10 +1731,6 @@ button.ask-brisk-inline-action {
 
 .ask-brisk-panel .brisk-ai-send-button {
   margin-left: auto;
-}
-
-.ask-brisk-header-button {
-  position: relative;
 }
 
 /* Single-composer Ask Brisk opening approved 30 October 2026.

@@ -1,5 +1,6 @@
 "use client";
 
+import { BriskAiLauncher } from "./BriskAiLauncher";
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { useBriskAi } from "./BriskAiContext";
@@ -29,5 +30,10 @@ export function DeferredBriskAiAssistant() {
   }, [openAssistant]);
 
   // Retain conversation state after the first opening, including while closed.
-  return hasOpened || view !== "closed" ? <BriskAiAssistant key={sessionKey} /> : null;
+  return (
+    <>
+      <BriskAiLauncher />
+      {hasOpened || view !== "closed" ? <BriskAiAssistant key={sessionKey} /> : null}
+    </>
+  );
 }

@@ -1,5 +1,9 @@
 # Approved desktop design baseline
 
+## Floating Brisk button · 3 December 2026
+
+Use one floating Brisk button across the workspace. The button defaults to the lower-right corner, with a lavender fill, purple four-point star, dark label and border, and a crisp 2px shadow. Opening Brisk replaces the button with the conversation. Closing or minimising brings the button back. The Script selection toolbar keeps its own AI editing action.
+
 ## Create a video draft · 3 December 2026
 
 In Studio Preview, a Studio teammate can ask Brisk to create a video draft for the current project. The **Create a video draft** prompt uses the existing Brisk composer. One request uses the saved Brief and Studio Playbook, saves a new working Script version, adds playable Magnific references to matching Visuals rows, and saves the requested voiceover in Media. Brisk opens the new version when the run finishes. The activity shows progress and links to the saved Script and audio. If a provider fails after the Script saves, offer the saved Script and let the filmmaker finish the voiceover in the open session. Earlier Script versions and the Brief remain available. Preview voiceovers play in the browser that generated them.
@@ -854,7 +858,7 @@ Source: Tom's browser comment on `studio-onboard?onboarding-step=video-types`: p
 - Freelancer and Client views retain only their permitted destinations. The Client Brand Kit is singular and scoped to their company; Videos retains the role-appropriate destination. Do not grant destinations or capabilities to make the sidebars identical.
 - Brand Kits belongs below Expenses in the Staff sidebar. The old desktop All Brand Kits link beneath the Clients title is not the primary entry point; preserve any existing narrow-screen fallback.
 
-Implementation references: [HybridSidebar](../src/components/navigation/HybridSidebar.tsx), [AppShell](../src/components/navigation/AppShell.tsx), [global actions](../src/components/navigation/GlobalHeaderActions.tsx), [Ask Brisk](../src/components/ai/BriskAiHeaderButton.tsx) and [history](../src/components/navigation/GlobalHistoryNavigation.tsx). These references identify the approved composition, not a blanket endorsement of all branches or older navigation metadata.
+Implementation references: [HybridSidebar](../src/components/navigation/HybridSidebar.tsx), [AppShell](../src/components/navigation/AppShell.tsx), [global actions](../src/components/navigation/GlobalHeaderActions.tsx), [Ask Brisk](../src/components/ai/BriskAiLauncher.tsx) and [history](../src/components/navigation/GlobalHistoryNavigation.tsx). These references identify the approved composition, not a blanket endorsement of all branches or older navigation metadata.
 
 ### Workspace titles, search and page actions
 

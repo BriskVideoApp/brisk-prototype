@@ -10,7 +10,6 @@ import { GlobalHistoryNavigation } from "@/components/navigation/GlobalHistoryNa
 import { ShootGlobalActionsProvider } from "@/components/navigation/ShootGlobalActionsContext";
 import { UserAvatarMenu } from "@/components/navigation/UserAvatarMenu";
 import { DeferredBriskAiAssistant } from "@/components/ai/DeferredBriskAiAssistant";
-import { BriskAiHeaderButton } from "@/components/ai/BriskAiHeaderButton";
 import { PrototypeScenarioToolbar } from "@/components/prototype-scenarios/PrototypeScenarioToolbar";
 import { usePrototypeScenario } from "@/components/prototype-scenarios/PrototypeScenarioContext";
 import { usePrototypeRole } from "@/components/navigation/PrototypeRoleContext";
@@ -155,7 +154,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </div>
                 <div className="app-global-header-trailing">
                   <GlobalHeaderActions />
-                  <BriskAiHeaderButton />
                 </div>
               </div>
             </header>
