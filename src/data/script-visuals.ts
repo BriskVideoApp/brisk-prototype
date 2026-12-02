@@ -2,8 +2,10 @@ import type { BriskAiResponse, StoryboardSketch } from "./brisk-ai";
 import type { ScriptRow } from "./script";
 
 export type ScriptVisual = { rowId?: string; rowNumber?: number; caption: string; sketch?: StoryboardSketch };
+export type ScriptVisualEdit = { rowId: string; before: string; description: string };
 
 export function scriptWordsVersion(response: BriskAiResponse) {
+  if (response.replaceVisuals) return;
   if (response.scriptVersionQuery) return response.scriptVersionQuery;
   // Earlier replies stored on-screen copy against the visual version.
   if (response.visualVersionQuery && response.draft && !response.storyboardFrames?.length
@@ -19,24 +21,52 @@ export function scriptVisuals(response: BriskAiResponse, editedDraft = response.
   }
   // Older visual passes used numbered lines instead of frame records.
   const draft = response.draft ?? "";
-  if (!/\b(?:visuals?|imagery|storyboard|shots?)\b/i.test(response.body + "\n" + draft)) return [];
+  if (!response.replaceVisuals && !/\b(?:visuals?|imagery|storyboard|shots?)\b/i.test(response.body + "\n" + draft)) return [];
   const visuals: ScriptVisual[] = [];
   const line = /^[ \t]*(?:row[ \t]+)?(\d+)[ \t]*(?:[|:]|[.)][ \t]+|[–—-])[ \t]*/gim;
   const text = editedDraft ?? "";
   const matches = Array.from(text.matchAll(line));
-  if (!matches.length && text !== draft && text.trim()) {
+  if (!response.replaceVisuals && !matches.length && text !== draft && text.trim()) {
     const original = scriptVisuals(response);
     const captions = original.length === 1 ? [text.trim()] : text.split(/\n+/).map(value => value.trim()).filter(Boolean);
     return captions.length === original.length ? original.map((visual, index) => ({ ...visual, caption: captions[index] })) : [];
   }
   for (const [index, match] of matches.entries()) {
     const caption = text.slice(match.index + match[0].length, matches[index + 1]?.index).trim();
-    if (!caption) continue;
+    if (!caption && !response.replaceVisuals) continue;
     const rowNumber = Number(match[1]);
-    if (rowNumber < 1) return [];
-    visuals.push({ rowId: response.scriptRowIds?.[rowNumber - 1], rowNumber, caption });
+    const rowId = response.scriptRowIds?.[rowNumber - 1];
+    if (rowNumber < 1 || (response.replaceVisuals && !rowId)) return [];
+    visuals.push({ rowId, rowNumber, caption });
   }
   return visuals;
+}
+
+export function scriptVisualEdits(response: BriskAiResponse, draft = response.draft): ScriptVisualEdit[] {
+  if (!response.replaceVisuals || !response.scriptDescriptions) return [];
+  const previous = new Map(response.scriptDescriptions.map(({ id, visuals }) => [id, visuals]));
+  const edits = scriptVisuals(response, draft);
+  const replacements = new Map<string, ScriptVisualEdit>();
+  for (const { rowId, caption } of edits) {
+    if (!rowId || replacements.has(rowId)) return [];
+    const before = previous.get(rowId);
+    if (before === undefined) return [];
+    replacements.set(rowId, { rowId, before, description: caption });
+  }
+  return [...replacements.values()];
+}
+
+export function replaceScriptVisualDescriptions(rows: ScriptRow[], edits: ScriptVisualEdit[]): ScriptRow[] | null {
+  const current = new Map(rows.filter(row => !row.deletedMeta).map(row => [row.id, row.visuals]));
+  const replacements = new Map<string, string>();
+  for (const { rowId, before, description } of edits) {
+    if (replacements.has(rowId) || current.get(rowId) !== before) return null;
+    replacements.set(rowId, description);
+  }
+  return rows.map(row => {
+    const description = replacements.get(row.id);
+    return description === undefined || description === row.visuals ? row : { ...row, visuals: description };
+  });
 }
 
 export function insertScriptVisuals(rows: ScriptRow[], visuals: ScriptVisual[]): ScriptRow[] | null {

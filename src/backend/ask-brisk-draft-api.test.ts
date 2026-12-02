@@ -468,16 +468,30 @@ it("returns picture panels without directing notes or a replace-words action", a
 it("keeps written visual descriptions separate from sketches and Script words", async () => {
   const answer = "Here are the visual descriptions.";
   const draft = "1: A cat curled on a cushion";
-  const h = harness(true, true, 10_000_000_000, { answer, draft, scriptCopy: false, storyboardFrames: [], sources: [0] });
+  const prompt = "There are double up descriptions in the visuals cloumm. Can you clean it up";
+  const h = harness(true, true, 10_000_000_000, { answer, draft, scriptCopy: false, replaceVisuals: true, storyboardFrames: [], sources: [0] });
   h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });
   h.rpc.mockResolvedValueOnce({ data: { user_id: "studio-fixture", studio_memberships: [{ studio_id: budgetId, access_level: "studio_staff" }] }, error: null });
-  const response = await h.api(request({ ...stageTurn, prompt: "Give me written descriptions only." }), "stage");
+  const response = await h.api(request({ ...stageTurn, prompt }), "stage");
   expect(response.status).toBe(200);
   const result = await response.json();
-  expect(result).toMatchObject({ answer, draft, scriptCopy: false });
+  expect(result).toMatchObject({ answer, draft, scriptCopy: false, replaceVisuals: true });
   expect(result.storyboardFrames).toBeUndefined();
   const payload = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
-  expect(payload.instructions).toContain("one numbered entry per relevant visible Script row");
+  expect(payload.instructions).toContain("Handle this request as a Visuals column edit");
+  expect(payload.text.format.schema.required).toContain("replaceVisuals");
+});
+
+it("does not expose an insert action if a visual cleanup is returned as Script words or sketches", async () => {
+  const frame = { caption: "A cat on a cushion", silhouette: "M30 60 Q70 15 105 60 Z", lines: "" };
+  const h = harness(true, true, 10_000_000_000, { answer: "Here is a rewrite.", draft: "The cat curled up.", scriptCopy: true,
+    replaceVisuals: false, storyboardFrames: [frame], sources: [] });
+  h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });
+  h.rpc.mockResolvedValueOnce({ data: { user_id: "studio-fixture", studio_memberships: [{ studio_id: budgetId, access_level: "studio_staff" }] }, error: null });
+  const response = await h.api(request({ ...stageTurn, prompt: "Clean up the Visuals column." }), "stage");
+  const output = await response.json();
+  expect(output).toMatchObject({ draft: "", scriptCopy: false });
+  expect(output.storyboardFrames).toBeUndefined();
 });
 
 it("withholds an editable script during clarification and carries the question into the next turn", async () => {

@@ -26,7 +26,7 @@ import { usePrototypeViewer } from "@/components/prototype-state/usePrototypeVie
 import { usePrototypeScenario } from "@/components/prototype-scenarios/PrototypeScenarioContext";
 import { previousOpeningGuidance, previousFilmmakerInstructions, standardFilmmakerInstructions, studioFilmmakerInstructions } from "@/data/studio-ai-playbook";
 import { useAskBriskModel } from "./useAskBriskModel";
-import type { ScriptVisual } from "@/data/script-visuals";
+import type { ScriptVisual, ScriptVisualEdit } from "@/data/script-visuals";
 import type { InputAttachment } from "@/data/brief";
 import type { BriefAssistantState } from "@/data/ask-brisk";
 
@@ -56,6 +56,7 @@ export type BriskAiOpenRequest = {
 
 export type BriskAiResponseDraft = {
   visuals?: ScriptVisual[];
+  visualEdits?: ScriptVisualEdit[];
   draft: string;
   stage: BriskAiStage;
 };
@@ -75,6 +76,7 @@ type StageExcerpt = {
   versionQuery?: string;
   hasScriptWords?: boolean;
   scriptRowIds?: string[];
+  scriptDescriptions?: Array<{ id: string; visuals: string }>;
   sharedScript?: { version: string; save(): Promise<number> };
   sharedEdit?: { version: string; save(): Promise<number> };
   captureFrames?: () => Promise<string | undefined>;

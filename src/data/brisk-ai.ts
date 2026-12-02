@@ -92,6 +92,8 @@ export type BriskAiResponse = {
   connectMail?: boolean;
   videoProposal?: import("@/components/ai/studio-question").VideoProposal;
   storyboardFrames?: StoryboardSketch[];
+  replaceVisuals?: boolean;
+  scriptDescriptions?: Array<{ id: string; visuals: string }>;
   scriptRowIds?: string[];
   visualVersionQuery?: string;
   stageReply?: boolean;

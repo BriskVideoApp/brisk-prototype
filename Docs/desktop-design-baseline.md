@@ -10,6 +10,8 @@ The AI button on the Script selection toolbar opens the shared anchored Popover.
 
 On 2 December 2026, Tom approved suggested prompts beneath the Script chat. Small secondary Brisk buttons put an editable request in the composer. Show starting prompts for an empty Script, rewrite prompts for a draft, **Add visuals** once the Words column is filled, and ways to describe or refine the visuals after a visual pass. Apply words or visuals through the existing review actions.
 
+Tom requested that cleaning up visual descriptions edit the existing Visuals column. Describe visuals and Simplify visuals propose replacements for the affected rows. **Update visuals** applies the reviewed descriptions to the same Script version and rows, preserving the Words column, sketches and media. If a description changed since the request, ask for a fresh proposal.
+
 
 ## Custom audiences and tones · 27 November 2026
 

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { scriptVersions } from "./script";
-import { insertScriptVisuals, scriptVisuals, scriptWordsVersion } from "./script-visuals";
+import { insertScriptVisuals, replaceScriptVisualDescriptions, scriptVisualEdits, scriptVisuals, scriptWordsVersion } from "./script-visuals";
 
 const rows = scriptVersions[0].rows;
 const frame = { rowId: rows[1].id, caption: "House lights at dusk", lines: "M1 1L3 4", silhouette: "" };
@@ -33,4 +33,35 @@ it("routes an older on-screen words draft to its original Words column", () => {
   expect(scriptVisuals(response)).toEqual([]);
   expect(scriptWordsVersion({ ...response, body: "Here is a production plan." })).toBeUndefined();
   expect(scriptWordsVersion({ ...response, storyboardFrames: [frame] })).toBeUndefined();
+});
+
+const duplicateDescriptions = [
+  { ...rows[0], visuals: "Opening image.\nOpening image again." },
+  { ...rows[1], visuals: "Opening image again.", sketches: [frame] },
+  ...rows.slice(2),
+];
+const cleanupReply = { ...reply, replaceVisuals: true, body: "Here is the proposed cleanup.",
+  draft: "1: Opening image.\n2:", scriptVersionQuery: "?version=one",
+  scriptRowIds: duplicateDescriptions.map(row => row.id), scriptDescriptions: duplicateDescriptions };
+
+it("replaces reviewed descriptions by row identity and can clear one without removing artwork", () => {
+  const edits = scriptVisualEdits(cleanupReply);
+  expect(edits).toHaveLength(2);
+  const reordered = [...duplicateDescriptions].reverse();
+  const updated = replaceScriptVisualDescriptions(reordered, edits)!;
+  expect(updated.map(row => row.words)).toEqual(reordered.map(row => row.words));
+  expect(updated.at(-1)).toEqual({ ...duplicateDescriptions[0], visuals: "Opening image." });
+  expect(updated.at(-2)).toEqual({ ...duplicateDescriptions[1], visuals: "" });
+  expect(updated[0]).toBe(reordered[0]);
+  expect(scriptWordsVersion(cleanupReply)).toBeUndefined();
+});
+
+it("rejects stale, deleted, duplicate or unknown visual edit targets", () => {
+  const edits = scriptVisualEdits(cleanupReply, "1: Shorter opening.\n2: Closing image.");
+  expect(edits[0].description).toBe("Shorter opening.");
+  expect(scriptVisualEdits(cleanupReply, "1: New description.\n1: Another description.")).toEqual([]);
+  expect(scriptVisualEdits(cleanupReply, "99: Unknown row.")).toEqual([]);
+  expect(replaceScriptVisualDescriptions(duplicateDescriptions.slice(0, 1), edits)).toBeNull();
+  const changed = [duplicateDescriptions[0], { ...duplicateDescriptions[1], visuals: "A teammate’s change." }];
+  expect(replaceScriptVisualDescriptions(changed, edits)).toBeNull();
 });

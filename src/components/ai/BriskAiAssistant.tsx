@@ -26,7 +26,7 @@ import { clientNewVideoScriptProject } from "@/data/prototype-scenarios";
 import { StoryboardPicture } from "./StoryboardPicture";
 import { BriskPassageEditor, type PassageRewrite } from "./BriskPassageEditor";
 import { requestPassageRewrite } from "./requestPassageRewrite";
-import { scriptVisuals, scriptWordsVersion } from "@/data/script-visuals";
+import { scriptVisualEdits, scriptVisuals, scriptWordsVersion } from "@/data/script-visuals";
 import { scriptBriefContext } from "@/data/script-brief-context";
 import { briefClarifyingQuestions } from "@/data/brief";
 import {
@@ -73,8 +73,8 @@ function scriptQuickPrompts(hasWords: boolean, hasDraft: boolean, hasVisuals: bo
     { label: "Try an opening", prompt: "Write a short opening for this video from the Brief that makes the audience want to keep watching." },
   ];
   if (!hasDraft && hasVisuals) return [
-    { label: "Describe visuals", prompt: "Write short descriptions of the visuals, one per Script row. Use the latest sketches or visual notes where available. Give me written descriptions only." },
-    { label: "Simplify visuals", prompt: "Suggest a simpler storyboard for the current script. Use fewer images and keep the words as they are." },
+    { label: "Describe visuals", prompt: "Write a short description for each relevant row in the Visuals column. Use the latest sketches or notes where available. Replace the descriptions already there." },
+    { label: "Simplify visuals", prompt: "Clean up the Visuals column. Remove duplicate descriptions and keep one clear description for each affected row." },
     { label: "Use existing footage", prompt: "Tell me how we could use existing footage for this script. If you can’t see the footage, list the shots we’d need to look for." },
   ];
   const target = hasDraft ? "the latest draft in this chat" : "the Words column of this Script";
@@ -473,6 +473,8 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
         });
         if (!controller.signal.aborted) finishReply({ stageReply: true, firstScriptDraft, title: "", body: result.answer, draft: result.draft,
           storyboardFrames: result.storyboardFrames,
+          replaceVisuals: stage === "script" && result.replaceVisuals === true,
+          scriptDescriptions: stage === "script" && result.replaceVisuals === true ? stageExcerpt?.scriptDescriptions : undefined,
           scriptRowIds: stage === "script" && !result.scriptCopy ? stageExcerpt?.scriptRowIds : undefined,
           visualVersionQuery: stage === "script" && !result.scriptCopy ? stageExcerpt?.versionQuery : undefined,
           visualDirection: typeof result.visualDirection === "string" ? result.visualDirection : undefined,
@@ -876,10 +878,26 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     const reply = messages.find(message => message.id === messageId);
     if (reply?.role === "assistant" && reply.response.stageReply) {
       if (action === "retry") {
+        if (reply.response.replaceVisuals) {
+          const request = messages.slice(0, messages.indexOf(reply)).findLast(message => message.role === "user");
+          submitPrompt(request?.body ?? "Clean up the existing descriptions in the Visuals column.");
+          return;
+        }
         submitPrompt(reply.response.storyboardFrames?.length ? "Suggest another storyboard for these script words." : "Give me another version of this draft using the same project facts.\n" + reply.editableDraft);
         return;
       }
       if (action === "use" && stage === "script") {
+        if (reply.response.replaceVisuals) {
+          const visualEdits = scriptVisualEdits(reply.response, reply.editableDraft);
+          if (!visualEdits.length) {
+            setToast("Keep one numbered entry for each description you want to update.");
+            return;
+          }
+          if (canUseVisuals(reply.response) && applyResponseDraft({ stage, draft: "", visualEdits })) {
+            updateMessage(messageId, message => ({ ...message, status: "used" }));
+          }
+          return;
+        }
         if (scriptVisuals(reply.response).length) {
           const visuals = scriptVisuals(reply.response, reply.editableDraft);
           if (!visuals.length) {
@@ -1252,7 +1270,9 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
               ) : (
                 <Fragment key={message.id}><AssistantResponse
                   canApplyStageScript={canUseScriptDraft(message.response)}
-                  canApplyVisuals={stage === "script" && Boolean(scriptVisuals(message.response).length) && canUseVisuals(message.response)}
+                  canApplyVisuals={stage === "script" && Boolean(message.response.replaceVisuals
+                    ? scriptVisualEdits(message.response, message.editableDraft).length : scriptVisuals(message.response).length)
+                    && canUseVisuals(message.response)}
                   key={message.id}
                   message={message}
                   stage={conversationContext.stage}
@@ -1616,22 +1636,25 @@ function AssistantResponse({
     setCopyNotice("Draft selected. Use your browser’s Copy command.");
   }
 
-  const isVisualPass = stage === "script" && scriptVisuals(message.response).length > 0;
+  const updatesVisuals = stage === "script" && message.response.replaceVisuals === true;
+  const isVisualPass = updatesVisuals || (stage === "script" && scriptVisuals(message.response).length > 0);
   const copyOnly = message.response.stageReply && !isVisualPass && !canApplyStageScript;
   const firstDraftAction = message.response.firstScriptDraft && canApplyStageScript;
   const showCopy = message.response.draft && !isVisualPass && !firstDraftAction && (copyOnly || stage === "script");
-  const hasReviewableOutput = Boolean(message.response.draft) || isVisualPass;
+  const hasReviewableOutput = Boolean(message.response.draft) || (isVisualPass && !updatesVisuals);
+  const useLabel = updatesVisuals ? "Update visuals" : isVisualPass ? "Use visuals" : getPrimaryResponseAction(stage);
+  const successLabel = updatesVisuals ? "Visual descriptions updated" : isVisualPass ? "Visuals added to the script" : getResponseSuccessLabel(stage);
   const links = message.response.links?.filter(({ label }) => stage !== "script"
     || (label !== "Working Brief" && !label.startsWith("Saved Brief revision ")));
 
   const actions = (reviewing = false) => hasReviewableOutput ? (
     <div className="brisk-ai-response-actions">
       {message.status === "used" ? (
-        <span className="brisk-ai-response-status is-success label-xs-semibold"><DsIcon name="check-circle" size={14} />{isVisualPass ? "Visuals added to the script" : getResponseSuccessLabel(stage)}</span>
+        <span className="brisk-ai-response-status is-success label-xs-semibold"><DsIcon name="check-circle" size={14} />{successLabel}</span>
       ) : !copyOnly && (
         <Button className="brisk-ai-primary-response-action" size="S"
           disabled={reviewing || (isVisualPass && !canApplyVisuals) || Boolean(message.response.draft && !message.editableDraft.trim())}
-          onClick={() => onAction("use")}>{message.status === "using" ? "Adding..." : isVisualPass ? "Use visuals" : getPrimaryResponseAction(stage)}</Button>
+          onClick={() => onAction("use")}>{message.status === "using" ? "Adding..." : useLabel}</Button>
       )}
       {showCopy && <Button size="S" variant={copyOnly && message.status !== "used" ? "primary" : "ghost"}
         disabled={reviewing || !message.editableDraft.trim()} onClick={copyDraft}>Copy draft</Button>}
@@ -1665,7 +1688,7 @@ function AssistantResponse({
         <BriskPassageEditor inline value={message.editableDraft} onChange={onDraftChange} rewrite={rewrite}
           renderField={(menu, editor, reviewing) => <>
             <div className="brisk-ai-draft-output" ref={draftOutput}>
-              <div className="brisk-ai-draft-toolbar"><span className="label-xs-semibold">Draft</span>{menu}</div>
+              <div className="brisk-ai-draft-toolbar"><span className="label-xs-semibold">{updatesVisuals ? "Visual descriptions" : "Draft"}</span>{menu}</div>
               {editor}
             </div>
             {actions(reviewing)}

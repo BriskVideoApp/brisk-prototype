@@ -40,7 +40,7 @@ import type {
   ScriptAiPanelPreset,
   ScriptAiRowDraft,
 } from "@/components/script-ai/ScriptAiPanel";
-import { insertScriptVisuals } from "@/data/script-visuals";
+import { insertScriptVisuals, replaceScriptVisualDescriptions } from "@/data/script-visuals";
 import { useBriskAi, type BriskAiResponseDraft } from "@/components/ai/BriskAiContext";
 import {
   FloatingCommentShell,
@@ -376,6 +376,7 @@ export function ScriptPage({
   }, [registerScriptPromptContext, project.id, versionQuery, hasScriptWords, hasVisuals, scriptReady, previewVersionId, activeSubtabId]);
   useAskBriskStageSource(project.id, "script", () => scriptReady && !previewVersionId ? {
     scriptRowIds: visibleRows.map(row => row.id),
+    scriptDescriptions: visibleRows.map(({ id, visuals }) => ({ id, visuals })),
     hasScriptWords,
     sharedScript: connected ? { version: selectedVersion.id, save: () => shared.flush(sharedDocument) } : undefined,
     label: `Script ${selectedVersion.label}`, versionQuery, text: JSON.stringify({
@@ -1790,19 +1791,23 @@ export function ScriptPage({
     return true;
   };
 
-  applyAiDraftRef.current = ({ draft, visuals }) => {
-    if (!visuals?.length) return replaceWordsColumnWithAiDraft(draft);
+  applyAiDraftRef.current = ({ draft, visuals, visualEdits }) => {
+    if (!visuals?.length && !visualEdits?.length) return replaceWordsColumnWithAiDraft(draft);
     if (!guardEditable()) return false;
-    const nextRows = insertScriptVisuals(rows, visuals);
+    const nextRows = visualEdits?.length
+      ? replaceScriptVisualDescriptions(rows, visualEdits)
+      : insertScriptVisuals(rows, visuals ?? []);
     if (!nextRows) {
-      setToastMessage("These visuals no longer match the script rows. Ask Brisk for an updated visual pass.");
+      setToastMessage(visualEdits?.length
+        ? "The Visuals column changed. Ask Brisk for a new edit."
+        : "These visuals no longer match the script rows. Ask Brisk for an updated visual pass.");
       return false;
     }
     pushRows(nextRows);
     setActiveSubtabId("script");
     setVisualsOverride(true);
     setHasEditedThisSession(true);
-    setToastMessage("Visuals added to the script.");
+    setToastMessage(visualEdits?.length ? "Visual descriptions updated." : "Visuals added to the script.");
     return true;
   };
 
