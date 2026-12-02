@@ -5,17 +5,26 @@ import type { StudioBriefConfiguration } from "@/data/studio-onboard";
 
 export const draftBriefTool = "draft_brief_from_notes";
 export const briefDraftNotesLimit = 2400;
+const briefIntakeNotesLimit = 12_000;
 export const briefReferenceImageLimit = 96_000;
 export const briefSourceLinkLimit = 3;
 export const briefDraftFields = [
   "workingTitle", "description", "videoType", "platform", "purpose", "audience", "callToAction", "feeling", "liveFootage", "voiceover",
 ] as const;
 type DraftField = (typeof briefDraftFields)[number];
-export const briefQuestionFields = [...briefDraftFields, "deliverables", "deadline"] as const;
+const briefFormQuestionFields = [...briefDraftFields, "deliverables", "deadline"] as const;
+const storyQuestions = {
+  theme: "What angle do you want the story to take?",
+  keyPoints: "What are the most important points the video should cover?",
+  keyMessage: "What’s the one thing you want viewers to take away?",
+} as const;
+const storyFields = ["theme", "keyPoints", "keyMessage"] as const;
+export const briefQuestionFields = [...briefFormQuestionFields, ...storyFields] as const;
 type QuestionField = (typeof briefQuestionFields)[number];
 export type BriefFollowUp = { field: QuestionField; question: string };
 export type BriefDraftRequest = {
   notes: string;
+  clarify?: boolean;
   sourceLinks?: readonly string[];
   studioGuidance?: string;
   referenceNotes?: string;
@@ -31,7 +40,7 @@ export const briefVideoTypeNameLimit = maxStudioNameLength;
 
 export function briefDraftContext(fields: BriefFields, excluded?: readonly BriefFieldId[]) {
   const currentBrief: BriefDraftRequest["currentBrief"] = {};
-  for (const key of briefQuestionFields) {
+  for (const key of briefFormQuestionFields) {
     const field = fields[key];
     if (excluded?.includes(key) || isAiDraftGuess(field) || !field.value.trim()) continue;
     currentBrief[key] = field.value.trim().slice(0, 240);
@@ -55,15 +64,16 @@ export function validBriefSourceLink(value: unknown): value is string {
 
 export function parseBriefDraftRequest(input: unknown): BriefDraftRequest | null {
   const args = record(input);
-  if (!args || Object.keys(args).some(key => !["notes", "sourceLinks", "currentBrief", "referenceImage", "videoTypeOptions", "pendingQuestions", "studioGuidance", "projectName", "referenceNotes"].includes(key))
+  if (!args || Object.keys(args).some(key => !["notes", "clarify", "sourceLinks", "currentBrief", "referenceImage", "videoTypeOptions", "pendingQuestions", "studioGuidance", "projectName", "referenceNotes"].includes(key))
     || typeof args.notes !== "string") return null;
-  const { studioGuidance, projectName, referenceNotes } = args;
+  const { clarify, studioGuidance, projectName, referenceNotes } = args;
+  if (clarify !== undefined && typeof clarify !== "boolean") return null;
   if (referenceNotes !== undefined && (typeof referenceNotes !== "string" || referenceNotes.length > 6000)) return null;
   if (studioGuidance !== undefined && (typeof studioGuidance !== "string" || studioGuidance.length > maxPlaybookCharacters)) return null;
   if (projectName !== undefined && (typeof projectName !== "string" || projectName.length > 240)) return null;
   const notes = args.notes.trim();
   const encoder = new TextEncoder();
-  if (encoder.encode(notes).length > briefDraftNotesLimit) return null;
+  if (encoder.encode(notes).length > (clarify ? briefIntakeNotesLimit : briefDraftNotesLimit)) return null;
   const currentBrief = args.currentBrief === undefined ? {} : record(args.currentBrief);
   if (!currentBrief || Object.entries(currentBrief).some(([key, value]) =>
     !briefQuestionFields.some(field => key === field) || typeof value !== "string" || value.length > 240)
@@ -81,7 +91,7 @@ export function parseBriefDraftRequest(input: unknown): BriefDraftRequest | null
     || videoTypeOptions.some(name => !validStudioName(name)))) return null;
   const pendingQuestions = args.pendingQuestions === undefined ? undefined : parseBriefFollowUps(args.pendingQuestions);
   if (pendingQuestions && (!Array.isArray(args.pendingQuestions) || pendingQuestions.length !== args.pendingQuestions.length)) return null;
-  return { notes, sourceLinks: sourceLinks ? [...new Set(sourceLinks as string[])] : undefined,
+  return { notes, clarify, sourceLinks: sourceLinks ? [...new Set(sourceLinks as string[])] : undefined,
     referenceNotes, studioGuidance: studioGuidance?.trim(), projectName: projectName?.trim(), pendingQuestions, currentBrief, referenceImage, videoTypeOptions: videoTypeOptions?.map(name => name.trim()) };
 }
 
@@ -161,6 +171,20 @@ export function parseBriefFollowUps(value: unknown, currentBrief: BriefDraftRequ
     if (followUps.length === briefFollowUpLimit) break;
   }
   return followUps;
+}
+
+export function briefIntakeQuestions(proposed: BriefFollowUp[], remaining: BriefFollowUp[],
+  currentBrief: BriefDraftRequest["currentBrief"], answered: QuestionField[], deferred: QuestionField[], hasDraft: boolean) {
+  const open = (field: QuestionField) => !currentBrief?.[field]?.trim()
+    && !answered.includes(field) && !deferred.includes(field);
+  const story = storyFields.filter(open).map(field => ({ field, question: storyQuestions[field] }));
+  const editorial = proposed.filter(({ field }) => field === "audience" || field === "description" || Object.hasOwn(storyQuestions, field));
+  return {
+    ready: hasDraft && story.length === 0,
+    followUps: parseBriefFollowUps([
+      ...remaining, ...editorial, ...(hasDraft ? story : []), ...proposed,
+    ].filter(({ field }) => open(field))),
+  };
 }
 
 export function parseBriefDraftResult(value: unknown, videoTypeOptions?: readonly string[]): BriefDraftResult | null {

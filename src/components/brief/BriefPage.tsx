@@ -1082,7 +1082,9 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
       const notes = messages.flatMap(message => {
         if (message.scope === "project") return [];
         if (message.role === "client" && message.body !== briefSourceNote) return [`User: ${message.body.trim()}`];
-        if (message.tone === "question" && message.questionIndex === undefined) return [`Question from Brisk: ${message.body}`];
+        if (message.tone === "question" && message.questionIndex === undefined) {
+          return [`Question from Brisk: ${message.pendingQuestions?.[0]?.question ?? message.body}`];
+        }
         return [];
       }).filter(Boolean).join("\n");
       const sourceLinks = [...new Set(messages.flatMap(message => message.role !== "client" || message.scope === "project"
@@ -1090,7 +1092,7 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
         .filter(validBriefSourceLink).slice(-briefSourceLinkLimit);
       const lastReply = chatMessages.filter(message => message.role === "ai" && !message.scope &&
         (message.tone === "question" || message.tone === "draft-ready")).at(-1);
-      const pendingQuestions = lastReply?.pendingQuestions?.filter(({ field }) => !briefConfiguration?.excludedFieldIds.includes(field));
+      const pendingQuestions = lastReply?.pendingQuestions?.filter(({ field }) => !briefConfiguration?.excludedFieldIds.some(id => id === field));
       const currentBrief = briefDraftContext(briefFieldsRef.current, briefConfiguration?.excludedFieldIds);
       const refs = briefConfiguration?.excludedFieldIds.includes("referenceVideos") ? [] : [
         ...parseReferenceVideos(briefFieldsRef.current.referenceVideos.value),
@@ -1110,7 +1112,7 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
         }
         setBriefProgress(askQuestions ? (referenceImage ? "reviewing-reference" : "reviewing") : "drafting");
         const result = await requestAiDraft({
-          notes, sourceLinks: sourceLinks.length ? sourceLinks : undefined, currentBrief, pendingQuestions, referenceImage, videoTypeOptions: videoTypeNames,
+          notes, clarify: true, sourceLinks: sourceLinks.length ? sourceLinks : undefined, currentBrief, pendingQuestions, referenceImage, videoTypeOptions: videoTypeNames,
           projectName: project.name.slice(0, 240),
           studioGuidance: playbook.customInstructions, referenceNotes,
         });
@@ -1118,9 +1120,9 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
         const sourceWarning = unreadableSites.length
           ? `I couldn’t get the text from ${unreadableSites.join(", ")}. You can paste the part you want me to use.`
           : undefined;
-        pendingAiDraft.current = result.data ? result : null;
-        if (askQuestions || !result.data) {
-          const questions = result.followUps.filter(({ field }) => !briefConfiguration?.excludedFieldIds.includes(field));
+        const questions = result.followUps.filter(({ field }) => !briefConfiguration?.excludedFieldIds.some(id => id === field));
+        pendingAiDraft.current = result.data && !questions.length ? result : null;
+        if (askQuestions || !result.data || questions.length) {
           const reply = questions[0]?.question ?? (result.data ? briefDraftReadyMessage : "Add a little more about what you’d like the video to cover.");
           appendAiMessage([sourceWarning, result.acknowledgement, reply].filter(Boolean).join(" "), {
             tone: questions.length || !result.data ? "question" : "draft-ready",

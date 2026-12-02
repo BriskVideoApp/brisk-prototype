@@ -297,6 +297,67 @@ it("carries the unanswered decision forward even when the model supplies a draft
   expect(applyBriefDraftSuggestion(parsed.data!, previous, undefined, undefined, parsed.deferredFields).fields.callToAction.value).toBe("Subscribe");
 });
 
+it("continues a source-led interview after audience, and carries the chosen angle, points and message to Script", async () => {
+  const source = "https://example.test/election";
+  const readSources = vi.fn<typeof readBriefWebSources>().mockResolvedValue([
+    { href: source, title: "The new parliament", text: "A party becomes the official opposition. The new role brings responsibilities and resources." },
+  ]);
+  const audience = { field: "audience", question: "Who should this speak to first?" };
+  const angle = { field: "theme", question: "Should we focus on what the opposition role changes, or on how the party got there?" };
+  const points = { field: "keyPoints", question: "Which changes should the video explain first?" };
+  const takeaway = { field: "keyMessage", question: "What do you want supporters to take away from the story?" };
+  const input = { clarify: true, sourceLinks: [source] };
+  const remaining = async (turn: object, notes: string, pendingQuestions: unknown[]) => {
+    const h = harness(true, true, undefined, turn, { readSources });
+    const result = await h.api(request({ ...input, notes, pendingQuestions }));
+    expect(result.status).toBe(200);
+    return parseBriefDraftResult(await result.json())!;
+  };
+  const afterAudience = await remaining({
+    answeredFields: ["audience"], followUps: [angle],
+  }, "User: Party supporters.", [audience]);
+  expect(afterAudience.data).toBeNull();
+  expect(afterAudience.followUps[0]).toEqual(angle);
+
+  const afterAngle = await remaining({
+    answeredFields: ["audience", "theme"], followUps: [points],
+  }, "User: Party supporters.\nUser: What the role changes.", afterAudience.followUps);
+  expect(afterAngle.data).toBeNull();
+  expect(afterAngle.followUps[0]).toEqual(points);
+
+  const afterPoints = await remaining({
+    answeredFields: ["audience", "theme", "keyPoints"], followUps: [takeaway],
+  }, "User: Party supporters.\nUser: What the role changes.\nUser: Extra staff and the duties of the opposition.", afterAngle.followUps);
+  expect(afterPoints.data).toBeNull();
+  expect(afterPoints.followUps).toEqual([takeaway]);
+
+  const description = "Explain the new opposition role to supporters and why it increases accountability.\n\nKey points\nExtra staff\nOpposition duties";
+  const complete = await remaining({
+    audience: "Party supporters", description, answeredFields: ["audience", "theme", "keyPoints", "keyMessage"], followUps: [],
+  }, "User: Party supporters.\nUser: What the role changes.\nUser: Extra staff and the duties of the opposition.\nUser: The role increases accountability.", afterPoints.followUps);
+  expect(complete.followUps).toEqual([]);
+  expect(complete.data?.description).toBe(description);
+  const script = JSON.parse(scriptBriefContext(applyBriefDraftSuggestion(complete.data!)));
+  expect(script.fields).toContainEqual(expect.objectContaining({ value: description }));
+});
+
+it("asks about a missing story decision even when the provider skips it", async () => {
+  const h = harness(true, true, undefined, { answeredFields: ["audience"], followUps: [] });
+  const result = await h.api(request({ clarify: true, notes: "An explainer for supporters." }));
+  expect(parseBriefDraftResult(await result.json())).toMatchObject({
+    data: null, followUps: [{ field: "theme" }, { field: "keyPoints" }],
+  });
+});
+
+it("accepts choices supplied up front and deferrals without making the user repeat them", async () => {
+  const h = harness(true, true, undefined, { answeredFields: ["theme", "keyMessage"], deferredFields: ["keyPoints"], followUps: [] });
+  const result = await h.api(request({
+    clarify: true, notes: "Tell it from the volunteers’ perspective. We want viewers to see why the training matters. I’ll decide the key points later.\n" + notes.repeat(35),
+  }));
+  expect(result.status).toBe(200);
+  expect(parseBriefDraftResult(await result.json())).toMatchObject({ data: expect.any(Object), followUps: [], deferredFields: ["keyPoints"] });
+});
+
 it("passes the current project's creative preferences as user context without granting actions", async () => {
   const h = harness();
   const studioGuidance = "Start with a customer's own words.";
