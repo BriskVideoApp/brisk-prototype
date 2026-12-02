@@ -71,3 +71,12 @@ export function fingerprintScript(document: SharedScriptDocument | null) {
     return Object.fromEntries(Object.keys(object).sort().map(key => [key, object[key]]));
   });
 }
+
+
+export function getNextScriptVersionLabel(versions: ScriptVersion[]) {
+  const highest = versions.reduce((number, version) => {
+    const label = Number.parseInt(version.label.replace(/^v/iu, ""), 10);
+    return Number.isNaN(label) ? number : Math.max(number, label);
+  }, 0);
+  return `v${highest + 1}`;
+}

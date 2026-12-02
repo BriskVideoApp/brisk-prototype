@@ -766,3 +766,41 @@ it.each([
     if (status === 200) expect(await result.json()).toEqual({messages:[]});
   } finally { google.mockRestore(); }
 });
+
+it("plans a video draft and looks up distinct stock footage for its first two rows", async () => {
+  const rows = [
+    { words: "The garden is open.", visuals: "Wide community garden at dawn." },
+    { words: "Everyone can lend a hand.", visuals: "Hands planting seedlings." },
+  ];
+  const stockSearches = [{ row: 1, query: "community garden at dawn" }, { row: 2, query: "planting seedlings" }];
+  const h = harness(true, true, undefined, { rows, stockSearches, voiceover: "female" },
+    { getMagnificKey: () => "fixture-magnific" });
+  h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });
+  h.rpc.mockResolvedValueOnce({ data: stockAccess, error: null });
+  h.rpc.mockResolvedValueOnce({ data: { revision: 0, document: null }, error: null });
+  h.rpc.mockResolvedValueOnce({ data: stockAccess, error: null });
+  const openAi = h.fetcher.getMockImplementation()!;
+  h.fetcher.mockImplementation(async (destination, init) => {
+    const address = new URL(String(destination));
+    if (address.hostname !== "api.magnific.com") return openAi(destination, init);
+    const id = address.searchParams.get("term") === stockSearches[0].query ? 70000 : 70001;
+    return Response.json({ data: [{ id, name: "Garden footage", url: `https://www.magnific.com/free-video/garden_${id}`,
+      previews: [{ url: "https://v4.cdnpk.net/preview.mp4" }], item_subtype: "footage" }] });
+  });
+  const reply = await h.api(request({ ...stageTurn, videoDraft: true, prompt: "Make a video draft with two clips and a female voiceover." }), "stage");
+  expect(reply.status).toBe(200);
+  expect(await reply.json()).toMatchObject({ videoDraft: { rows, stockSearches, voiceover: "female", footage: [
+    { row: 1, clip: { id: 70000 } }, { row: 2, clip: { id: 70001 } },
+  ] } });
+  expect(h.rpc).toHaveBeenCalledWith("read_work_script", { p_studio: stageTurn.workspaceId, p_project: stageTurn.projectId }, expect.any(AbortSignal));
+  expect(h.fetcher).toHaveBeenCalledTimes(4);
+});
+
+it("checks Script access before dispatching any video draft generation or stock search", async () => {
+  const h = harness(true, true, undefined, {}, { getMagnificKey: () => "fixture-magnific" });
+  h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });
+  h.rpc.mockResolvedValueOnce({ data: stockAccess, error: null });
+  h.rpc.mockResolvedValueOnce({ data: null, error: { code: "42501" } });
+  expect((await h.api(request({ ...stageTurn, videoDraft: true }), "stage")).status).toBe(403);
+  expect(h.fetcher).not.toHaveBeenCalled();
+});

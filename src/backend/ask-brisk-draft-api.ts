@@ -17,6 +17,7 @@ import { createScopedBearerSessionPort, HttpError, readTestJsonBody } from "./ht
 import { withTestRequestDeadline } from "./test-request-deadline";
 import { readBriefWebSources } from "./brief-web-sources";
 import { productionStudioReady } from "./production-studio-config";
+import { readVideoDraftPlan } from "@/data/video-draft";
 import { hasMagnificKey, searchMagnificStock } from "./magnific-stock";
 
 const budgetIdPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -321,6 +322,23 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
             const replacement = parsed?.replacement;
             if (typeof replacement !== "string" || !replacement.trim()) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
             return response({ replacement: replacement.trim(), budget });
+          }
+          if (stageResult?.videoDraft) {
+            const plan = readVideoDraftPlan(parsed);
+            if (!plan) throw new HttpError(422, "VIDEO_DRAFT_EMPTY");
+            const key = options.getMagnificKey?.().trim();
+            const searches = await Promise.all(plan.stockSearches.map(async ({ row, query }) => ({
+              row, clips: hasMagnificKey(key) ? await searchMagnificStock(query, key!, signal, requestProvider).catch(() => []) : [],
+            })));
+            signal.throwIfAborted();
+            const used = new Set<number>();
+            const footage = searches.flatMap(({ row, clips }) => {
+              const clip = clips.find(candidate => !used.has(candidate.id) && candidate.preview);
+              if (!clip) return [];
+              used.add(clip.id);
+              return [{ row, clip }];
+            });
+            return response({ videoDraft: { ...plan, footage }, budget });
           }
           if (stockRows) {
             const row = stockRows.find(candidate => candidate.id === parsed?.rowId);

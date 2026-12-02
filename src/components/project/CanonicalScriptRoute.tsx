@@ -33,7 +33,7 @@ export function CanonicalScriptRoute({ projectId, query, mediaTranscripts = fals
   return (
     <Suspense fallback={null}>
       <ScriptPage
-        key={project.id}
+        key={getSingleValue(query.videoDraft) === "1" ? JSON.stringify([project.id, query.version]) : project.id}
         project={project}
         initialSubtab={mediaTranscripts ? "transcripts" : "script"}
         returnToScript={mediaTranscripts && getSingleValue(query.from) === "script"}

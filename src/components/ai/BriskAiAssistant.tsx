@@ -7,6 +7,11 @@ import { useProjectReferenceSources } from "@/components/studio-references/useSt
 import { maxPlaybookCharacters } from "@/data/studio-ai-playbook";
 import { briefReferenceImageLimit } from "@/backend/ask-brisk-draft";
 import { selectProjectBrief } from "@/data/prototype-state";
+import { workFor } from "@/data/studio-work";
+import { sharedScriptAccess } from "@/backend/shared-script";
+import { useMediaLibrary } from "@/components/media/MediaLibraryContext";
+import { requestsVideoDraft, videoDraftPrompt } from "@/data/video-draft";
+import { useVideoDraftRun } from "./useVideoDraftRun";
 import { askStudio, wantsMail, type StudioSource } from "./studio-question";
 import { StudioVideoProposal } from "./StudioVideoProposal";
 import { prepareGmail, connectGmail, disconnectGmail, type GmailSession } from "./studio-gmail";
@@ -146,7 +151,8 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const router = useRouter();
   const searchParams = useSearchParams();
   const { selectedRole } = usePrototypeRole();
-  const { studioPreviewAccess, getOnboardedBearer } = usePrototypeState();
+  const { studioPreviewAccess, productionStudioRole, getOnboardedBearer, withReferenceClient } = usePrototypeState();
+  const { addVoiceover } = useMediaLibrary();
   const { studio } = useStudioSettings();
   const {messages:timing, getDeliveryAgreement} = useProjectTiming();
   const {
@@ -216,6 +222,14 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   }), [conversationContext.clientName, conversationContext.projectName, conversationContext.stage, scope, studio.details.name]);
   const contextProject = model.projects.find((project) => project.id === conversationContext.projectId);
   const studioAccess = studioPreviewAccess === "ready" && selectedRole === "Studio Staff";
+  const workspaceId = model.state.session.activeWorkspaceId;
+  const { run: videoDraftRun, start: startVideoDraft, resume: resumeVideoDraft } = useVideoDraftRun(workspaceId, getOnboardedBearer, addVoiceover);
+  const visibleVideoDraft = scope === "current" && videoDraftRun?.projectId === contextProject?.id ? videoDraftRun : null;
+  const sharedWork = process.env.NEXT_PUBLIC_BRISK_SHARED_SCRIPT === "enabled" && studioAccess && !productionStudioRole
+    ? workFor(workspaceId) : undefined;
+  const canRunVideoDraft = Boolean(contextProject && scope === "current" && !isHistoricalConversation
+    && contextProject.id === routeContext.projectId && contextProject.id !== clientNewVideoScriptProject.id
+    && sharedWork?.hasProject(contextProject.id) && canActOnProject(model.viewer, contextProject, model.state, "edit", "script"));
   const studioScope = studioAccess && (scope === "everywhere" || (!conversationContext.projectId && scope !== "workload" && pathname !== "/today"));
   const scopedProjects = studioScope || scope === "everywhere" ? model.projects : scope === "workload" || !conversationContext.projectId ? model.workloadProjects : contextProject ? [contextProject] : [];
   const allScopedInsights = getAskInsights(scopedProjects, selectedRole === "Customer", model.priorities);
@@ -270,7 +284,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const shownContextSources = getCompactContextSources(chipSources, promotedSourceId).slice(0, 3);
   const previewIsAnchoredToChip = previewSource ? shownContextSources.some((source) => source.id === previewSource.id) : false;
   const hasConversationContent = (isSharedBrief ? briefMessages.length : messages.length) > 0
-    || isProcessing || isBriefReplyPending || conversationState !== "default";
+    || isProcessing || isBriefReplyPending || Boolean(visibleVideoDraft) || conversationState !== "default";
 
   const stage = conversationContext.stage;
   const isProductionStage = stage === "script" || stage === "storyboard" || stage === "shoot" || stage === "edit" || stage === "masters";
@@ -302,6 +316,38 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     const prompt = (requestedPrompt ?? inputValue).trim();
     if (conversationContext.projectId && !contextProject) return;
     if ((!prompt && !draft && !canSendBriefSources) || isProcessing || isBriefReplyPending) return;
+
+    if (!draft && !firstScriptDraft && canRunVideoDraft && contextProject && sharedWork && requestsVideoDraft(prompt)) {
+      if (videoDraftRun?.progress) return;
+      const projectId = contextProject.id;
+      const actor = model.state.session.activeUserId;
+      const brief = selectProjectBrief(model.state, projectId);
+      setInputValue("");
+      setAssistantView("panel");
+      setShowBriefing(false);
+      setConversationState("default");
+      startVideoDraft({
+        projectId, projectName: contextProject.name, prompt,
+        brief: brief ? scriptBriefContext({ fields: brief.fields, excludedFieldIds: brief.configuration.excludedFieldIds,
+          logline: briefStates[projectId]?.logline?.text }).slice(0, 10000) : "",
+        guidance: [playbook.customInstructions, selectedApproach.description, playbook.creativePrinciples,
+          playbook.productionPrinciples, playbook.alwaysConsider, playbook.avoid && `Avoid: ${playbook.avoid}`]
+          .filter(Boolean).join("\n").slice(0, maxPlaybookCharacters),
+        voicePreference: brief?.configuration.excludedFieldIds.includes("voiceover") ? "" : brief?.fields.voiceover.value ?? "",
+        access: sharedScriptAccess(withReferenceClient, workspaceId, projectId, actor, () => sharedWork.sync()),
+        flush: async () => {
+          const writer = getStageExcerpt(projectId, "script")?.sharedScript;
+          if (writer) return writer.save();
+          if (localStorage.getItem(`brisk-script-pending:${workspaceId}:${projectId}:${actor}`))
+            throw new Error("Open the Script and save your pending edits before starting the video draft.");
+          return 0;
+        },
+        openScript: href => {
+          if (getCurrentAiContext(window.location.pathname).projectId === projectId) router.push(href);
+        },
+      });
+      return;
+    }
 
     if (studioAccess && contextProject && scope==="current" && !draft &&
       (wantsMail(prompt) || /\b(across (?:the |my |our )?(?:studio|projects)|whole studio|how many videos|(?:project|studio) chat|what (?:do we have|needs me) today)\b/i.test(prompt))) {
@@ -545,7 +591,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
           : getAskProjectResponse(prompt, scopedProjects, allScopedInsights, selectedRole === "Customer");
       finishReply(response);
     }, 720);
-  }, [activeChatId, conversationContext, inputValue, isProcessing, isBriefReplyPending, manualSources, messages, selectedApproach, selectedRole, selectedSources, scopedProjects, scopedInsights, contextProject, isSharedBrief, getBriefHandler, handoffToBrief, router, setAssistantView, canEditBrief, visibleManualSources, setBriefState, briefStates, briefMessages, allScopedInsights, scope, studioPreviewAccess, getOnboardedBearer, getStageExcerpt, model.state, playbook, standardInstructions, composerSources, referenceSources, pendingBriefSources, canSendBriefSources, connectedStage, isProductionStage, stage, connectedStudio, gmail, timing, getDeliveryAgreement, studio.details.timezone, model.viewer, model.workloadProjects, studioAccess, studioScope, model.projects,sessionKey,setScope,pathname,stockThread]);
+  }, [activeChatId, conversationContext, inputValue, isProcessing, isBriefReplyPending, manualSources, messages, selectedApproach, selectedRole, selectedSources, scopedProjects, scopedInsights, contextProject, isSharedBrief, getBriefHandler, handoffToBrief, router, setAssistantView, canEditBrief, visibleManualSources, setBriefState, briefStates, briefMessages, allScopedInsights, scope, studioPreviewAccess, getOnboardedBearer, getStageExcerpt, model.state, playbook, standardInstructions, composerSources, referenceSources, pendingBriefSources, canSendBriefSources, connectedStage, isProductionStage, stage, connectedStudio, gmail, timing, getDeliveryAgreement, studio.details.timezone, model.viewer, model.workloadProjects, studioAccess, studioScope, model.projects,sessionKey,setScope,pathname,stockThread,canRunVideoDraft,sharedWork,videoDraftRun?.progress,startVideoDraft,withReferenceClient,workspaceId]);
   useEffect(()=>{
     if (!studioHandoff || scope!=="everywhere") return;
     setStudioHandoff(null);
@@ -596,7 +642,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   useEffect(() => {
     const thread = threadRef.current;
     if (thread) thread.scrollTo({ top: thread.scrollHeight, behavior: isSharedBrief ? "instant" : "smooth" });
-  }, [isProcessing, briefProgress, isSharedBrief, messages.length, briefMessages.length, view]);
+  }, [isProcessing, briefProgress, isSharedBrief, messages.length, briefMessages.length, visibleVideoDraft, view]);
 
   useEffect(() => {
     setSourcePickerView(null);
@@ -1046,9 +1092,12 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const suggestedPrompts = scriptContext && !inputValue.trim() && !isProcessing && !showBriefing && !reminder
     && !chooseReminder && !isHistoryOpen && !sourcePickerView && conversationState === "default"
     ? scriptQuickPrompts(scriptContext.hasWords, hasScriptDraft, scriptContext.hasVisuals || hasRequestedVisuals) : [];
-  const quickPrompts = stockThread && suggestedPrompts.length
+  const scriptPrompts = stockThread && suggestedPrompts.length
     ? [{ label: "Refine search", prompt: "Search Magnific for " }, ...suggestedPrompts.filter(item => item.label !== "Find stock footage")]
     : suggestedPrompts;
+  const quickPrompts = canRunVideoDraft && !inputValue.trim() && !isProcessing && !isBriefReplyPending
+    && !videoDraftRun?.progress && !showBriefing && !reminder && !chooseReminder && !isHistoryOpen && !sourcePickerView
+    ? [{ label: "Create a video draft", prompt: videoDraftPrompt }, ...scriptPrompts] : scriptPrompts;
   const sendComposerPrompt = () => submitPrompt(undefined, false, undefined,
     Boolean(scriptContext && !scriptContext.hasWords && !hasScriptDraft && inputValue.trim() === draftScriptWords.prompt));
   const currentStageLabel = contextProject?.assistantStages.find((stage) => stage.key === conversationContext.stage)?.label ?? "project";
@@ -1060,7 +1109,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const composer = (
     <div className="brisk-ai-composer">
       {quickPrompts.length > 0 && (
-        <div className="brisk-ai-quick-prompts" role="group" aria-label="Suggested Script prompts">
+        <div className="brisk-ai-quick-prompts" role="group" aria-label="Suggested prompts">
           {quickPrompts.map(({ label, prompt }) => (
             <Button key={label} size="S" variant="ghost" onClick={() => {
               setInputValue(prompt);
@@ -1351,10 +1400,33 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
             )}
             {isProcessing ? <BriskAiProgress label={isDraftingScriptWords ? "I’ll draft just the words first…" : `${assistantName} is reviewing the request…`} /> : null}
             </> : null}
+            {!showBriefing && !reminder && !chooseReminder && visibleVideoDraft && (
+              <section aria-label="Video draft activity">
+                <article className="brisk-ai-message is-user" aria-label="You">
+                  <p className="paragraph-s">{visibleVideoDraft.prompt}</p>
+                </article>
+                {visibleVideoDraft.progress && <BriskAiProgress label={visibleVideoDraft.progress} />}
+                <article className="brisk-ai-message is-assistant" aria-label={assistantName}>
+                  {visibleVideoDraft.draft && <p className="paragraph-s">
+                    {visibleVideoDraft.draft.label} is saved with words and visual directions.
+                    {visibleVideoDraft.draft.footage > 0 && ` Added ${visibleVideoDraft.draft.footage} stock ${visibleVideoDraft.draft.footage === 1 ? "clip" : "clips"} for review.`}
+                    {visibleVideoDraft.draft.searched > visibleVideoDraft.draft.footage && " Some planned shots still need footage."}
+                    {visibleVideoDraft.mediaHref && " The voiceover is ready in Media."}
+                  </p>}
+                  {visibleVideoDraft.error && <p className="paragraph-s" role="alert">{visibleVideoDraft.error}</p>}
+                  {visibleVideoDraft.draft && <div className="brisk-ai-response-actions">
+                    <Link href={visibleVideoDraft.draft.scriptHref} className="label-s-semibold">Open Script</Link>
+                    {visibleVideoDraft.mediaHref && <Link href={visibleVideoDraft.mediaHref} className="label-s-semibold">Open voiceover in Media</Link>}
+                    {visibleVideoDraft.error && visibleVideoDraft.draft.voice && !visibleVideoDraft.mediaHref && canRunVideoDraft
+                      && <Button variant="ghost" size="S" onClick={resumeVideoDraft}>Finish voiceover</Button>}
+                  </div>}
+                </article>
+              </section>
+            )}
           </div>
           {connectedStudio && gmail && <Button size="S" variant="ghost" onClick={()=>{disconnectGmail(gmail);emailContext.current=null;setMailSession(null);}}>Disconnect Gmail · {gmail.account}</Button>}
           {connectedStudio && mailError && <p role="alert">{mailError}</p>}
-          {hasConversationContent && !connectedStudio && !isConnectedBrief && !connectedStage ? <p className="ask-brisk-demo-note label-xs">Prototype assistant · mock answers</p> : null}
+          {hasConversationContent && !visibleVideoDraft && !connectedStudio && !isConnectedBrief && !connectedStage ? <p className="ask-brisk-demo-note label-xs">Prototype assistant · mock answers</p> : null}
           {composer}
         </aside>
       ) : null}

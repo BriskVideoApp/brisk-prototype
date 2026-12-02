@@ -1,5 +1,9 @@
 # Approved desktop design baseline
 
+## Create a video draft · 3 December 2026
+
+In Studio Preview, a Studio teammate can ask Brisk to create a video draft for the current project. The **Create a video draft** prompt uses the existing Brisk composer. One request uses the saved Brief and Studio Playbook, saves a new working Script version, adds playable Magnific references to matching Visuals rows, and saves the requested voiceover in Media. Brisk opens the new version when the run finishes. The activity shows progress and links to the saved Script and audio. If a provider fails after the Script saves, offer the saved Script and let the filmmaker finish the voiceover in the open session. Earlier Script versions and the Brief remain available. Preview voiceovers play in the browser that generated them.
+
 ## Script starting choice · 27 November 2026
 
 Tom requested a centred starting choice like the Brief intake for an empty Script. Use the existing Brief landing heading and shared buttons. Write from scratch opens the Words editor at the first line. Draft with Brisk opens the project’s Script conversation to propose a first draft for review. Existing scripts open directly in the editor.

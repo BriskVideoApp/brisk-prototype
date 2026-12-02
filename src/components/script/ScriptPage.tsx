@@ -73,7 +73,7 @@ import { DsIcon, type DsIconName } from "@/components/video-review/DsIcon";
 import type { User } from "@/components/video-review/types";
 import { mediaAssets } from "@/data/media";
 import { type SharedScriptDocument,
-  type ScriptVersionMeta, type VersionLatestAction, type VersionRoleLabel } from "@/data/shared-script";
+  getNextScriptVersionLabel, type ScriptVersionMeta, type VersionLatestAction, type VersionRoleLabel } from "@/data/shared-script";
 import { recoverLegacyScriptDraft } from "@/data/project-legacy-recovery";
 import {
   initialScriptComments,
@@ -1301,7 +1301,7 @@ export function ScriptPage({
 
   const createNewScriptDocument = () => {
     const nextRows: ScriptRow[] = [];
-    const nextLabel = getNextVersionLabel(versions);
+    const nextLabel = getNextScriptVersionLabel(versions);
     const nextVersion = createScriptVersion(
       nextLabel,
       nextRows,
@@ -1332,7 +1332,7 @@ export function ScriptPage({
       return;
     }
 
-    const nextLabel = getNextVersionLabel(versions);
+    const nextLabel = getNextScriptVersionLabel(versions);
     const nextVersion = createScriptVersion(
       nextLabel,
       sourceVersion.rows,
@@ -1493,7 +1493,7 @@ export function ScriptPage({
       return;
     }
 
-    const nextLabel = getNextVersionLabel(versions);
+    const nextLabel = getNextScriptVersionLabel(versions);
     const nextVersion = createScriptVersion(
       nextLabel,
       restoreCandidate.rows,
@@ -1711,7 +1711,7 @@ export function ScriptPage({
 
   const createScriptDocumentFromAi = (draftRows: ScriptAiRowDraft[]) => {
     const nextRows = createRowsFromAiDrafts(draftRows);
-    const nextLabel = getNextVersionLabel(versions);
+    const nextLabel = getNextScriptVersionLabel(versions);
     const nextVersion = createScriptVersion(
       nextLabel,
       nextRows,
@@ -2804,7 +2804,7 @@ export function ScriptPage({
       ) : null}
 
       {restoreCandidate ? (
-        <ConfirmationDialog title={`Restore ${restoreCandidate.label} as a new version?`} description={`Your current ${selectedVersion.label} will be preserved in the history. ${restoreCandidate.label} will be duplicated and become the new current version (${getNextVersionLabel(versions)}).`} confirmLabel={`Restore as ${getNextVersionLabel(versions)}`} onCancel={() => setRestoreCandidateId(null)} onConfirm={restoreVersionAsNew} />
+        <ConfirmationDialog title={`Restore ${restoreCandidate.label} as a new version?`} description={`Your current ${selectedVersion.label} will be preserved in the history. ${restoreCandidate.label} will be duplicated and become the new current version (${getNextScriptVersionLabel(versions)}).`} confirmLabel={`Restore as ${getNextScriptVersionLabel(versions)}`} onCancel={() => setRestoreCandidateId(null)} onConfirm={restoreVersionAsNew} />
       ) : null}
 
       {deleteCandidate ? (
@@ -3175,15 +3175,6 @@ function getVersionHistoryBaseTitle(version: ScriptVersion) {
   return version.snapshotName
     .replace(/^Script\s+/iu, "")
     .replace(/\s-\s(?:Current|Master|Internal|Studio approved|Customer approved|Approved|approved)$/iu, "");
-}
-
-function getNextVersionLabel(versions: ScriptVersion[]) {
-  const highestVersionNumber = versions.reduce((highestNumber, version) => {
-    const versionNumber = Number.parseInt(version.label.replace(/^v/iu, ""), 10);
-    return Number.isNaN(versionNumber) ? highestNumber : Math.max(highestNumber, versionNumber);
-  }, 0);
-
-  return `v${highestVersionNumber + 1}`;
 }
 
 function getScriptSubtabFromLocation(): ScriptSubtabId {
