@@ -1062,7 +1062,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
       {quickPrompts.length > 0 && (
         <div className="brisk-ai-quick-prompts" role="group" aria-label="Suggested Script prompts">
           {quickPrompts.map(({ label, prompt }) => (
-            <Button key={label} size="S" variant="secondary" onClick={() => {
+            <Button key={label} size="S" variant="ghost" onClick={() => {
               setInputValue(prompt);
               promptRef.current?.focus();
             }}>{label}</Button>
