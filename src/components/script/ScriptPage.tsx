@@ -40,7 +40,8 @@ import type {
   ScriptAiPanelPreset,
   ScriptAiRowDraft,
 } from "@/components/script-ai/ScriptAiPanel";
-import { attachMagnificClip, insertScriptVisuals, replaceScriptVisualDescriptions } from "@/data/script-visuals";
+import { attachMagnificClip, changeScriptSketch, insertScriptVisuals, readStoryboardSketch, replaceScriptVisualDescriptions } from "@/data/script-visuals";
+import type { StoryboardSketch } from "@/data/brisk-ai";
 import { useBriskAi, type BriskAiResponseDraft } from "@/components/ai/BriskAiContext";
 import {
   FloatingCommentShell,
@@ -2266,11 +2267,44 @@ export function ScriptPage({
     passage: rewriteRow.words.slice(rewriteRange.start, rewriteRange.end),
     after: rewriteRow.words.slice(rewriteRange.end),
   };
-  const canRewrite = studioPreviewAccess === "ready" && !isPreviewingVersion && !isScriptApproved
+  const canEditCurrentScript = !isPreviewingVersion && !isScriptApproved
     && canActOnProject(viewer, project, prototypeState, "edit", "script");
+  const canRewrite = studioPreviewAccess === "ready" && canEditCurrentScript;
   const voicePreferences = voiceoverOpen
     ? parseVoiceoverValue(selectProjectBrief(prototypeState, project.id)?.fields.voiceover?.value ?? "")
     : null;
+
+  function applySketchEdit(rowId: string, index: number, original: StoryboardSketch, replacement: StoryboardSketch | null) {
+    if (!canEditCurrentScript || !guardEditable()) return false;
+    const next = changeScriptSketch(rows, rowId, index, original, replacement);
+    if (!next) return false;
+    pushRows(next);
+    setHasEditedThisSession(true);
+    setToastMessage(replacement ? "Storyboard sketch updated." : "Storyboard sketch removed.");
+    requestAnimationFrame(() => visualInputRefs.current.get(rowId)?.focus({ preventScroll: true }));
+    return true;
+  }
+
+  async function redrawSketch(row: ScriptRow, frame: StoryboardSketch, prompt: string, signal: AbortSignal) {
+    const token = await getOnboardedBearer();
+    if (!token) throw new Error("Sign in to Brisk to redraw this sketch.");
+    const sharedScriptRevision = connected ? await shared.flush(sharedDocument) : undefined;
+    const reply = await fetch("/api/test/ask-brisk/stage", {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ workspaceId: studioId, projectId: project.id, projectName: project.name.slice(0, 240), stage: "script",
+        prompt, studioGuidance: "", records: [], history: [], sharedScriptRevision,
+        sharedScriptVersion: connected ? selectedVersion.id : undefined,
+        sketchEdit: { rowId: row.id, frame, words: row.words.slice(0, 1500), visuals: row.visuals.slice(0, 1500) } }),
+      signal, redirect: "error", mode: "same-origin", cache: "no-store",
+    });
+    const result = await reply.json().catch(() => null);
+    if (result?.error?.code === "SCRIPT_CHANGED") throw new Error("A teammate updated the Script. Reload it and try again.");
+    if (!reply.ok) throw new Error("Brisk couldn’t redraw this sketch. Try again.");
+    const sketch = readStoryboardSketch(result?.sketch);
+    if (sketch?.rowId !== row.id) throw new Error("Brisk didn’t return a sketch for this row. Try again.");
+    if (sketch.lines === frame.lines && sketch.silhouette === frame.silhouette) throw new Error("Brisk returned the same sketch. Try again.");
+    return sketch;
+  }
 
   return (
     <main className={`script-shell script-density-${density} ${isCustomer ? "customer" : "studio"} ${activeSubtabId === "transcripts" ? "transcripts-active" : "script-ai-entry-active"} ${isCommentsOverviewOpen ? "comments-overview-open" : ""}`}>
@@ -2350,6 +2384,11 @@ export function ScriptPage({
             areVisualsVisible={areVisualsVisible}
             selectedRowIds={selectionState.selectedRowIds}
             showChanges={showChanges}
+            sketchEditor={canEditCurrentScript ? {
+              versionId: selectedVersion.id,
+              change: applySketchEdit,
+              redraw: canRewrite && selectedRole === "Studio Staff" ? redrawSketch : undefined,
+            } : undefined}
             wordInputRefs={wordInputRefs}
             visualInputRefs={visualInputRefs}
             onAddMediaItem={addMediaItem}

@@ -5,6 +5,30 @@ import { magnificUrl, type MagnificClipReference } from "./stock-footage";
 export type ScriptVisual = { rowId?: string; rowNumber?: number; caption: string; sketch?: StoryboardSketch };
 export type ScriptVisualEdit = { rowId: string; before: string; description: string };
 
+export function readStoryboardSketch(value: unknown): StoryboardSketch | null {
+  if (!value || typeof value !== "object") return null;
+  const { rowId, caption, silhouette, lines } = value as Partial<StoryboardSketch>;
+  const path = /^(?:[Mm][MmLlHhVvQqTtCcSsAaZz0-9.,+\s-]*)?$/u;
+  if (typeof caption !== "string" || !caption.trim() || caption.length > 96
+    || typeof silhouette !== "string" || silhouette.length > 1200 || !path.test(silhouette)
+    || typeof lines !== "string" || lines.length > 1200 || !path.test(lines)
+    || !(silhouette.trim() || lines.trim())) return null;
+  return { ...(typeof rowId === "string" && rowId ? { rowId } : {}), caption: caption.trim(), silhouette, lines };
+}
+
+export function changeScriptSketch(rows: ScriptRow[], rowId: string, index: number, original: StoryboardSketch,
+  replacement: StoryboardSketch | null): ScriptRow[] | null {
+  const row = rows.find(item => item.id === rowId && !item.deletedMeta);
+  const sketches = row?.sketches;
+  const current = sketches?.[index];
+  if (!current || !sketches || current.caption !== original.caption || current.silhouette !== original.silhouette
+    || current.lines !== original.lines || current.rowId !== original.rowId) return null;
+  const next = [...sketches];
+  if (replacement) next[index] = { ...replacement, rowId };
+  else next.splice(index, 1);
+  return rows.map(item => item === row ? { ...item, sketches: next } : item);
+}
+
 export function attachMagnificClip(rows: ScriptRow[], rowId: string, clip: MagnificClipReference): ScriptRow[] | null {
   const row = rows.find(item => item.id === rowId && !item.deletedMeta);
   const url = magnificUrl(clip.url);

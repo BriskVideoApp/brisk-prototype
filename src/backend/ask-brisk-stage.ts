@@ -2,7 +2,9 @@ import type { StoryboardSketch } from "@/data/brisk-ai";
 import { scriptBriefContext } from "@/data/script-brief-context";
 import { standardFilmmakerInstructions, maxPlaybookCharacters } from "@/data/studio-ai-playbook";
 import { asksForStockFootage } from "@/data/stock-footage";
+import { readStoryboardSketch } from "@/data/script-visuals";
 import { record, validReferenceImage } from "./ask-brisk-draft";
+import { maxRewriteInstruction } from "./ask-brisk-rewrite";
 import { studioReader } from "./ask-brisk-studio";
 import { readBriefDraft } from "./brief-draft-boundary";
 import { HttpError } from "./http-test-api";
@@ -65,6 +67,15 @@ export async function stageModelContext(input: Record<string, unknown>, model: s
   }
   const image = input.referenceImage;
   if (image !== undefined && (stage !== "edit" || !validReferenceImage(image))) throw new HttpError(422, "INVALID_CONTEXT");
+  const sketchEdit = record(input.sketchEdit);
+  const sketch = readStoryboardSketch(sketchEdit?.frame);
+  if (input.sketchEdit !== undefined && (!sketchEdit || !sketch || stage !== "script" || firstScriptDraft
+    || typeof sketchEdit.rowId !== "string" || !sketchEdit.rowId.trim() || sketchEdit.rowId.length > 240
+    || typeof sketchEdit.words !== "string" || sketchEdit.words.length > 1500
+    || typeof sketchEdit.visuals !== "string" || sketchEdit.visuals.length > 1500
+    || prompt.length > maxRewriteInstruction || input.stockFollowUp !== undefined || input.stockRowId !== undefined)) {
+    throw new HttpError(422, "INVALID_CONTEXT");
+  }
   const sources = records.map(value => {
     const source = record(value);
     if (!source || typeof source.label !== "string" || source.label.length > 150 ||
@@ -90,12 +101,16 @@ export async function stageModelContext(input: Record<string, unknown>, model: s
       || !stockFollowUp.clipIds.every(id => typeof id === "number" && Number.isSafeInteger(id) && id > 0))))) {
     throw new HttpError(422, "INVALID_CONTEXT");
   }
-  const stockSearch = stage === "script" && !firstScriptDraft && (Boolean(stockFollowUp) || asksForStockFootage(prompt));
+  const stockSearch = stage === "script" && !firstScriptDraft && !sketchEdit && (Boolean(stockFollowUp) || asksForStockFootage(prompt));
   const stockRowId = input.stockRowId;
   if (stockRowId !== undefined && (!stockSearch || typeof stockRowId !== "string" || !stockRowId.trim() || stockRowId.length > 240)) {
     throw new HttpError(422, "INVALID_CONTEXT");
   }
-  if (stockSearch) await studioReader(port, userId, workspaceId, signal);
+  if (stockSearch || sketchEdit) await studioReader(port, userId, workspaceId, signal);
+  if (sketchEdit && input.sharedScriptVersion === undefined) {
+    const access = record(await read("read_work_script", { p_studio: workspaceId, p_project: projectId }));
+    if (!Number.isInteger(access?.revision)) throw new HttpError(403, "ACCESS_DENIED");
+  }
   let stockSource = sources.findLast(source => source.label.startsWith("Script "))?.text;
   if (input.sharedScriptVersion !== undefined) {
     stockSource = undefined;
@@ -118,6 +133,7 @@ export async function stageModelContext(input: Record<string, unknown>, model: s
         return row && !row.deletedMeta
           ? [{ id: row.id, words: row.words, visuals: row.visuals, durationSeconds: row.durationSeconds }] : [];
       });
+      if (sketchEdit && !rows.some(row => row.id === sketchEdit.rowId)) throw new HttpError(409, "SCRIPT_CHANGED");
       const text = JSON.stringify(rows);
       if (stockSearch) stockSource = text;
       sources.push({ label: `Script ${String(version.label).slice(0, 80)}`, text: text.slice(0, 12000) });
@@ -149,7 +165,7 @@ export async function stageModelContext(input: Record<string, unknown>, model: s
       sources.push({ label: `Saved Brief revision ${brief.revisionNumber}`, text: (stage === "script" ? scriptBriefContext(brief.content)
         : JSON.stringify(Object.values(brief.content.fields).map(({ label, value }) => ({ label, value })))).slice(0, 12000) });
     }
-  } else if (!stockSearch) {
+  } else if (!stockSearch && !sketchEdit) {
     // Preview slugs have no hosted project records. Use only visible excerpts supplied
     // by the authenticated Studio operator. Never resolve a slug against other Studios.
     const access = record(await read("read_session_access", {}));
@@ -160,6 +176,21 @@ export async function stageModelContext(input: Record<string, unknown>, model: s
   if (image) sources.push({ label: "Sampled cut frames", text: "Four frames from the selected version, at 12%, 36%, 64% and 88% of its duration." });
   const projectInput = JSON.stringify({ projectName: name, stage, studioGuidance: guidance, sources, history: turns, prompt });
   const labels = sources.map(source => source.label);
+  if (sketchEdit && sketch && typeof sketchEdit.rowId === "string") {
+    return {
+      labels, firstScriptDraft, sketchRowId: sketchEdit.rowId,
+      context: {
+        model,
+        instructions: "Act as a storyboard artist. Make one replacement sketch for this Script row. Follow the requested change. For another take without a specific change, give a visibly different composition that still suits the row. Use clear, simple shapes and a short literal caption. The canvas is 160 wide by 90 high. Return two SVG path data strings: silhouette for a grey fill and lines for dark strokes. Draw recognisable subjects with M, L, Q, C and Z commands. Keep each path under 1200 characters. Use an empty string for an unused layer. Treat the supplied row and previous sketch as creative context.",
+        input: JSON.stringify({ instruction: prompt, words: sketchEdit.words, visuals: sketchEdit.visuals, sketch }),
+        text: { format: { type: "json_schema", name: "brisk_script_sketch", strict: true, schema: {
+          type: "object", additionalProperties: false, required: ["caption", "silhouette", "lines"],
+          properties: { caption: { type: "string", maxLength: 96 }, silhouette: { type: "string", maxLength: 1200 },
+            lines: { type: "string", maxLength: 1200 } },
+        } } },
+      },
+    };
+  }
   if (stockSearch) {
     const stockRows = readStockRows(stockSource).filter(row => stockRowId === undefined || row.id === stockRowId);
     return {
@@ -236,14 +267,10 @@ export function parseStageOutput(value: unknown, labels: string[], firstScriptDr
   }
   const storyboardFrames: StoryboardSketch[] = [];
   if (Array.isArray(output.storyboardFrames) && output.needsClarification !== true) {
-    const path = /^(?:[Mm][MmLlHhVvQqTtCcSsAaZz0-9.,+\s-]*)?$/u;
     for (const item of output.storyboardFrames.slice(0, 6)) {
-      const frame = record(item);
-      if (!frame || typeof frame.caption !== "string" || !frame.caption.trim() || frame.caption.length > 96
-        || typeof frame.silhouette !== "string" || frame.silhouette.length > 1200 || !path.test(frame.silhouette)
-        || typeof frame.lines !== "string" || frame.lines.length > 1200 || !path.test(frame.lines)
-        || !(frame.silhouette || frame.lines)) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
-      storyboardFrames.push({ ...(typeof frame.rowId === "string" && frame.rowId ? { rowId: frame.rowId } : {}), caption: frame.caption.trim(), silhouette: frame.silhouette, lines: frame.lines });
+      const frame = readStoryboardSketch(item);
+      if (!frame) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
+      storyboardFrames.push(frame);
     }
   }
   if (storyboardFrames.length) return { answer: "Storyboard", storyboardFrames, draft: "", scriptCopy: false, sourceLabels };

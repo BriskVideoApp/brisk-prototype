@@ -72,23 +72,35 @@ export function ScriptSelectionRewrite({ target, rewrite, onApply, trigger }: {
             <p className="paragraph-s">{replacement}</p>
           </div>
         </div>}
-        <div className="brief-rewrite-prompt">
-          <textarea className="brief-rewrite-instruction paragraph-s" rows={1}
-            aria-label={replacement ? "Refine these words" : "How should Brisk rewrite these words?"}
-            placeholder={replacement ? "Ask for another change…" : "Ask for a change…"}
-            value={instruction} maxLength={maxRewriteInstruction} readOnly={busy}
-            onChange={event => setInstruction(event.target.value)}
-            onKeyDown={event => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                void send();
-              }
-            }} />
-          <AskBriskSendButton busy={busy} disabled={!instruction.trim()} onClick={() => void send()} />
-        </div>
+        <ScriptAnnotationPrompt instruction={instruction} busy={busy} followUp={Boolean(replacement)}
+          label={replacement ? "Refine these words" : "How should Brisk rewrite these words?"}
+          onChange={setInstruction} onSend={() => void send()} />
         {busy && <BriskAiProgress label="Rewriting selected words…" />}
         {error && <p className="paragraph-s" role="alert">{error}</p>}
       </div>
     </Popover>
   );
+}
+
+export function ScriptAnnotationPrompt({ instruction, busy, followUp, label, onChange, onSend }: {
+  instruction: string;
+  busy: boolean;
+  followUp: boolean;
+  label: string;
+  onChange: (value: string) => void;
+  onSend: () => void;
+}) {
+  return <div className="brief-rewrite-prompt">
+    <textarea className="brief-rewrite-instruction paragraph-s" rows={1}
+      aria-label={label} placeholder={followUp ? "Ask for another change…" : "Ask for a change…"}
+      value={instruction} maxLength={maxRewriteInstruction} readOnly={busy}
+      onChange={event => onChange(event.target.value)}
+      onKeyDown={event => {
+        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          if (!busy && instruction.trim()) onSend();
+        }
+      }} />
+    <AskBriskSendButton busy={busy} disabled={!instruction.trim()} onClick={onSend} />
+  </div>;
 }

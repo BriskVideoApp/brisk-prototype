@@ -1,10 +1,21 @@
 import { expect, it } from "vitest";
 import { scriptVersions } from "./script";
-import { attachMagnificClip, insertScriptVisuals, replaceScriptVisualDescriptions, scriptVisualEdits, scriptVisuals, scriptWordsVersion } from "./script-visuals";
+import { attachMagnificClip, changeScriptSketch, insertScriptVisuals, replaceScriptVisualDescriptions, scriptVisualEdits, scriptVisuals, scriptWordsVersion } from "./script-visuals";
 
 const rows = scriptVersions[0].rows;
 const frame = { rowId: rows[1].id, caption: "House lights at dusk", lines: "M1 1L3 4", silhouette: "" };
 const reply = { stageReply: true, title: "", body: "Storyboard", citations: [] };
+
+it("replaces or removes one pictured sketch while preserving row text, media and other sketches", () => {
+  const second = { ...frame, caption: "The crowd", lines: "M3 3L12 12" };
+  const first = { ...rows[1], sketches: [frame, second] };
+  const script = [rows[0], first];
+  const replacement = { ...frame, rowId: "wrong-row", caption: "Outside at night", lines: "M8 8L16 16" };
+  const changed = changeScriptSketch(script, first.id, 0, frame, replacement)!;
+  expect(changed).toEqual([rows[0], { ...first, sketches: [{ ...replacement, rowId: first.id }, second] }]);
+  expect(changeScriptSketch(changed, first.id, 0, frame, null)).toBeNull();
+  expect(changeScriptSketch(script, first.id, 0, frame, null)).toEqual([rows[0], { ...first, sketches: [second] }]);
+});
 
 it("saves one stock reference on its Script row without changing the words or descriptions", () => {
   const clip = { id: 70000, title: "People reading at a table", url: "https://www.magnific.com/free-video/reading_70000",

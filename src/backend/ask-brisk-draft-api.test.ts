@@ -390,6 +390,33 @@ const stockTurn = { ...stageTurn, stockRowId: "budget", prompt: "Now can you fin
   ] }) }] };
 const stockAccess = { user_id: "studio-fixture", studio_memberships: [{ studio_id: budgetId, access_level: "studio_staff" }] };
 
+it("redraws one Script sketch for its row after verifying Studio and project access", async () => {
+  const original = { caption: "A clock on the wall", silhouette: "", lines: "M10 10L20 20" };
+  const replacement = { caption: "A close view of a wristwatch", silhouette: "", lines: "M15 15L25 25" };
+  const payload = { ...stageTurn, prompt: "Draw a close-up of a wristwatch",
+    sketchEdit: { rowId: "opening", frame: original, words: "Time is short.", visuals: "Show a clock." } };
+  const h = harness(true, true, undefined, { ...replacement, rowId: "other-row" });
+  const allowed = { data: { revision: 0 }, error: null };
+  const missing = { data: null, error: { code: "42501" } };
+  function authorize(fixture: ReturnType<typeof harness>, reply: typeof allowed | typeof missing) {
+    fixture.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null })
+      .mockResolvedValueOnce({ data: stockAccess, error: null }).mockResolvedValueOnce(reply);
+  }
+  authorize(h, allowed);
+  const result = await h.api(request(payload), "stage");
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ sketch: { ...replacement, rowId: "opening" } });
+  const sent = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
+  expect(sent.text.format.name).toBe("brisk_script_sketch");
+  expect(JSON.parse(sent.input)).toMatchObject({ instruction: payload.prompt, words: "Time is short.", sketch: original });
+  expect(h.rpc).toHaveBeenCalledWith("read_work_script", { p_studio: budgetId, p_project: stageTurn.projectId }, expect.any(AbortSignal));
+
+  const denied = harness();
+  authorize(denied, missing);
+  expect((await denied.api(request(payload), "stage")).status).toBe(403);
+  expect(denied.fetcher).not.toHaveBeenCalled();
+});
+
 it("searches Magnific for a verified Script row and returns a clip reference without downloading it", async () => {
   const h = harness(true, true, undefined, { rowId: "budget", query: "people comparing documents at a table", answer: "" },
     { getMagnificKey: () => "fixture-magnific" });

@@ -1222,6 +1222,23 @@ body:has(.script-shell.script-ai-entry-active) .brisk-ai-launcher:not(.is-minimi
   object-fit: contain;
 }
 
+.script-sketch {
+  position: relative;
+  width: 16rem;
+  max-width: 100%;
+}
+
+.script-sketch-action {
+  position: absolute;
+  inset-block-start: var(--brisk-space-xs);
+  inset-inline-end: var(--brisk-space-xs);
+}
+
+.script-sketch-fields {
+  display: grid;
+  gap: var(--brisk-space-s);
+}
+
 .script-visual-empty-wrap {
   display: inline-flex;
   align-items: center;

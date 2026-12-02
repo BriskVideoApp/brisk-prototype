@@ -1,6 +1,8 @@
 "use client";
 
 import { StoryboardPicture } from "@/components/ai/StoryboardPicture";
+import { ScriptSketchEditor } from "./ScriptSketchEditor";
+import type { StoryboardSketch } from "@/data/brisk-ai";
 import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/ConfirmationDialog";
 
 import { Button } from "../../../Brisk DS/src/app/components/Button";
@@ -242,6 +244,7 @@ export function AvScriptEditor({
   visualsActionLabel = "Show visuals",
   selectedRowIds,
   showChanges,
+  sketchEditor,
   wordInputRefs,
   visualInputRefs,
   onAddMediaItem,
@@ -282,6 +285,11 @@ export function AvScriptEditor({
   visualsActionLabel?: string;
   selectedRowIds: Set<string>;
   showChanges: boolean;
+  sketchEditor?: {
+    versionId: string;
+    change: (rowId: string, index: number, original: StoryboardSketch, replacement: StoryboardSketch | null) => boolean;
+    redraw?: (row: ScriptRow, frame: StoryboardSketch, instruction: string, signal: AbortSignal) => Promise<StoryboardSketch>;
+  };
   wordInputRefs: MutableRefObject<Map<string, HTMLTextAreaElement>>;
   visualInputRefs: MutableRefObject<Map<string, HTMLTextAreaElement>>;
   onAddMediaItem: (rowId: string, type: ScriptMediaType) => void;
@@ -309,6 +317,7 @@ export function AvScriptEditor({
 }) {
   const isEmptyScript = rows.length === 0;
   const editorRows = isEmptyScript ? [emptyScriptPlaceholderRow] : rows;
+  const redrawSketch = sketchEditor?.redraw;
 
   return (
     <section className={`script-av-surface ${density} ${areVisualsVisible ? "visuals-visible" : "words-only"}`} aria-label="AV script editor">
@@ -389,7 +398,12 @@ export function AvScriptEditor({
             </div>
             {areVisualsVisible ? (
               <div className="script-row-visuals">
-                {row.sketches?.map((frame, index) => <StoryboardPicture key={index} frame={frame} showCaption={false} />)}
+                {row.sketches?.map((frame, index) => sketchEditor && !isApproved
+                  ? <ScriptSketchEditor key={JSON.stringify([sketchEditor.versionId, index, frame])} frame={frame}
+                      label={getRowLabel(row.id, editorRows)}
+                      onChange={replacement => sketchEditor.change(row.id, index, frame, replacement)}
+                      redraw={redrawSketch ? (basis, instruction, signal) => redrawSketch(row, basis, instruction, signal) : undefined} />
+                  : <StoryboardPicture key={index} frame={frame} showCaption={false} />)}
                 <textarea
                   aria-label={`Visuals for ${getRowLabel(row.id, editorRows)}`}
                   className="script-cell-input visuals label-s"

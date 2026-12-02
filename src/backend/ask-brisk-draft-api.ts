@@ -3,6 +3,7 @@ import { studioReader, studioModelContext, studioOutput, studioReads } from "./a
 import { referenceAnalysisContext, parseReferenceFeatures } from "./reference-analysis";
 import { passageRewriteContext } from "./ask-brisk-rewrite";
 import { stageModelContext, stageReadRpcs, parseStageOutput } from "./ask-brisk-stage";
+import { readStoryboardSketch } from "@/data/script-visuals";
 import { briefDescriptionGuidance, briskReplyStyle, maxPlaybookCharacters, standardFilmmakerInstructions } from "@/data/studio-ai-playbook";
 import { estimateBriefDraftCost, maxArticleDraftInputTokens, maxBriefDraftCost, maxBriefInputTokens, maxBriefOutputTokens, readInputCount, supportedAskBriskModel } from "./ask-brisk-budget";
 import {
@@ -341,6 +342,11 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
               signal.throwIfAborted();
               return stockReply("Brisk couldn’t search Magnific. Check the Studio Preview connection or try again.");
             }
+          }
+          if (stageResult?.sketchRowId) {
+            const frame = readStoryboardSketch(parsed);
+            if (!frame) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
+            return response({ sketch: { ...frame, rowId: stageResult.sketchRowId }, budget });
           }
           if (stageResult) return response({ ...parseStageOutput(parsed, stageResult.labels, stageResult.firstScriptDraft, stageResult.requireVisualEdits), budget });
           const { currentBrief, referenceImage, videoTypeOptions, pendingQuestions, clarify } = args!;
