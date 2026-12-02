@@ -634,10 +634,17 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
     : activeUser?.name ?? (selectedRole === "Studio Freelancer" ? "Filmmaker" : studioName);
   const auditStorageKey = `brisk-brief-action-audit-v1:${state.session.activeWorkspaceId}:${project.id}`;
   const isBriefApproved = briefStageStatus.state === "done";
-  const [briefMode, setBriefMode] = useBriefAiState(project.id, "mode", () => clientHasBriefToApprove ? "steps" : "landing");
-  const [savedActiveStepId, setActiveStepId] = useBriefAiState(project.id, "step", () => clientHasBriefToApprove
+  const [openSummaryOnEntry] = useState(initialBriefHasContent);
+  const [briefMode, setBriefMode] = useBriefAiState(project.id, "mode", openSummaryOnEntry ? "steps" : "landing");
+  const [savedActiveStepId, setActiveStepId] = useBriefAiState(project.id, "step", () => openSummaryOnEntry
     ? "summary"
     : getConfiguredBriefSteps(briefConfiguration, initialFields ?? initialBriefFields)[0].id);
+  useLayoutEffect(() => {
+    // Reset the shared navigation on entry. Edits during this visit keep their current step.
+    if (!openSummaryOnEntry) return;
+    setBriefMode("steps");
+    setActiveStepId("summary");
+  }, [openSummaryOnEntry, setBriefMode, setActiveStepId]);
   const activeStepId = savedActiveStepId === "deadline" ? "deliverablesTiming" : savedActiveStepId;
   const { regionRef: stepRegionRef, selectStep: navigateToStep } = useBriefStepNavigation(activeStepId, setActiveStepId);
   const [editingFromSummary, setEditingFromSummary] = useState(false);
