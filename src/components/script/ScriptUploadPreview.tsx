@@ -1,13 +1,11 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import type { ScriptMediaItem } from "@/data/script";
 import type { ScriptVideoLookup, ScriptVideoStream } from "@/data/script-video";
 import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { scriptVisualFiles } from "./script-local-visuals";
-
-const ScriptInlineVideo = dynamic(() => import("./ScriptInlineVideo"), { ssr: false });
+import { ScriptVideoPreview } from "./ScriptVideoPreview";
 
 export function ScriptUploadPreview({ fileKey, item, onAvailability, lookupVideo }: {
   fileKey: string;
@@ -84,7 +82,7 @@ export function ScriptUploadPreview({ fileKey, item, onAvailability, lookupVideo
     return source === null ? <span className="label-xs">Preview for {item.label} is saved in the browser that added it.</span> : null;
   }
   return <div className="script-upload-preview">
-    {available && <ScriptInlineVideo src={localVideo} stream={playback} label={item.label}
+    {available && <ScriptVideoPreview key={playback?.playbackId ?? localVideo} src={localVideo} stream={playback} label={item.label}
       onError={() => playback ? setStreamFailed(true) : setLocalFailed(true)} />}
     {shared && !playback && (streamFailed ? (
       <Button type="button" variant="ghost" size="S" onClick={() => {

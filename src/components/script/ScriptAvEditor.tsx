@@ -46,6 +46,7 @@ import {
 } from "@/components/script/script-editor-utils";
 import type { ScriptRowUniversalAnchor } from "@/components/script/script-editor-utils";
 import { scriptVisualFileKey } from "@/components/script/script-local-visuals";
+import { ScriptVideoPreview } from "./ScriptVideoPreview";
 import { ScriptUploadPreview } from "./ScriptUploadPreview";
 import type { ScriptVideoLookup } from "@/data/script-video";
 
@@ -618,8 +619,8 @@ function ScriptStockPreview({ clip, lookupUrl, previewKey, onAvailability, onLoo
   const available = showPlayer || Boolean(poster);
   useEffect(() => onAvailability(previewKey, available), [available, onAvailability, previewKey]);
 
-  if (showPlayer) return <MagnificStockPreview clip={{ title, preview, thumbnail: poster }}
-    className="script-visual-preview" autoPlay={attempt > 0} preload={poster ? "none" : "metadata"}
+  if (showPlayer) return <ScriptVideoPreview key={preview} src={preview} poster={poster} label={`Preview ${title}`}
+    autoPlay={attempt > 0} preload={poster ? "none" : "metadata"}
     onError={() => setStatus("unavailable")} />;
 
   return <div className="script-stock-fallback">

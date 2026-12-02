@@ -1,4 +1,5 @@
-import { useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
+import type { DragEvent, KeyboardEvent, MouseEvent } from "react";
+import { useVideoHoverPreview } from "./useVideoHoverPreview";
 import { DsIcon } from "@/components/video-review/DsIcon";
 import type { MediaAssetView } from "@/data/media";
 import type { MediaCapabilities } from "@/lib/media";
@@ -173,37 +174,13 @@ export function MediaAssetIndicators({ asset, showComments = true, showTranscrip
 }
 
 export function MediaThumbnail({ asset, small = false }: { asset: MediaAssetView; small?: boolean }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const [scrubbing, setScrubbing] = useState(false);
+  const { videoRef, previewing, hoverEvents } = useVideoHoverPreview();
   const thumbnailStyle = asset.thumbnailUrl ? { backgroundImage: `url("${asset.thumbnailUrl}")` } : undefined;
   const iconName = asset.kind === "audio" ? "file-audio" : asset.kind === "video" ? "file-video" : asset.kind === "image" ? "image-square" : "file-text";
   const canScrub = !small && asset.kind === "video" && asset.status === "ready" && Boolean(asset.playbackUrl);
 
-  const beginScrub = () => {
-    if (!canScrub) return;
-    setScrubbing(true);
-    const video = videoRef.current;
-    if (video) void video.play().catch(() => undefined);
-  };
-
-  const scrub = (event: MouseEvent<HTMLDivElement>) => {
-    const video = videoRef.current;
-    if (!canScrub || !video || !Number.isFinite(video.duration) || video.duration <= 0) return;
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const position = Math.min(1, Math.max(0, (event.clientX - bounds.left) / bounds.width));
-    video.currentTime = position * video.duration;
-  };
-
-  const endScrub = () => {
-    setScrubbing(false);
-    const video = videoRef.current;
-    if (!video) return;
-    video.pause();
-    video.currentTime = 0;
-  };
-
   return (
-    <div className={`media-thumbnail media-thumbnail-${asset.kind} ${small ? "is-small" : ""} ${scrubbing ? "is-scrubbing" : ""}`} style={thumbnailStyle} onMouseEnter={beginScrub} onMouseMove={scrub} onMouseLeave={endScrub}>
+    <div className={`media-thumbnail media-thumbnail-${asset.kind} ${small ? "is-small" : ""} ${previewing ? "is-scrubbing" : ""}`} style={thumbnailStyle} {...hoverEvents}>
       {canScrub ? <video ref={videoRef} className="media-thumbnail-scrub-video" src={asset.playbackUrl} poster={asset.thumbnailUrl} muted playsInline preload="metadata" aria-hidden="true" /> : null}
       {!asset.thumbnailUrl ? (
         asset.kind === "audio" ? <AudioWaveform /> : <DsIcon name={iconName} size={small ? 20 : 32} />
