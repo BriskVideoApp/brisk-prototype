@@ -45,7 +45,9 @@ import {
   scriptSurfaceId,
 } from "@/components/script/script-editor-utils";
 import type { ScriptRowUniversalAnchor } from "@/components/script/script-editor-utils";
-import { scriptVisualFileKey, scriptVisualFiles } from "@/components/script/script-local-visuals";
+import { scriptVisualFileKey } from "@/components/script/script-local-visuals";
+import { ScriptUploadPreview } from "./ScriptUploadPreview";
+import type { ScriptVideoLookup } from "@/data/script-video";
 
 type TextRange = {
   start: number;
@@ -270,6 +272,7 @@ export function AvScriptEditor({
   onGuardApproved,
   onLookupStockPreview,
   onLookupLinkPreview,
+  lookupVideo,
   onOpenRowAnnotation,
   onPasteWords,
   onReorderRows,
@@ -317,6 +320,7 @@ export function AvScriptEditor({
   onGuardApproved: () => boolean;
   onLookupStockPreview?: StockPreviewLookup;
   onLookupLinkPreview?: ScriptLinkPreviewLookup;
+  lookupVideo?: ScriptVideoLookup;
   onOpenRowAnnotation: (anchor: ScriptRowUniversalAnchor, triggerRect: DOMRect) => void;
   onPasteWords: (event: ClipboardEvent<HTMLTextAreaElement>, row: ScriptRow) => void;
   onReorderRows: (targetRowId: string) => void;
@@ -403,6 +407,7 @@ export function AvScriptEditor({
                 uploadScope={uploadScope}
                 onLookupStockPreview={onLookupStockPreview}
                 onLookupLinkPreview={onLookupLinkPreview}
+                lookupVideo={lookupVideo}
                 sketches={row.sketches?.map((frame, index) => sketchEditor && !isApproved
                   ? <ScriptSketchEditor key={JSON.stringify([sketchEditor.versionId, index, frame])} frame={frame}
                       label={getRowLabel(row.id, editorRows)}
@@ -511,6 +516,7 @@ function ScriptVisualCell({
   uploadScope,
   onLookupStockPreview,
   onLookupLinkPreview,
+  lookupVideo,
 }: {
   media: ScriptMediaItem[];
   visualText: string;
@@ -521,6 +527,7 @@ function ScriptVisualCell({
   uploadScope?: string;
   onLookupStockPreview?: StockPreviewLookup;
   onLookupLinkPreview?: ScriptLinkPreviewLookup;
+  lookupVideo?: ScriptVideoLookup;
 }) {
   const [availability, setAvailability] = useState<Record<string, boolean>>({});
   const reportAvailability = useCallback((key: string, available: boolean) => {
@@ -545,12 +552,13 @@ function ScriptVisualCell({
     key: JSON.stringify([clip.id, clip.preview, clip.thumbnail, lookupUrl]),
     clip, lookupUrl,
   }));
-  const uploads = uploadScope ? media.flatMap(item => item.type === "upload" && item.browserFile
+  const uploads = uploadScope ? media.flatMap(item => item.type === "upload" && (item.browserFile || item.muxUpload)
     ? [{ key: scriptVisualFileKey(uploadScope, item.id), item }] : []) : [];
   const hasPreview = pageLinks.some(href => availability[href]) || uploads.some(({ key }) => availability[key]) || clips.some(({ key, clip }) => availability[key]
     ?? Boolean(magnificUrl(clip.preview, true) || magnificUrl(clip.thumbnail, "thumbnail")));
   const previews = clips.length > 0 || uploads.length > 0 || pageLinks.length > 0 ? <div className="script-media-preview-row" key="previews">
-    {uploads.map(({ key, item }) => <ScriptUploadedVisual key={key} fileKey={key} item={item} onAvailability={reportAvailability} />)}
+    {uploads.map(({ key, item }) => <ScriptUploadPreview key={key} fileKey={key} item={item}
+      onAvailability={reportAvailability} lookupVideo={lookupVideo} />)}
     {clips.map(({ key, clip, lookupUrl }) => <ScriptStockPreview key={key} previewKey={key} clip={clip} lookupUrl={lookupUrl}
       onAvailability={reportAvailability} onLookup={onLookupStockPreview} />)}
     {pageLinks.map(href => <ScriptLinkPreview key={href} href={href} onLookup={onLookupLinkPreview}
@@ -568,40 +576,6 @@ function ScriptVisualCell({
   return <div className="script-row-visuals">
     {hasPreview ? [previews, caption, tags, storyboard] : [storyboard, caption, tags, previews]}
   </div>;
-}
-
-function ScriptUploadedVisual({ fileKey, item, onAvailability }: {
-  fileKey: string;
-  item: ScriptMediaItem;
-  onAvailability: (key: string, available: boolean) => void;
-}) {
-  const [source, setSource] = useState<string | null>();
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let active = true;
-    let objectUrl: string | undefined;
-    void scriptVisualFiles.load(fileKey).then(file => {
-      if (!active) return;
-      objectUrl = file ? URL.createObjectURL(file) : undefined;
-      setSource(objectUrl ?? null);
-    }).catch(() => { if (active) setSource(null); });
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      onAvailability(fileKey, false);
-    };
-  }, [fileKey, onAvailability]);
-
-  const available = Boolean(source) && !failed;
-  useEffect(() => onAvailability(fileKey, available), [fileKey, available, onAvailability]);
-  if (failed) return <span className="label-xs">This browser couldn’t preview {item.label}.</span>;
-  if (source === null) return <span className="label-xs">Preview for {item.label} is saved in the browser that added it.</span>;
-  if (!source) return null;
-
-  return item.browserFile === "video"
-    ? <video className="script-visual-preview" src={source} controls playsInline preload="metadata"
-        onError={() => setFailed(true)} aria-label={`Preview ${item.label}`} />
-    : <img className="script-visual-preview" src={source} alt={item.label} onError={() => setFailed(true)} />;
 }
 
 function ScriptStockPreview({ clip, lookupUrl, previewKey, onAvailability, onLookup }: {

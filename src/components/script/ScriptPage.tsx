@@ -64,6 +64,7 @@ import { ScriptSelectionRewrite } from "@/components/script/ScriptSelectionRewri
 import { ScriptVoiceoverDialog } from "@/components/script/ScriptVoiceoverDialog";
 import { ScriptLinkDialog } from "@/components/script/ScriptLinkDialog";
 import { scriptVisualFileKey, scriptVisualFiles } from "@/components/script/script-local-visuals";
+import { muxUploadAddress, readScriptMuxUpload, readScriptVideoStream, type ScriptVideoLookup, type ScriptVideoRequest } from "@/data/script-video";
 import { useMediaLibrary } from "@/components/media/MediaLibraryContext";
 import { parseVoiceoverValue } from "@/data/brief";
 import type { RequestReviewRecipient } from "@/components/share/RequestReviewModal";
@@ -309,8 +310,9 @@ export function ScriptPage({
   const [commentsPanelTop, setCommentsPanelTop] = useState(0);
   const uploadInput = useRef<HTMLInputElement>(null);
   const uploadTarget = useRef<ScriptUploadTarget | null>(null);
-  const uploadInProgress = useRef(false);
-  const commitUpload = useRef<((target: ScriptUploadTarget, item: ScriptMediaItem) => boolean) | null>(null);
+  const uploadInProgress = useRef<AbortController | null>(null);
+  useEffect(() => () => uploadInProgress.current?.abort(), [uploadScope]);
+  const commitUpload = useRef<((target: ScriptUploadTarget, item: ScriptMediaItem, replace?: boolean) => boolean) | null>(null);
   const saveTimeoutRef = useRef<number | null>(null);
   const toastTimeoutRef = useRef<number | null>(null);
   const scriptBodyRef = useRef<HTMLElement | null>(null);
@@ -2288,7 +2290,8 @@ export function ScriptPage({
   const canResolveStock = studioPreviewAccess === "ready" && selectedRole === "Studio Staff" && studioWork?.hasProject(project.id);
 
   const requestScriptPreview = useCallback(async (
-    endpoint: "stock-preview" | "script-link-preview", target: MagnificPreviewTarget | { url: string }, signal: AbortSignal,
+    endpoint: "stock-preview" | "script-link-preview" | "script-video",
+    target: MagnificPreviewTarget | { url: string } | ScriptVideoRequest, signal: AbortSignal,
   ) => {
     const bearer = await getOnboardedBearer();
     signal.throwIfAborted();
@@ -2322,16 +2325,36 @@ export function ScriptPage({
     };
   }, [requestScriptPreview]);
 
+  const canShareScriptVideo = connected && selectedRole === "Studio Staff";
+  const lookupScriptVideo = useCallback<ScriptVideoLookup>(async (mediaId, signal) => {
+    const response = await requestScriptPreview("script-video", { action: "playback", mediaId }, signal);
+    // An attachment can render while its Script revision is still saving.
+    if (response.status === 202 || response.status === 404) return "processing";
+    if (!response.ok) throw new Error("Shared preview unavailable");
+    const stream = readScriptVideoStream(await response.json());
+    if (!stream) throw new Error("Shared preview unavailable");
+    return stream;
+  }, [requestScriptPreview]);
+
   useLayoutEffect(() => {
-    commitUpload.current = (target, item) => {
+    commitUpload.current = (target, item, replace) => {
       if (target.scope !== uploadScope || target.versionId !== selectedVersionId || !scriptReady
         || !canEditCurrentScript || activeSubtabId !== "script") return false;
       const draftRows = rows.length === 0 && target.rowId === emptyScriptRowId ? [emptyScriptPlaceholderRow] : rows;
       const row = draftRows.find(candidate => candidate.id === target.rowId && !candidate.deletedMeta);
-      if (!row) return false;
-      pushRows(draftRows.map(candidate => candidate === row ? { ...row, media: [...row.media, item] } : candidate));
+      if (!row || (replace && !row.media.some(entry => entry.id === item.id))) return false;
+      if (replace) {
+        const update = (current: ScriptRow[]) => current.map(candidate => candidate.id === row.id
+          ? { ...candidate, media: candidate.media.map(entry => entry.id === item.id ? item : entry) } : candidate);
+        setRows(update);
+        setVersions(current => current.map(version => version.id === target.versionId ? { ...version, rows: update(version.rows) } : version));
+        // Upload completion is part of adding the file, so Undo removes it in one step.
+        setRowHistory(current => current.map(update));
+        markSaving();
+      } else {
+        pushRows(draftRows.map(candidate => candidate === row ? { ...row, media: [...row.media, item] } : candidate));
+      }
       setHasEditedThisSession(true);
-      setToastMessage("File added to Visuals. The preview is saved in this browser.");
       return true;
     };
     return () => { commitUpload.current = null; };
@@ -2347,23 +2370,56 @@ export function ScriptPage({
       setToastMessage(kind ? "This file is empty. Choose another file." : "Choose an image or video file.");
       return;
     }
+
     const id = crypto.randomUUID();
     const key = scriptVisualFileKey(target.scope, id);
-    uploadInProgress.current = true;
+    const controller = new AbortController();
+    uploadInProgress.current = controller;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30 * 60_000)]);
+    const share = kind === "video" && canShareScriptVideo;
+    const item: ScriptMediaItem = { id, type: "upload", label: file.name, meta: "Saved in this browser", tone: "pink", browserFile: kind };
+    let localAdded = false;
     setToastMessage("Adding file to Visuals…");
     try {
-      await scriptVisualFiles.save(key, file);
-      const added = commitUpload.current?.(target, {
-        id, type: "upload", label: file.name, meta: "Saved in this browser", tone: "pink", browserFile: kind,
-      });
-      if (!added) {
-        await scriptVisualFiles.remove(key).catch(() => undefined);
-        setToastMessage("The Script changed before the file could be added. Choose a row and try again.");
+      const savedHere = await scriptVisualFiles.save(key, file).then(() => true, () => false);
+      if (savedHere) {
+        localAdded = !signal.aborted && Boolean(commitUpload.current?.(target, item));
+        if (!localAdded) {
+          await scriptVisualFiles.remove(key).catch(() => undefined);
+          if (!signal.aborted) setToastMessage("The Script changed before the file could be added. Choose a row and try again.");
+          return;
+        }
       }
-    } catch {
-      setToastMessage("Brisk couldn’t save this file in your browser. Try again or add a link.");
+      if (!share) {
+        setToastMessage(localAdded ? "File added to Visuals. The preview is saved in this browser."
+          : "Brisk couldn’t save this file in your browser. Try again or add a link.");
+        return;
+      }
+
+      setToastMessage("Uploading video for the Studio…");
+      const response = await requestScriptPreview("script-video", { action: "start", mediaId: id, bytes: file.size }, signal);
+      if (!response.ok) throw new Error(response.status === 503 ? "MUX_CONNECTION_REQUIRED" : "UPLOAD_FAILED");
+      const result = await response.json();
+      const upload = readScriptMuxUpload(result.upload);
+      const address = muxUploadAddress(result.url);
+      if (!upload || !address) throw new Error("UPLOAD_FAILED");
+      const transfer = await fetch(address, { method: "PUT", body: file, credentials: "omit", redirect: "error", signal });
+      if (!transfer.ok) throw new Error("UPLOAD_FAILED");
+      const sharedItem = { ...item, browserFile: savedHere ? item.browserFile : undefined, muxUpload: upload, meta: "Studio video" };
+      const sharedAdded = !signal.aborted && commitUpload.current?.(target, sharedItem, localAdded);
+      if (!signal.aborted) setToastMessage(sharedAdded ? "Video uploaded. Preparing the shared preview…"
+        : "The Script changed before the shared video could be added.");
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (error instanceof Error && error.message === "MUX_CONNECTION_REQUIRED") {
+        setToastMessage(localAdded ? "Video saved in this browser. Connect Mux to share uploads."
+          : "Connect Mux so Brisk can upload this video.");
+      } else {
+        setToastMessage(localAdded ? "The video is saved in this browser. The shared upload failed."
+          : "Brisk couldn’t upload this video. Try again.");
+      }
     } finally {
-      uploadInProgress.current = false;
+      uploadInProgress.current = null;
     }
   }
 
@@ -2501,6 +2557,7 @@ export function ScriptPage({
             selectedRowIds={selectionState.selectedRowIds}
             showChanges={showChanges}
             uploadScope={uploadScope}
+            lookupVideo={canShareScriptVideo ? lookupScriptVideo : undefined}
             sketchEditor={canEditCurrentScript ? {
               versionId: selectedVersion.id,
               change: applySketchEdit,

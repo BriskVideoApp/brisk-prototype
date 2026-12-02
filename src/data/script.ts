@@ -1,5 +1,6 @@
 import type { StoryboardSketch } from "./brisk-ai";
 import type { MagnificClipReference } from "./stock-footage";
+import type { ScriptMuxUpload } from "./script-video";
 import type { CommentVisibility, Reaction, User } from "@/components/video-review/types";
 import type { DsIconName } from "@/components/video-review/DsIcon";
 import type { TranscriptTextRange } from "@/data/transcripts";
@@ -27,6 +28,7 @@ export type ScriptMediaItem = {
   stockClip?: MagnificClipReference;
   sourceUrl?: string;
   browserFile?: "image" | "video";
+  muxUpload?: ScriptMuxUpload;
 };
 
 export type ScriptRow = {

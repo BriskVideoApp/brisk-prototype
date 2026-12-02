@@ -10,6 +10,8 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "2.119.0",
+    "@videojs/mux-video": "10.7.1",
+    "@videojs/react": "10.7.1",
     "next": "15.5.29",
     "react": "19.0.0",
     "react-dom": "19.0.0"

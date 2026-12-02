@@ -13,10 +13,9 @@ const id = /^[a-z0-9_-]{8,128}$/i;
 const renditionNames = new Set(["360p.mp4", "highest.mp4"]);
 
 /** Mux video JWT, matching the RS256 claims in Mux's published Node SDK. */
-export function signedCutPlayback(settings: SigningSettings, now = Date.now()) {
+function signMuxVideo({ playbackId, keyId, privateKey }: SigningKey & { playbackId: string }, now: number, audience: "v" | "t" = "v") {
   if (typeof window !== "undefined") throw new Error("Server-only playback signing");
-  const { playbackId, rendition, keyId, privateKey } = settings;
-  if (!id.test(playbackId) || !id.test(keyId) || !renditionNames.has(rendition) || privateKey.length > 8192) {
+  if (!id.test(playbackId) || !id.test(keyId) || privateKey.length > 8192) {
     throw new Error("Invalid playback settings");
   }
   const pem = privateKey.startsWith("-----BEGIN") ? privateKey : Buffer.from(privateKey, "base64").toString("utf8");
@@ -25,11 +24,22 @@ export function signedCutPlayback(settings: SigningSettings, now = Date.now()) {
   const iat = Math.floor(now / 1000);
   const exp = iat + 600;
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const message = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ kid: keyId, sub: playbackId, aud: "v", iat, exp })}`;
+  const message = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ kid: keyId, sub: playbackId, aud: audience, iat, exp })}`;
   const signature = sign("RSA-SHA256", Buffer.from(message), key).toString("base64url");
-  const url = new URL(`https://stream.mux.com/${playbackId}/${rendition}`);
-  url.searchParams.set("token", `${message}.${signature}`);
-  return { url: url.href, expiresAt: new Date(exp * 1000).toISOString() };
+  return { token: `${message}.${signature}`, expiresAt: new Date(exp * 1000).toISOString() };
+}
+
+export function signedCutPlayback(settings: SigningSettings, now = Date.now()) {
+  if (!renditionNames.has(settings.rendition)) throw new Error("Invalid playback settings");
+  const { token, expiresAt } = signMuxVideo(settings, now);
+  const url = new URL(`https://stream.mux.com/${settings.playbackId}/${settings.rendition}`);
+  url.searchParams.set("token", token);
+  return { url: url.href, expiresAt };
+}
+
+export function signedMuxStreamPlayback(settings: SigningKey & { playbackId: string }, now = Date.now()) {
+  return { playbackId: settings.playbackId, ...signMuxVideo(settings, now),
+    thumbnailToken: signMuxVideo(settings, now, "t").token };
 }
 
 export function createInternalCutPlaybackApi(config: TestConnectionConfig, branch: string, getKey: () => SigningKey,

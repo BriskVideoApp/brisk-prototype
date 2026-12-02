@@ -26,7 +26,9 @@ On 2 December 2026, Tom requested inline playback of Magnific clips in the Scrip
 
 On 2 December 2026, Tom set the Visuals cell order to media preview, description, clip tags, then smaller storyboard sketches. With no media preview, lead with the full-size sketch. Keep tags to one line and make the full name available on hover. A preview that still needs to load moves to the top when it becomes available.
 
-**Upload file** in Script Visuals uses the same file chooser as Media. Choose an image or video to add a preview and filename to that row. The browser keeps the file for later visits. The Script saves the attachment name with the row, and other browsers show where to find the preview.
+**Upload file** in Script Visuals uses the existing file chooser and preview slot. On 2 December Tom approved shared video uploads through Mux Video with a compact Video.js player. Show play, scrub, mute and fullscreen. Play the browser copy first when available, then use the private stream once it is ready. Other Studio teammates can play the saved video in the same Script. Images and older browser-only attachments still play from the browser that added them.
+
+The shared preview stores the Mux upload reference in the existing Script record. Brisk checks Studio access before issuing short-lived playback and thumbnail URLs. The protected Studio Preview uses `BRISK_SCRIPT_MUX_BASIC_AUTH`, `BRISK_TEST_MUX_SIGNING_KEY_ID` and `BRISK_TEST_MUX_PRIVATE_KEY` from the same Mux environment. When the shared upload fails, keep any browser copy and show the upload result.
 
 While Magnific results are the latest reply, short footage feedback refines the search for the same row. The **Refine search** suggested prompt prefills a Magnific request. Explicit Script edits use the usual Script workflow.
 
