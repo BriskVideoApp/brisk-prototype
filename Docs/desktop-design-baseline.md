@@ -1,5 +1,9 @@
 # Approved desktop design baseline
 
+## Edit and Masters uploads · 3 December 2026
+
+In the browser-only workflow, keep the uploaded file with its version in this browser. Restore the selected file when reopening the review. Use the existing Edit and Masters player controls. Show Edit comments under their authors’ workspace names, including after refresh.
+
 ## Floating Brisk button · 3 December 2026
 
 Use one floating Brisk button across the workspace. The button defaults to the lower-right corner, with a lavender fill, purple four-point star, dark label and border, and a crisp 2px shadow. Opening Brisk replaces the button with the conversation. Use the minus button or press Escape to minimise the conversation and return focus to the floating button. The Script selection toolbar keeps its own AI editing action.

@@ -10,7 +10,7 @@ export function CanonicalEditRoute({ projectId }: { projectId: string }) {
   if (!project) return hasHydrated ? <ProjectUnavailable /> : null;
   return (
     <Suspense fallback={null}>
-      <VideoReviewScreen initiallyEmpty isolateLegacyReview={Boolean(getProjectFixture(project.id))} project={project} />
+      <VideoReviewScreen key={project.id} initiallyEmpty isolateLegacyReview={Boolean(getProjectFixture(project.id))} project={project} />
     </Suspense>
   );
 }

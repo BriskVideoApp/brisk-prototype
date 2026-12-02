@@ -45,6 +45,7 @@ export type RecutBrief = {
 };
 
 export type MastersVersion = {
+  localFileId?: string;
   id: string;
   number: number;
   filename: string;

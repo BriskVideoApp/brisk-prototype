@@ -627,7 +627,7 @@ function getUser(usersById: Map<string, User>, id: string) {
   const user = usersById.get(id);
 
   if (!user) {
-    throw new Error(`Missing review user: ${id}`);
+    return { id, name: "Reviewer", initials: "R", team: "studio", avatarTone: "purple" } satisfies User;
   }
 
   return user;

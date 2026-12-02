@@ -80,6 +80,7 @@ export type Video = {
 export type ReviewVersionStatus = "in_review" | "approved" | "changes_requested";
 
 export type ReviewVersion = {
+  localFileId?: string;
   sharedId?: string;
   releasedToClient?: boolean;
   label: string;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useAskBriskStageSource } from "@/components/ai/BriskAiContext";
+import { readReviewFile, useCommittedReviewFiles, useReviewFileUrl, useSaveReviewFile } from "@/components/video-review/local-review-files";
 import { captureVideoPoster } from "@/lib/video-poster";
 
 import { BriskSelect, type BriskSelectOption } from "@/components/form/BriskSelect";
@@ -128,6 +129,7 @@ export function MastersPage({ project, initiallyEmpty = false, isolateLegacyDeli
   const deliverablesStorageKey = isolateLegacyDeliverables
     ? `brisk-masters-deliverables-v2:${state.session.activeWorkspaceId}:${project.id}`
     : legacyDeliverablesStorageKey;
+  const commitFiles = useCommittedReviewFiles(deliverablesStorageKey);
   const searchParams = useSearchParams();
   const previewState = searchParams.get("preview");
   const linkedDeliverableId = searchParams.get("deliverable");
@@ -302,10 +304,14 @@ export function MastersPage({ project, initiallyEmpty = false, isolateLegacyDeli
     if (loadedDeliverablesKey !== deliverablesStorageKey || previewState === "empty") return;
     try {
       window.localStorage.setItem(deliverablesStorageKey, JSON.stringify(deliverables));
+      commitFiles(deliverables.flatMap(item => [
+        ...item.versions.map(version => version.localFileId),
+        item.recutSourceUpload?.localFileId,
+      ]));
     } catch {
       setToast({ message: "This browser could not save Masters changes." });
     }
-  }, [deliverables, deliverablesStorageKey, loadedDeliverablesKey, previewState]);
+  }, [commitFiles, deliverables, deliverablesStorageKey, loadedDeliverablesKey, previewState]);
   useEffect(() => {
     if (loadedDeliverablesKey === deliverablesStorageKey && mastersStageStatus.state === "done" && !canDownloadAll) {
       setProjectStageStatus(project.id, "masters", { state: "in_progress", daysAgo: 0 });
@@ -362,6 +368,7 @@ export function MastersPage({ project, initiallyEmpty = false, isolateLegacyDeli
     setToast({ message });
     window.setTimeout(() => setToast(null), 2600);
   };
+  const saveLocalFile = useSaveReviewFile(deliverablesStorageKey, showToast);
 
   const recordMastersReviewAudit = (entry: MastersReviewAuditEntry) => {
     setMastersReviewAudit((current) => {
@@ -519,22 +526,29 @@ export function MastersPage({ project, initiallyEmpty = false, isolateLegacyDeli
     closeMenus();
   };
 
-  const downloadSelectedAssets = (assetIds: DownloadableAsset["id"][]) => {
+  const downloadSelectedAssets = async (assetIds: DownloadableAsset["id"][]) => {
     if (!downloadDeliverable) return;
     const assets = getDownloadableAssets(downloadDeliverable, downloadVersion)
       .filter((asset) => assetIds.includes(asset.id));
-    assets.forEach((asset) => {
-      if (asset.id === "video" && downloadVersion?.prototypeSample) {
+    for (const asset of assets) {
+      if (asset.id === "video" && downloadVersion?.localFileId) {
+        const file = await readReviewFile(deliverablesStorageKey, downloadVersion.localFileId).catch(() => undefined);
+        if (!file) { showToast("Choose the original file again to download this version."); return; }
+        downloadBlob(asset.filename, file);
+      } else if (asset.id === "video" && downloadVersion?.prototypeSample) {
         downloadTextFile(asset.filename, JSON.stringify({
           type: "Brisk prototype Master sample",
           project: project.name,
           deliverable: downloadDeliverable.name,
           note: "This JSON file verifies the prototype download flow. It is not a rendered video Master.",
         }, null, 2), "application/json", showToast);
+      } else if (asset.id === "video" && initiallyEmpty) {
+        showToast("Choose the original file again to download this version.");
+        return;
       } else {
         downloadPrototypeFile(asset.filename, showToast);
       }
-    });
+    }
     if (downloadVersion && assetIds.includes("video")) {
       const downloadedKey = getDownloadedVersionKey(downloadDeliverable.id, downloadVersion.id);
       setDownloadedVersionKeys((current) => new Set(current).add(downloadedKey));
@@ -645,7 +659,7 @@ export function MastersPage({ project, initiallyEmpty = false, isolateLegacyDeli
     window.setTimeout(() => uploadInputRef.current?.click(), 0);
   };
 
-  const uploadVersion = (event: ChangeEvent<HTMLInputElement>) => {
+  const uploadVersion = async (event: ChangeEvent<HTMLInputElement>) => {
     if (!isFilmmaker || !canUploadMasters) return;
     const file = event.target.files?.[0];
     const target = deliverables.find((deliverable) => deliverable.id === uploadTargetIdRef.current);
@@ -655,7 +669,11 @@ export function MastersPage({ project, initiallyEmpty = false, isolateLegacyDeli
     const previousVersion = target.versions.find((version) => version.id === target.currentVersionId)
       ?? getPresentedVersion(target, selectedVersionByDeliverable);
     const isReplacingCurrent = uploadModeRef.current === "replace" && Boolean(previousVersion);
+    event.target.value = "";
+    const localFileId = await saveLocalFile(file);
+    if (!localFileId) return;
     const nextVersion: MastersVersion = {
+      localFileId,
       id: isReplacingCurrent && previousVersion ? previousVersion.id : `${target.id}-v${nextNumber}-${Date.now()}`,
       number: isReplacingCurrent && previousVersion ? previousVersion.number : nextNumber,
       filename: file.name,
@@ -691,7 +709,7 @@ export function MastersPage({ project, initiallyEmpty = false, isolateLegacyDeli
         setDeliverables((current) => current.map((deliverable) =>
           deliverable.id === target.id
             ? { ...deliverable, versions: deliverable.versions.map((version) =>
-                version.id === nextVersion.id ? { ...version, posterUrl } : version,
+                version.localFileId === localFileId ? { ...version, posterUrl } : version,
               ) }
             : deliverable,
         ));
@@ -704,7 +722,7 @@ export function MastersPage({ project, initiallyEmpty = false, isolateLegacyDeli
     showToast(
       isReplacingCurrent
         ? `V${nextVersion.number} replaced. This deliverable is now in review.`
-        : `V${nextNumber} uploaded. This deliverable is now in review.`,
+        : `V${nextNumber} saved in this browser. This deliverable is now in review.`,
     );
   };
 
@@ -853,7 +871,7 @@ export function MastersPage({ project, initiallyEmpty = false, isolateLegacyDeli
     window.setTimeout(() => recutSourceUploadInputRef.current?.click(), 0);
   };
 
-  const uploadRecutSource = (event: ChangeEvent<HTMLInputElement>) => {
+  const uploadRecutSource = async (event: ChangeEvent<HTMLInputElement>) => {
     if (!canUploadMasters) return;
     const file = event.target.files?.[0];
     const targetId = recutSourceUploadTargetIdRef.current;
@@ -861,7 +879,11 @@ export function MastersPage({ project, initiallyEmpty = false, isolateLegacyDeli
     if (!file || !target) return;
     const defaultSource = getDefaultRecutSource(target, deliverables);
     const durationSeconds = defaultSource ? getDeliverableDurationSeconds(defaultSource) : 180;
+    event.target.value = "";
+    const localFileId = await saveLocalFile(file);
+    if (!localFileId) return;
     const uploadedSource: MastersVersion = {
+      localFileId,
       id: `${target.id}-source-${Date.now()}`,
       number: 1,
       filename: file.name,
@@ -1440,6 +1462,7 @@ export function MastersPage({ project, initiallyEmpty = false, isolateLegacyDeli
                       />
                       {expanded ? (
                         <ExpandedDeliverable
+                          fileScope={deliverablesStorageKey}
                           deliverable={deliverable}
                           sourceDeliverable={sourceDeliverable}
                           version={playbackVersion}
@@ -2086,6 +2109,7 @@ function MastersPreviewImage({ src, icon, aspectRatio }: { src?: string; icon: "
 }
 
 function ExpandedDeliverable({
+  fileScope,
   deliverable,
   sourceDeliverable,
   version,
@@ -2134,6 +2158,7 @@ function ExpandedDeliverable({
   onUpdateDrawing,
   onUpload,
 }: {
+  fileScope: string;
   deliverable: MastersDeliverable;
   sourceDeliverable: MastersDeliverable;
   version?: MastersVersion;
@@ -2194,6 +2219,7 @@ function ExpandedDeliverable({
         <div className="masters-expanded-preview">
           {version ? (
             <CompactPlayer
+              fileScope={fileScope}
               deliverable={sourceDeliverable}
               contextDeliverable={deliverable}
               version={version}
@@ -2297,6 +2323,7 @@ function ExpandedDeliverable({
 }
 
 function CompactPlayer({
+  fileScope,
   deliverable,
   contextDeliverable,
   version,
@@ -2337,6 +2364,7 @@ function CompactPlayer({
   onUpdateRecutMark,
   onUpdateDrawing,
 }: {
+  fileScope: string;
   deliverable: MastersDeliverable;
   contextDeliverable: MastersDeliverable;
   version: MastersVersion;
@@ -2377,7 +2405,21 @@ function CompactPlayer({
   onUpdateRecutMark: (markId: string, updates: Partial<Pick<RecutMark, "inSec" | "outSec" | "note">>) => void;
   onUpdateDrawing: (point: DrawingPoint) => void;
 }) {
-  const duration = version.durationSeconds || durationLabelToSeconds(deliverable.duration);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const source = useReviewFileUrl(fileScope, version.localFileId);
+  const [metadata, setMetadata] = useState<{ source: string; duration: number }>();
+  const duration = (source && metadata?.source === source ? metadata.duration : version.durationSeconds)
+    || durationLabelToSeconds(deliverable.duration);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !source) return;
+    if (isPlaying) void video.play().catch(() => undefined);
+    else video.pause();
+  }, [source, isPlaying]);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video && video.readyState > 0 && Math.abs(video.currentTime - currentTimeSeconds) > 0.4) video.currentTime = currentTimeSeconds;
+  }, [currentTimeSeconds, source, metadata]);
   const progress = Math.min(100, (currentTimeSeconds / duration) * 100);
   const timecodedComments = comments.filter((comment) => typeof comment.timecodeSeconds === "number");
   const hasDrawingStrokes = drawingPaths.length > 0 || activeDrawingPath !== null;
@@ -2457,7 +2499,12 @@ function CompactPlayer({
         )}
       </div>
       <div className={`masters-inline-frame ${isDrawingMode ? "drawing-active" : ""}`}>
-        <div className="masters-player-orb"><span>{deliverable.kind === "captions" ? "SRT" : deliverable.name.slice(0, 2).toUpperCase()}</span></div>
+        {source && deliverable.kind === "video" ? <video ref={videoRef} src={source} playsInline muted={isMuted}
+          aria-label={version.filename} preload="metadata"
+          onLoadedMetadata={event => setMetadata({ source, duration: event.currentTarget.duration })}
+          onTimeUpdate={event => onSeek(event.currentTarget.currentTime)}
+          onEnded={() => { if (isPlaying) onTogglePlaying(); }} />
+          : <div className="masters-player-orb"><span>{deliverable.kind === "captions" ? "SRT" : deliverable.name.slice(0, 2).toUpperCase()}</span></div>}
         <svg
           className="drawing-layer"
           viewBox="0 0 1000 562.5"
@@ -3628,7 +3675,11 @@ function formatSrtFile(lines: MastersSrtLine[]) {
 }
 
 function downloadTextFile(filename: string, content: string, mimeType: string, showToast: (message: string) => void) {
-  const blob = new Blob([content], { type: mimeType });
+  downloadBlob(filename, new Blob([content], { type: mimeType }));
+  showToast(`Downloading ${filename}`);
+}
+
+function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -3638,7 +3689,6 @@ function downloadTextFile(filename: string, content: string, mimeType: string, s
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showToast(`Downloading ${filename}`);
 }
 
 function downloadPrototypeFile(filename: string, showToast: (message: string) => void) {

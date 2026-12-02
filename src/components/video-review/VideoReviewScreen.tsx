@@ -1,5 +1,7 @@
 "use client";
 
+import { useCommittedReviewFiles, useReviewFileUrl, useSaveReviewFile } from "./local-review-files";
+
 import { sharedEditAccess, type EditNotes } from "@/backend/shared-edit";
 import { workFor } from "@/data/studio-work";
 import { useSharedEdit } from "./useSharedEdit";
@@ -173,7 +175,7 @@ export function VideoReviewScreen({
   const [recutHandoff, setRecutHandoff] = useState<RecutHandoff | null>(null);
   const [isReadyConfirmationOpen, setIsReadyConfirmationOpen] = useState(false);
   const [isCompletionVisible, setIsCompletionVisible] = useState(false);
-  const localVideoUrlsRef = useRef<string[]>([]);
+  const saveLocalFile = useSaveReviewFile(reviewStorageKey, setToastMessage);
   const localAttachmentUrlsRef = useRef<string[]>([]);
   const commentRefs = useRef(new Map<string, HTMLElement>());
   const highlightTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -181,6 +183,7 @@ export function VideoReviewScreen({
   const toastFadeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastRemoveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const commitFiles = useCommittedReviewFiles(reviewStorageKey);
   const lastStoredReview = useRef<string | null>(null);
   const [sharedPeople, setSharedPeople] = useState<Record<string, string>>({});
   const noteDocument = useMemo<EditNotes>(() => ({
@@ -207,13 +210,24 @@ export function VideoReviewScreen({
     selectReviewVersion(version.label);
   });
   const usersById = useMemo(() => {
-    if (!connected) return new Map(reviewUsers.map(user => [user.id, user]));
+    if (!connected) {
+      const users = new Map(reviewUsers.map(user => [user.id, user]));
+      const addUser = (id: string, name: string, client: boolean) => {
+        users.set(id, { id, name, initials: name.split(/\s+/).slice(0, 2).map(part => part[0]).join(""),
+          team: client ? "customer" : "studio", avatarTone: "purple" });
+      };
+      for (const user of prototypeState.users) {
+        if (user.workspaceId === studioId && !users.has(user.id)) addUser(user.id, user.name, user.role === "Client");
+      }
+      if (viewer?.name && !users.has(currentUserId)) addUser(currentUserId, viewer.name, selectedRole === "Customer");
+      return users;
+    }
     const people = Object.entries(sharedPeople);
     if (actor && viewer?.name && !sharedPeople[actor]) people.push([actor, viewer.name]);
     return new Map(people.map(([id, name]): [string, User] => [id, {
       id, name, initials: name.split(/\s+/).slice(0, 2).map(part => part[0]).join(""), team: "studio", avatarTone: "purple",
     }]));
-  }, [actor, connected, sharedPeople, viewer?.name]);
+  }, [actor, connected, currentUserId, prototypeState.users, selectedRole, sharedPeople, studioId, viewer?.name]);
 
   useEffect(() => {
     if (connected) return;
@@ -296,13 +310,16 @@ export function VideoReviewScreen({
       });
       window.localStorage.setItem(reviewStorageKey, snapshot);
       lastStoredReview.current = snapshot;
+      commitFiles(videoVersions.map(version => version.localFileId));
     } catch {
       setToastMessage("This browser could not save review changes.");
     }
-  }, [connected, loadedReviewKey, reviewComments, reviewStorageKey, resolvedIds, versionStatuses, videoVersions]);
+  }, [commitFiles, connected, loadedReviewKey, reviewComments, reviewStorageKey, resolvedIds, versionStatuses, videoVersions]);
   const allReviewVersions = useMemo(() => selectedRole === "Customer"
     ? videoVersions.filter((version) => version.releasedToClient === true) : videoVersions, [selectedRole, videoVersions]);
   const selectedReviewVersion = allReviewVersions.find((version) => version.label === selectedVersionLabel) ?? allReviewVersions[0];
+  const localPlayback = useReviewFileUrl(reviewStorageKey, connected ? undefined : selectedReviewVersion?.localFileId);
+  const cutSource = localPlayback ?? selectedReviewVersion?.sourceUrl;
   const versionComments = reviewComments.filter((comment) => comment.versionLabel === selectedReviewVersion?.label);
   const roleVisibleVersionComments = canChooseCommentVisibility
     ? versionComments
@@ -310,7 +327,7 @@ export function VideoReviewScreen({
   useAskBriskStageSource(project.id, "edit", () => loadedReviewKey === reviewStorageKey && selectedReviewVersion
     && (!connected || (edit.status !== "denied" && edit.status !== "loading")) ? {
     sharedEdit: selectedReviewVersion.sharedId ? { version: selectedReviewVersion.sharedId, save: () => edit.flush(noteDocument) } : undefined,
-    captureFrames: selectedReviewVersion.sourceUrl?.startsWith("blob:") ? () => captureVideoContactSheet(selectedReviewVersion.sourceUrl!) : undefined,
+    captureFrames: cutSource?.startsWith("blob:") ? () => captureVideoContactSheet(cutSource) : undefined,
     label: `Cut ${selectedReviewVersion.label} · review notes`, versionQuery: `?version=${encodeURIComponent(selectedReviewVersion.label)}`, text: JSON.stringify({
       filename: selectedReviewVersion.fileName, durationSeconds: selectedReviewVersion.durationSeconds,
       comments: roleVisibleVersionComments.filter(comment => selectedRole === "Studio Staff" || comment.visibility === "external")
@@ -354,9 +371,12 @@ export function VideoReviewScreen({
   const playback = useEditPlayback(canPlay ? editAccess : null, selectedReviewVersion?.sharedId);
   const leftPlayback = useEditPlayback(canPlay && isActiveCompareMode ? editAccess : null, comparisonCuts[0]?.sharedId);
   const rightPlayback = useEditPlayback(canPlay && isActiveCompareMode ? editAccess : null, comparisonCuts[1]?.sharedId);
-  const comparisonVersions = connected && isActiveCompareMode ? comparisonCuts.map((cut, index) => ({
-    ...cut, sourceUrl: index === 0 ? leftPlayback.url : rightPlayback.url,
-  })) : comparisonCuts;
+  const localLeft = useReviewFileUrl(reviewStorageKey, !connected && isActiveCompareMode ? comparisonCuts[0]?.localFileId : undefined);
+  const localRight = useReviewFileUrl(reviewStorageKey, !connected && isActiveCompareMode ? comparisonCuts[1]?.localFileId : undefined);
+  const comparisonVersions = comparisonCuts.map((cut, index) => ({
+    ...cut, sourceUrl: connected ? (index === 0 ? leftPlayback.url : rightPlayback.url)
+      : (index === 0 ? localLeft : localRight) ?? cut.sourceUrl,
+  }));
   const selectedVersionStatus = selectedReviewVersion
     ? (versionStatuses[selectedReviewVersion.label] ?? selectedReviewVersion.status)
     : "in_review";
@@ -374,7 +394,7 @@ export function VideoReviewScreen({
         versionLabel: selectedReviewVersion.label,
         versions: allReviewVersions.map((version) => version.label),
         durationSeconds: selectedReviewVersion.durationSeconds,
-        sourceUrl: connected ? playback.url : selectedReviewVersion.sourceUrl,
+        sourceUrl: connected ? playback.url : cutSource,
       }
     : reviewVideo;
   const isEditEmpty = allReviewVersions.length === 0;
@@ -476,7 +496,6 @@ export function VideoReviewScreen({
         clearTimeout(completionRedirectTimeoutRef.current);
       }
 
-      localVideoUrlsRef.current.forEach((sourceUrl) => URL.revokeObjectURL(sourceUrl));
       localAttachmentUrlsRef.current.forEach((sourceUrl) => URL.revokeObjectURL(sourceUrl));
     };
   }, []);
@@ -729,7 +748,7 @@ export function VideoReviewScreen({
     setToastMessage("Comment deleted");
   };
 
-  const uploadVersion = (event: ChangeEvent<HTMLInputElement>) => {
+  const uploadVersion = async (event: ChangeEvent<HTMLInputElement>) => {
     if (!canUploadVersions) {
       event.target.value = "";
       return;
@@ -747,18 +766,18 @@ export function VideoReviewScreen({
       return;
     }
 
+    event.target.value = "";
+    const localFileId = await saveLocalFile(file);
+    if (!localFileId) return;
     const nextNumber = Math.max(0, ...allReviewVersions.map((version) => version.number)) + 1;
     const nextLabel = `v${nextNumber}`;
-    const sourceUrl = URL.createObjectURL(file);
-
-    localVideoUrlsRef.current.push(sourceUrl);
     setVideoVersions((current) => [
       ...current,
       {
         label: nextLabel,
         number: nextNumber,
         fileName: file.name,
-        sourceUrl,
+        localFileId,
         durationSeconds: reviewVideo.durationSeconds,
         uploadedAt: new Date().toISOString(),
         uploadedBy: viewer?.name ?? "Tom Mitchell",
@@ -779,7 +798,7 @@ export function VideoReviewScreen({
     setEditingDrawingCommentId(null);
     setEditDraft("");
     clearDrawingAttachment();
-    setToastMessage(`${nextLabel} uploaded`);
+    setToastMessage(`${nextLabel} saved in this browser`);
     event.target.value = "";
   };
 
@@ -874,14 +893,13 @@ export function VideoReviewScreen({
     setIsCompareMode(false);
   };
 
-  const replaceReviewVersionFile = (version: ReviewVersion, file: File) => {
+  const replaceReviewVersionFile = async (version: ReviewVersion, file: File) => {
     if (!canUploadVersions) {
       return;
     }
 
-    const sourceUrl = URL.createObjectURL(file);
-
-    localVideoUrlsRef.current.push(sourceUrl);
+    const localFileId = await saveLocalFile(file);
+    if (!localFileId) return;
     setVideoVersions((current) =>
       current.map((currentVersion) =>
         currentVersion.label === version.label
@@ -889,7 +907,8 @@ export function VideoReviewScreen({
               ...currentVersion,
               releasedToClient: false,
               fileName: file.name,
-              sourceUrl,
+              sourceUrl: undefined,
+              localFileId,
               fileSize: formatFileSize(file.size),
               uploadedAt: new Date().toISOString(),
               uploadedBy: viewer?.name ?? "Tom Mitchell",
@@ -904,7 +923,7 @@ export function VideoReviewScreen({
       setProjectStageStatus(project.id, "edit", { state: "in_progress", daysAgo: 0 });
     }
     selectReviewVersion(version.label);
-    setToastMessage(`V${version.number} file replaced`);
+    setToastMessage(`V${version.number} replaced in this browser`);
   };
 
   const deleteReviewVersion = (version: ReviewVersion) => {
@@ -928,10 +947,6 @@ export function VideoReviewScreen({
       return nextStatuses;
     });
 
-    if (version.sourceUrl?.startsWith("blob:")) {
-      URL.revokeObjectURL(version.sourceUrl);
-      localVideoUrlsRef.current = localVideoUrlsRef.current.filter((sourceUrl) => sourceUrl !== version.sourceUrl);
-    }
 
     if (selectedVersionLabel === version.label) {
       selectReviewVersion(remainingVersions[0].label);
