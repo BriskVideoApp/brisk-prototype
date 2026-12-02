@@ -6,8 +6,11 @@ export type ScriptVisual = { rowId?: string; rowNumber?: number; caption: string
 export type ScriptVisualEdit = { rowId: string; before: string; description: string };
 
 export function scriptMediaHref(value: unknown): string | undefined {
-  if (typeof value !== "string" || value.length > 2048 || !URL.canParse(value)) return;
-  const url = new URL(value);
+  if (typeof value !== "string") return;
+  const text = value.trim();
+  const address = /^[^\s/:?#]+\.[^\s/:?#]+(?::\d+)?(?:[/?#]|$)/u.test(text) ? `https://${text}` : text;
+  if (!URL.canParse(address)) return;
+  const url = new URL(address);
   if ((url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password) return url.href;
 }
 

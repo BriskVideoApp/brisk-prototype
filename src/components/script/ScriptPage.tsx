@@ -2300,6 +2300,7 @@ export function ScriptPage({
 
   async function requestStockPreview(clip: { clipId: number } | { clipUrl: string }, signal?: AbortSignal) {
     const bearer = await getOnboardedBearer();
+    signal?.throwIfAborted();
     if (!bearer) throw new Error("Sign in to Brisk to look up a stock clip.");
     return fetch("/api/test/stock-preview", {
       method: "POST",
@@ -2359,7 +2360,7 @@ export function ScriptPage({
     const draftRows = rows.length === 0 && linkTarget.rowId === emptyScriptRowId ? [emptyScriptPlaceholderRow] : rows;
     const next = clip ? attachMagnificClip(draftRows, linkTarget.rowId, clip) : attachScriptLink(draftRows, linkTarget.rowId, href);
     if (!next) return false;
-    if (next === rows) setToastMessage("This link is already on the row.");
+    if (next === draftRows) setToastMessage("This link is already on the row.");
     else {
       pushRows(next);
       setHasEditedThisSession(true);
@@ -2700,11 +2701,9 @@ export function ScriptPage({
         onAdd={applyMediaLink}
         resolveClip={canResolveStock ? async (clipUrl, signal) => {
           const reply = await requestStockPreview({ clipUrl }, signal);
+          if (!reply.ok) return null;
           const result = await reply.json().catch(() => null);
-          if (result?.error === "MAGNIFIC_KEY_REQUIRED") throw new Error("The Studio’s Magnific connection is unavailable.");
-          const clip = readMagnificClipReference(result?.clip);
-          if (!reply.ok || !clip) throw new Error("Brisk couldn’t find this Magnific clip. Check the link or add the link only.");
-          return clip;
+          return readMagnificClipReference(result?.clip);
         } : undefined}
       />}
 

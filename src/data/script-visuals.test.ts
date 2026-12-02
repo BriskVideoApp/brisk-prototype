@@ -16,6 +16,16 @@ it("adds a safe web link to just the requested row and keeps an existing link on
   expect(attachScriptLink(rows, row.id, "javascript:alert(1)")).toBeNull();
 });
 
+it("preserves long web addresses and accepts copied domains without a scheme", () => {
+  const row = rows[1];
+  const path = "/story?ref=" + "x".repeat(3000) + "#details";
+  const href = "https://example.test" + path;
+  const linked = attachScriptLink(rows, row.id, " example.test" + path + " ");
+  expect(linked?.[1].media.at(-1)?.sourceUrl).toBe(href);
+  expect(attachScriptLink(rows, row.id, "https://user:password@example.test")).toBeNull();
+  expect(attachScriptLink(rows, row.id, "/projects/example.test")).toBeNull();
+});
+
 it("replaces or removes one pictured sketch while preserving row text, media and other sketches", () => {
   const second = { ...frame, caption: "The crowd", lines: "M3 3L12 12" };
   const first = { ...rows[1], sketches: [frame, second] };
