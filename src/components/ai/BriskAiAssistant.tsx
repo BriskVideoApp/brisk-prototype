@@ -65,6 +65,28 @@ import { getDemoProject } from "@/data/projects";
 type AssistantMessageStatus = "ready" | "using" | "used" | "retrying";
 type ResponseAction = "use" | "retry";
 
+const draftScriptWords = { label: "Draft the words", prompt: "Draft the words for this script from the Brief." };
+
+function scriptQuickPrompts(hasWords: boolean, hasDraft: boolean, hasVisuals: boolean) {
+  if (!hasWords && !hasDraft) return [
+    draftScriptWords,
+    { label: "Try an opening", prompt: "Write a short opening for this video from the Brief that makes the audience want to keep watching." },
+  ];
+  if (!hasDraft && hasVisuals) return [
+    { label: "Describe visuals", prompt: "Write short descriptions of the visuals, one per Script row. Use the latest sketches or visual notes where available. Give me written descriptions only." },
+    { label: "Simplify visuals", prompt: "Suggest a simpler storyboard for the current script. Use fewer images and keep the words as they are." },
+    { label: "Use existing footage", prompt: "Tell me how we could use existing footage for this script. If you can’t see the footage, list the shots we’d need to look for." },
+  ];
+  const target = hasDraft ? "the latest draft in this chat" : "the Words column of this Script";
+  return [
+    hasDraft
+      ? { label: "Stronger opening", prompt: `Give ${target} a stronger opening. Keep the main message and return the revised script words.` }
+      : { label: "Add visuals", prompt: "Suggest a simple storyboard for the current Words column. Match each image to the lines it supports and keep the words as they are." },
+    { label: "Make it shorter", prompt: `Shorten ${target}. Keep the main message and return the revised script words.` },
+    { label: "Use Client’s voice", prompt: `Rewrite ${target} in the Client’s voice. Use the Brief and any tone guidance I’ve shared. Return the revised script words.` },
+  ];
+}
+
 type AssistantMessage =
   | {
       id: string;
@@ -124,6 +146,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const {messages:timing, getDeliveryAgreement} = useProjectTiming();
   const {
     sessionKey, assistantName, getStageExcerpt, model, insights: workloadInsights, markInsightsSeen, briefStates, setBriefState, getBriefHandler,
+    scriptPromptContext,
     handoffToBrief, setAssistantView, dismissedInsightKeys,
     applyResponseDraft,
     closeAssistant,
@@ -960,6 +983,18 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     const target = response.visualVersionQuery || (citedVersion ? `?${citedVersion}` : undefined);
     return Boolean(version && (target ? version === target : !isHistoricalConversation));
   };
+  const scriptContext = connectedStage && canApplyStageScript && scriptPromptContext?.projectId === contextProject?.id
+    ? scriptPromptContext : null;
+  const recentReply = scriptContext ? messages.findLast(message => message.role === "assistant" && message.response.stageReply) : undefined;
+  const hasScriptDraft = recentReply?.role === "assistant" && recentReply.status !== "used"
+    && Boolean(recentReply.editableDraft.trim()) && scriptWordsVersion(recentReply.response) === scriptContext?.versionQuery;
+  const hasRequestedVisuals = recentReply?.role === "assistant" && scriptVisuals(recentReply.response).length > 0
+    && canUseVisuals(recentReply.response);
+  const quickPrompts = scriptContext && !inputValue.trim() && !isProcessing && !showBriefing && !reminder
+    && !chooseReminder && !isHistoryOpen && !sourcePickerView && conversationState === "default"
+    ? scriptQuickPrompts(scriptContext.hasWords, hasScriptDraft, scriptContext.hasVisuals || hasRequestedVisuals) : [];
+  const sendComposerPrompt = () => submitPrompt(undefined, false, undefined,
+    Boolean(scriptContext && !scriptContext.hasWords && !hasScriptDraft && inputValue.trim() === draftScriptWords.prompt));
   const currentStageLabel = contextProject?.assistantStages.find((stage) => stage.key === conversationContext.stage)?.label ?? "project";
   const compactScopeLabel = scope === "current" && contextProject && isCurrentPageContext
     ? `This ${conversationContext.stage === "edit" && contextProject.videoType === "animation" ? "Animation" : currentStageLabel}`
@@ -968,6 +1003,16 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
 
   const composer = (
     <div className="brisk-ai-composer">
+      {quickPrompts.length > 0 && (
+        <div className="brisk-ai-quick-prompts" role="group" aria-label="Suggested Script prompts">
+          {quickPrompts.map(({ label, prompt }) => (
+            <Button key={label} size="S" variant="secondary" onClick={() => {
+              setInputValue(prompt);
+              promptRef.current?.focus();
+            }}>{label}</Button>
+          ))}
+        </div>
+      )}
       <div className="ask-brisk-message-box">
         {chipSources.some((source) => source.selected && source.available) ? <ContextChips
           sources={chipSources}
@@ -989,7 +1034,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
             rows={2}
             value={inputValue}
             onChange={(event) => handlePromptChange(event.target.value)}
-            onKeyDown={(event) => handleComposerKeyDown(event, () => submitPrompt(), isConnectedBrief || connectedStudio)}
+            onKeyDown={(event) => handleComposerKeyDown(event, sendComposerPrompt, isConnectedBrief || connectedStudio)}
           />
         </label>
         <div className="brisk-ai-composer-actions">
@@ -1014,7 +1059,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
           </div>
           <span className="ask-brisk-scope-label label-xs" title={scopeLabel}>{compactScopeLabel}</span>
           <AskBriskSendButton disabled={(!inputValue.trim() && !canSendBriefSources) || Boolean(conversationContext.projectId && !contextProject)}
-            busy={isProcessing || isBriefReplyPending} onClick={() => submitPrompt()} />
+            busy={isProcessing || isBriefReplyPending} onClick={sendComposerPrompt} />
         </div>
       </div>
     </div>

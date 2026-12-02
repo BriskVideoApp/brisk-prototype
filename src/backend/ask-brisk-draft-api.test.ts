@@ -465,6 +465,21 @@ it("returns picture panels without directing notes or a replace-words action", a
   expect(payload.text.format.schema.required).toContain("storyboardFrames");
 });
 
+it("keeps written visual descriptions separate from sketches and Script words", async () => {
+  const answer = "Here are the visual descriptions.";
+  const draft = "1: A cat curled on a cushion";
+  const h = harness(true, true, 10_000_000_000, { answer, draft, scriptCopy: false, storyboardFrames: [], sources: [0] });
+  h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });
+  h.rpc.mockResolvedValueOnce({ data: { user_id: "studio-fixture", studio_memberships: [{ studio_id: budgetId, access_level: "studio_staff" }] }, error: null });
+  const response = await h.api(request({ ...stageTurn, prompt: "Give me written descriptions only." }), "stage");
+  expect(response.status).toBe(200);
+  const result = await response.json();
+  expect(result).toMatchObject({ answer, draft, scriptCopy: false });
+  expect(result.storyboardFrames).toBeUndefined();
+  const payload = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
+  expect(payload.instructions).toContain("one numbered entry per relevant visible Script row");
+});
+
 it("withholds an editable script during clarification and carries the question into the next turn", async () => {
   const question = "Could you paste the article passage, or shall I use the Brief alone?";
   const history = [{ role: "user", text: "Write a first draft." }, { role: "assistant", text: question }];

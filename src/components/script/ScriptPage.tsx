@@ -182,7 +182,7 @@ export function ScriptPage({
   const router = useRouter();
   const searchParams = useSearchParams();
   const [transcriptReturnToScript, setTranscriptReturnToScript] = useState(returnToScript);
-  const { openAssistant, playbook, registerResponseDraftHandler } = useBriskAi();
+  const { openAssistant, playbook, registerResponseDraftHandler, registerScriptPromptContext } = useBriskAi();
   const { selectedRole } = usePrototypeRole();
   const viewer = usePrototypeViewer();
   const { state: prototypeState, studioPreviewAccess, withReferenceClient, getOnboardedBearer } = usePrototypeState();
@@ -367,11 +367,18 @@ export function ScriptPage({
   const visibleOpenComments = openCommentRowId ? commentsByRow.get(openCommentRowId) ?? [] : [];
   const shouldShowAi = activeSubtabId === "transcripts" || !isCustomer || showAiToCustomer;
   const selectedVersion = versions.find((version) => version.id === selectedVersionId) ?? versions[versions.length - 1] ?? latestVersion;
+  const versionQuery = `?version=${encodeURIComponent(selectedVersion.id)}`;
+  const hasScriptWords = totalWords > 0;
+  useEffect(() => {
+    if (scriptReady && !previewVersionId && activeSubtabId === "script") {
+      return registerScriptPromptContext({ projectId: project.id, versionQuery, hasWords: hasScriptWords, hasVisuals });
+    }
+  }, [registerScriptPromptContext, project.id, versionQuery, hasScriptWords, hasVisuals, scriptReady, previewVersionId, activeSubtabId]);
   useAskBriskStageSource(project.id, "script", () => scriptReady && !previewVersionId ? {
     scriptRowIds: visibleRows.map(row => row.id),
-    hasScriptWords: totalWords > 0,
+    hasScriptWords,
     sharedScript: connected ? { version: selectedVersion.id, save: () => shared.flush(sharedDocument) } : undefined,
-    label: `Script ${selectedVersion.label}`, versionQuery: `?version=${encodeURIComponent(selectedVersion.id)}`, text: JSON.stringify({
+    label: `Script ${selectedVersion.label}`, versionQuery, text: JSON.stringify({
       transcripts: activeSubtabId === "transcripts" && !isCustomer ? projectTranscriptClips.map(clip => ({
         clip: clip.mediaAssetId, excerpts: clip.paragraphs.map(({ text, speakerName, startTimeSeconds }) => ({ text, speakerName, startTimeSeconds })),
       })) : undefined,

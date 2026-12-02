@@ -8,6 +8,8 @@ On 2 December 2026, Tom requested a words-first Script draft. Draft with Brisk s
 
 The AI button on the Script selection toolbar opens the shared anchored Popover. Show the selected words, an instruction field and the suggested replacement. Follow-up instructions refine the suggestion. **Use these words** replaces the selection and returns focus to the Words editor.
 
+On 2 December 2026, Tom approved suggested prompts beneath the Script chat. Small secondary Brisk buttons put an editable request in the composer. Show starting prompts for an empty Script, rewrite prompts for a draft, **Add visuals** once the Words column is filled, and ways to describe or refine the visuals after a visual pass. Apply words or visuals through the existing review actions.
+
 
 ## Custom audiences and tones · 27 November 2026
 

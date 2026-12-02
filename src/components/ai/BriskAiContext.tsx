@@ -80,10 +80,18 @@ type StageExcerpt = {
   captureFrames?: () => Promise<string | undefined>;
 };
 type StageReader = { projectId: string; stage: BriskAiStage; read: () => StageExcerpt | null };
+type ScriptPromptContext = {
+  projectId: string;
+  versionQuery: string;
+  hasWords: boolean;
+  hasVisuals: boolean;
+};
 
 type BriskAiContextValue = {
   registerStageReader: (reader: StageReader) => () => void;
   getStageExcerpt: (projectId: string, stage: BriskAiStage) => StageExcerpt | null;
+  scriptPromptContext: ScriptPromptContext | null;
+  registerScriptPromptContext: (context: ScriptPromptContext) => () => void;
   sessionKey: string;
   assistantName: string;
   model: ReturnType<typeof useAskBriskModel>;
@@ -160,6 +168,12 @@ export function BriskAiProvider({ children }: { children: ReactNode }) {
   const getStageExcerpt = useCallback((projectId: string, stage: BriskAiStage) => {
     const entry = stageReader.current;
     return entry?.key === sessionKey && entry.reader.projectId === projectId && entry.reader.stage === stage ? entry.reader.read() : null;
+  }, [sessionKey]);
+  const [scriptContext, setScriptContext] = useState<{ key: string; context: ScriptPromptContext } | null>(null);
+  const registerScriptPromptContext = useCallback((context: ScriptPromptContext) => {
+    const entry = { key: sessionKey, context };
+    setScriptContext(entry);
+    return () => setScriptContext(current => current === entry ? null : current);
   }, [sessionKey]);
   const briefHandlerRef = useRef<{ key: string; handler: BriefAssistantHandler } | null>(null);
   const registerBriefHandler = useCallback((handler: BriefAssistantHandler) => {
@@ -252,6 +266,8 @@ export function BriskAiProvider({ children }: { children: ReactNode }) {
 
   const value: BriskAiContextValue = {
     registerStageReader, getStageExcerpt, sessionKey, assistantName, model, insights, unreadInsightCount, dismissedInsightKeys: viewerState.dismissed, markInsightsSeen, dismissInsight, setPriority,
+    scriptPromptContext: scriptContext?.key === sessionKey ? scriptContext.context : null,
+    registerScriptPromptContext,
     assistantState, setAssistantState, briefStates, setBriefState, registerBriefHandler, getBriefHandler, briefHandoff, handoffToBrief, consumeBriefHandoff,
     view,
     openRequest,

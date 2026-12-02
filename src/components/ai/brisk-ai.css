@@ -750,6 +750,12 @@ body:has(.shoot-plan-entry-choice) .brisk-ai-launcher::after {
   padding: var(--brisk-space-m);
 }
 
+.brisk-ai-quick-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brisk-space-xs);
+}
+
 .brisk-ai-context-chips {
   position: relative;
   min-width: var(--brisk-space-none);
