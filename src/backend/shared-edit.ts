@@ -79,6 +79,24 @@ export function sharedEditAccess(withClient: WithClient, scope: EditScope, actor
       if (!Number.isSafeInteger(result)) throw new EditSyncError("INVALID_RESPONSE");
       return result;
     },
+    async reviewLink(version: string, action: "status" | "create" | "revoke", signal?: AbortSignal): Promise<string | null> {
+      if (clientScope) throw new EditSyncError("42501");
+      return withClient(async client => {
+        const session = await client.auth.getSession();
+        if (session.error || !session.data.session || (actor && session.data.session.user.id !== actor)) throw new EditSyncError("42501");
+        return withTestRequestDeadline(async deadline => {
+          const response = await fetch("/api/studio/edit-review-link", {
+            method: "POST", redirect: "error", credentials: "same-origin", cache: "no-store",
+            headers: { Authorization: `Bearer ${session.data.session!.access_token}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ ...scope, action, version }),
+            signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+          });
+          const data = await response.json();
+          if (!response.ok) throw new EditSyncError(data.code);
+          return data.token;
+        });
+      });
+    },
     async release(version: string) { await command("release_work_edit", { p_version: version }); },
     async comment(version: string, id: string, body: string, seconds?: number) {
       await command("add_released_edit_note", { p_version: version, p_note: id, p_body: body, p_seconds: seconds });

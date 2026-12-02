@@ -1,5 +1,6 @@
 "use client";
 
+import { EditGuestLinkControl } from "./EditGuestLinkControl";
 import { useCommittedReviewFiles, useReviewFileUrl, useSaveReviewFile } from "./local-review-files";
 
 import { sharedEditAccess, type EditNotes } from "@/backend/shared-edit";
@@ -318,6 +319,10 @@ export function VideoReviewScreen({
   const allReviewVersions = useMemo(() => selectedRole === "Customer"
     ? videoVersions.filter((version) => version.releasedToClient === true) : videoVersions, [selectedRole, videoVersions]);
   const selectedReviewVersion = allReviewVersions.find((version) => version.label === selectedVersionLabel) ?? allReviewVersions[0];
+  const sharedVersionId = selectedReviewVersion?.sharedId;
+  const manageGuestLink = useMemo(() => editAccess && sharedVersionId
+    ? (action: "status" | "create" | "revoke", signal?: AbortSignal) => editAccess.reviewLink(sharedVersionId, action, signal)
+    : undefined, [editAccess, sharedVersionId]);
   const localPlayback = useReviewFileUrl(reviewStorageKey, connected ? undefined : selectedReviewVersion?.localFileId);
   const cutSource = localPlayback ?? selectedReviewVersion?.sourceUrl;
   const versionComments = reviewComments.filter((comment) => comment.versionLabel === selectedReviewVersion?.label);
@@ -1200,6 +1205,9 @@ export function VideoReviewScreen({
     projectName: project.name,
     studioName: studioCompanyName,
     customerName: project.clientName,
+    projectAccessOnly: true,
+    guestReviewLink: selectedRole === "Studio Staff" && selectedReviewVersion && canActOnProject(viewer, project, prototypeState, "send", "edit")
+      ? <EditGuestLinkControl key={selectedReviewVersion.label} manage={manageGuestLink} /> : undefined,
     shareUrl: connected ? "/studio-onboard?view=invitations" : selectedReviewVersion ? `/projects/${project.id}/stages/edit?version=${encodeURIComponent(selectedReviewVersion.label)}` : `/projects/${project.id}/stages/edit`,
   } satisfies ShareActionRowProps;
 

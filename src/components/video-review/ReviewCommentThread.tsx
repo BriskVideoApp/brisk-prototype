@@ -97,7 +97,10 @@ export function ReviewCommentThread({
   replyDraft: string;
   usersById: Map<string, User>;
 }) {
-  const author = getUser(usersById, comment.authorId);
+  const guestName = comment.authorId === `guest:${comment.id}` ? comment.guestName : undefined;
+  const author = guestName
+    ? { id: comment.authorId, name: guestName, initials: guestName.slice(0, 1), team: "customer", avatarTone: "purple" } satisfies User
+    : getUser(usersById, comment.authorId);
   const isCollapsedResolved = comment.resolved && !isExpandedResolved;
   const isOverall = !anchorLabel && isOverallComment(comment);
   const isTimecoded = hasTimecode(comment);

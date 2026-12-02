@@ -43,7 +43,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const videosHref = selectedRole === "Customer" ? clientPortalHref ?? "/prototype/scenarios" : "/active-videos";
   const isClientJourneyEntry = pathname === "/prototype/journey-entry" && activeScenario?.entry === "client-magic-link";
   const requestedStudio = pathname === studioDashboardPath ? searchParams.get(studioWorkspaceParameter) : null;
-  const gated = production && pathname !== "/studio-onboard" && requestedStudio === null;
+  const gated = production && pathname !== "/share/edit" && pathname !== "/studio-onboard" && requestedStudio === null;
   const fixtureRoute = pathname.startsWith("/prototype/") || pathname === "/test-connection" || pathname === "/internal-review";
   const redirect = !gated || checkingStudioSession || !hasHydrated ? null
     : studioPreviewAccess !== "ready" ? "/studio-onboard"

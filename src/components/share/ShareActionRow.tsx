@@ -140,6 +140,8 @@ export type ShareActionRowProps = {
   allowRoleApproval?: boolean;
   canConfigureLink?: boolean;
   shareUrl?: string;
+  guestReviewLink?: ReactNode;
+  projectAccessOnly?: boolean;
   stageLabelOverride?: string;
   beforeAction?: (action: "copy" | "send" | "approve", proceed: () => void) => void;
 };
@@ -239,6 +241,8 @@ export function ShareActionRow({
   allowRoleApproval = false,
   canConfigureLink = true,
   shareUrl,
+  guestReviewLink,
+  projectAccessOnly = false,
   stageLabelOverride,
   beforeAction,
 }: ShareActionRowProps) {
@@ -471,7 +475,7 @@ export function ShareActionRow({
       : shareUrl ?? window.location.href;
     const resolvedShareUrl = new URL(targetUrl, window.location.origin);
     resolvedShareUrl.searchParams.set("shareScope", linkScopeType);
-    if (!briefVisibility) resolvedShareUrl.searchParams.set("linkAccess", linkAccess);
+    if (!briefVisibility && !projectAccessOnly) resolvedShareUrl.searchParams.set("linkAccess", linkAccess);
 
     try {
       if (navigator.clipboard) {
@@ -795,8 +799,8 @@ export function ShareActionRow({
       <button className={`label-xs-semibold ${selectedLinkScope === "project" ? "is-active" : ""}`} type="button" aria-pressed={selectedLinkScope === "project"} onClick={() => { setSelectedLinkScope("project"); setHasCopied(false); }}>Whole project</button>
     </div> : null}
     <div className="share-link-permission">
-      <span className="label-s">{briefVisibility ? "Clients with project access" : "Anyone with the link"}</span>
-      {briefVisibility ? null : canConfigureLink ? <BriskSelect<ShareAccess>
+      <span className="label-s">{briefVisibility ? "Clients with project access" : projectAccessOnly ? "People with project access" : "Anyone with the link"}</span>
+      {briefVisibility || projectAccessOnly ? null : canConfigureLink ? <BriskSelect<ShareAccess>
         ariaLabel="Permission for anyone with the link"
         clearable={false}
         options={shareAccessOptions}
@@ -807,6 +811,7 @@ export function ShareActionRow({
     </div>
 
     {sharePanelPresentation === "popover" ? shareCopyAction : null}
+    {guestReviewLink}
     {clientTeamWithAccess.length > 0 ? <section className="share-client-team" aria-label={`${account.company.name} team with access: ${clientTeamWithAccess.map((member) => member.name).join(", ")}`}>
       <div className="share-client-team-members">
         <div className="share-client-team-avatars" aria-hidden="true">

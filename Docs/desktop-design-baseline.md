@@ -1,5 +1,9 @@
 # Approved desktop design baseline
 
+## Edit guest review · 3 December 2026
+
+Share a playable Edit version with a review link. Guests can watch immediately. Reveal the name field when they start their first comment and remember the name in that browser after posting. Save the comment under that name on the shared version.
+
 ## Edit and Masters uploads · 3 December 2026
 
 In the browser-only workflow, keep the uploaded file with its version in this browser. Restore the selected file when reopening the review. Use the existing Edit and Masters player controls. Show Edit comments under their authors’ workspace names, including after refresh.

@@ -50,6 +50,7 @@ export type ReviewAttachment = {
 };
 
 export type ReviewComment = {
+  guestName?: string;
   id: string;
   versionLabel?: string;
   authorId: string;

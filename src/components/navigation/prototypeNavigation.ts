@@ -19,7 +19,8 @@ export function getAppShellPresentation(
     || pathname === "/internal-review"
     || pathname === "/shoot-file"
     || pathname.startsWith("/print/")
-    || pathname.startsWith("/share/call-sheet/");
+    || pathname.startsWith("/share/call-sheet/")
+    || pathname === "/share/edit";
 
   if (isStandaloneDocument) return "standalone";
 
