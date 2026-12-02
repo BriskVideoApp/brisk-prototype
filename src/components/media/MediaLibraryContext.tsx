@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { usePrototypeViewer } from "@/components/prototype-state/usePrototypeViewer";
+import { deleteLocalVoiceover, loadLocalVoiceover, saveLocalVoiceover } from "./local-voiceover-files";
 import {
   createMediaAssetViews,
   correctFormerLoomSeedName,
@@ -50,6 +51,7 @@ type MediaLibraryContextValue = {
   moveFolder: (id: string, parentId: string | null) => boolean;
   renameAsset: (id: string, name: string) => void;
   addAssets: (projectId: string, folderId: string | null, files: MediaUploadInput[]) => string[];
+  addVoiceover: (projectId: string, taskId: string, name: string, audio: Blob) => Promise<string>;
   retryAssets: (ids: string[]) => void;
   moveAssets: (ids: string[], folderId: string | null) => void;
   archiveAssets: (ids: string[]) => void;
@@ -77,7 +79,32 @@ export function MediaLibraryProvider({ children }: { children: React.ReactNode }
   const [folders, setFolders] = useState<MediaFolder[]>(mediaFolders);
   const [workspaceStorage, setWorkspaceStorage] = useState<MediaWorkspaceStorageSetting>(initialMediaWorkspaceStorage);
   const [hasLoadedStoredLibrary, setHasLoadedStoredLibrary] = useState(false);
-  const assetViews = useMemo(() => createMediaAssetViews(assets, versions, comments), [assets, comments, versions]);
+  const [voiceoverUrls, setVoiceoverUrls] = useState<Record<string, string>>({});
+  const voiceoverScope = viewer?.role === "Studio Staff" ? JSON.stringify([viewer.workspaceId, viewer.id]) : "";
+  const visibleAssets = useMemo(() => assets.filter(asset => !asset.voiceoverScope || asset.voiceoverScope === voiceoverScope), [assets, voiceoverScope]);
+  const voiceoverIds = visibleAssets.filter(asset => asset.voiceoverScope).map(asset => asset.id).join(",");
+  useEffect(() => {
+    if (!voiceoverIds) { setVoiceoverUrls({}); return; }
+    let active = true;
+    const urls: Record<string, string> = {};
+    void Promise.all(voiceoverIds.split(",").map(async id => {
+      const file = await loadLocalVoiceover(id).catch(() => undefined);
+      if (active && file) urls[id] = URL.createObjectURL(file);
+    })).then(() => { if (active) setVoiceoverUrls(urls); });
+    return () => { active = false; Object.values(urls).forEach(url => URL.revokeObjectURL(url)); };
+  }, [voiceoverIds]);
+  const visibleVersions = useMemo(() => {
+    const visible = new Map(visibleAssets.map(asset => [asset.id, asset]));
+    return versions.flatMap(version => {
+      const asset = visible.get(version.assetId);
+      if (!asset) return [];
+      return [asset.voiceoverScope ? { ...version, playbackUrl: voiceoverUrls[asset.id], originalAvailable: Boolean(voiceoverUrls[asset.id]) } : version];
+    });
+  }, [versions, visibleAssets, voiceoverUrls]);
+  const visibleComments = useMemo(() => comments.filter(comment =>
+    !assets.some(asset => asset.id === comment.assetId && asset.voiceoverScope && asset.voiceoverScope !== voiceoverScope)),
+  [assets, comments, voiceoverScope]);
+  const assetViews = useMemo(() => createMediaAssetViews(visibleAssets, visibleVersions, visibleComments), [visibleAssets, visibleComments, visibleVersions]);
 
   useEffect(() => {
     try {
@@ -130,10 +157,10 @@ export function MediaLibraryProvider({ children }: { children: React.ReactNode }
   }, [assets, comments, folders, hasLoadedStoredLibrary, versions, workspaceStorage]);
 
   const value = useMemo<MediaLibraryContextValue>(() => ({
-    assets,
+    assets: visibleAssets,
     assetViews,
-    versions,
-    comments,
+    versions: visibleVersions,
+    comments: visibleComments,
     folders,
     workspaceStorage,
     setWorkspaceStorageProvider(provider) { setWorkspaceStorage((current) => ({ ...current, provider })); },
@@ -193,6 +220,21 @@ export function MediaLibraryProvider({ children }: { children: React.ReactNode }
       scheduleProcessing(ids, files.map((file) => Boolean(file.simulateFailure)), setAssets);
       return ids;
     },
+    async addVoiceover(projectId, taskId, name, audio) {
+      if (!voiceoverScope || !hasLoadedStoredLibrary) throw new Error("Open the Studio workspace before saving a voiceover.");
+      const id = `voiceover-${taskId}`;
+      await saveLocalVoiceover(id, audio);
+      const version: MediaAssetVersion = {
+        id: id + "-v1", assetId: id, number: 1, uploadedAt: new Date().toISOString(),
+        uploadedById: viewer?.chatUserId ?? "user-tom", sizeBytes: audio.size, storageLocationId: "local-voiceover",
+        providerFileId: taskId, sourceLocationLabel: "This browser", originalAvailable: true,
+      };
+      const asset: MediaAsset = { id, projectId, folderId: null, name, kind: "audio", collection: "media", status: "ready",
+        currentVersionId: version.id, transcriptStatus: "none", voiceoverScope };
+      setAssets(current => current.some(existing => existing.id === id) ? current : [asset, ...current]);
+      setVersions(current => current.some(existing => existing.id === version.id) ? current : [version, ...current]);
+      return id;
+    },
     retryAssets(ids) {
       const selected = new Set(ids);
       setAssets((current) => current.map((asset) => selected.has(asset.id) ? { ...asset, status: "stored", processingProgress: 48, processingError: undefined } : asset));
@@ -202,9 +244,16 @@ export function MediaLibraryProvider({ children }: { children: React.ReactNode }
     moveAssets(ids, folderId) { const selected = new Set(ids); setAssets((current) => current.map((asset) => selected.has(asset.id) ? { ...asset, folderId } : asset)); },
     archiveAssets(ids) { const selected = new Set(ids); setAssets((current) => current.map((asset) => selected.has(asset.id) ? { ...asset, archivedFolderId: asset.folderId, folderId: null, archivedAt: new Date().toISOString() } : asset)); },
     restoreAssets(ids) { const selected = new Set(ids); const folderIds = new Set(folders.map((folder) => folder.id)); setAssets((current) => current.map((asset) => selected.has(asset.id) ? { ...asset, folderId: asset.archivedFolderId && folderIds.has(asset.archivedFolderId) ? asset.archivedFolderId : null, archivedFolderId: undefined, archivedAt: undefined } : asset)); },
-    deleteAssets(ids) { const selected = new Set(ids); setAssets((current) => current.filter((asset) => !selected.has(asset.id))); setVersions((current) => current.filter((version) => !selected.has(version.assetId))); setComments((current) => current.filter((comment) => !selected.has(comment.assetId))); },
+    deleteAssets(ids) {
+      const selected = new Set(ids);
+      visibleAssets.filter(asset => asset.voiceoverScope && selected.has(asset.id))
+        .forEach(asset => { void deleteLocalVoiceover(asset.id).catch(() => {}); });
+      setAssets(current => current.filter(asset => !selected.has(asset.id)));
+      setVersions(current => current.filter(version => !selected.has(version.assetId)));
+      setComments(current => current.filter(comment => !selected.has(comment.assetId)));
+    },
     addComment(assetId, authorName, audience, body) { if (!body.trim()) return; setComments((current) => [...current, { id: `media-comment-${Date.now()}`, assetId, authorName, audience, body: body.trim(), createdAt: new Date().toISOString() }]); },
-  }), [assetViews, assets, comments, folders, versions, workspaceStorage]);
+  }), [assetViews, assets, folders, hasLoadedStoredLibrary, viewer?.chatUserId, visibleAssets, visibleComments, visibleVersions, voiceoverScope, workspaceStorage]);
 
   return <MediaLibraryContext.Provider value={value}>{children}</MediaLibraryContext.Provider>;
 }

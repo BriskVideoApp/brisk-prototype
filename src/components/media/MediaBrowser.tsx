@@ -270,7 +270,16 @@ export function MediaBrowser({ scope, project, initialProjectId = null, initialF
       setSelectedAssetIds(new Set([asset.id]));
       setSharePanelOpenSignal((current) => current + 1);
     },
-    onDownload: (asset: MediaAssetView) => asset.originalAvailable ? notify(`Downloading ${asset.name}.`) : notify("The original file is unavailable. Playback is still available."),
+    onDownload: (asset: MediaAssetView) => {
+      if (asset.voiceoverScope && asset.playbackUrl) {
+        const link = document.createElement("a");
+        link.href = asset.playbackUrl;
+        link.download = asset.name;
+        link.click();
+        return;
+      }
+      notify(asset.originalAvailable ? `Downloading ${asset.name}.` : "The original file is unavailable. Playback is still available.");
+    },
     onDelete: (asset: MediaAssetView) => void inspector.guardTransition(() => setDeleteAssetIds([asset.id])),
     onArchive: (asset: MediaAssetView) => void inspector.guardTransition(() => setArchiveAssetIds([asset.id])),
     onRestore: (asset: MediaAssetView) => void inspector.guardTransition(() => { library.restoreAssets([asset.id]); setActiveAssetId(null); notify("File restored to its previous folder."); }),

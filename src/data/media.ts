@@ -5,6 +5,7 @@ export type MediaStorageProvider = "google-drive" | "dropbox" | "brisk-storage" 
 export type MediaStoragePlanId = "starter" | "pro" | "studio";
 
 export type MediaAsset = {
+  voiceoverScope?: string;
   id: string;
   projectId: string;
   folderId: string | null;

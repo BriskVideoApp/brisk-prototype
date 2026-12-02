@@ -57,6 +57,9 @@ import {
   type FloatingSelectionToolbarState,
 } from "@/components/script/FloatingSelectionToolbar";
 import { ScriptSelectionRewrite } from "@/components/script/ScriptSelectionRewrite";
+import { ScriptVoiceoverDialog } from "@/components/script/ScriptVoiceoverDialog";
+import { useMediaLibrary } from "@/components/media/MediaLibraryContext";
+import { parseVoiceoverValue } from "@/data/brief";
 import type { RequestReviewRecipient } from "@/components/share/RequestReviewModal";
 import { TranscriptsPanel } from "@/components/script-transcripts/TranscriptsPanel";
 import { DsIcon, type DsIconName } from "@/components/video-review/DsIcon";
@@ -203,6 +206,8 @@ export function ScriptPage({
   const { getProjectFlow } = useProjectFlow();
   const { getProjectStages, setProjectStageStatus } = useProjectStageStatus();
   const { createStoryboard } = useStoryboard();
+  const { addVoiceover } = useMediaLibrary();
+  const [voiceoverOpen, setVoiceoverOpen] = useState(false);
   const scriptStageStatus = getProjectStages(project).script;
   const hasStoryboardStage = getProjectFlow(project).stages.includes("storyboard");
   const startingVersions = initiallyEmpty
@@ -369,6 +374,9 @@ export function ScriptPage({
   const selectedVersion = versions.find((version) => version.id === selectedVersionId) ?? versions[versions.length - 1] ?? latestVersion;
   const versionQuery = `?version=${encodeURIComponent(selectedVersion.id)}`;
   const hasScriptWords = totalWords > 0;
+  const canGenerateVoiceover = studioPreviewAccess === "ready" && selectedRole === "Studio Staff"
+    && scriptReady && !!studioWork?.hasProject(project.id)
+    && canActOnProject(viewer, project, prototypeState, "edit", "script");
   useEffect(() => {
     if (scriptReady && !previewVersionId && activeSubtabId === "script") {
       return registerScriptPromptContext({ projectId: project.id, versionQuery, hasWords: hasScriptWords, hasVisuals });
@@ -2112,6 +2120,14 @@ export function ScriptPage({
             label: "Download PDF",
             onSelect: downloadCurrentVersion,
           },
+          ...(canGenerateVoiceover ? [{
+            id: "generate-voiceover",
+            label: "Generate voiceover",
+            icon: "microphone" as const,
+            disabled: !hasScriptWords,
+            title: !hasScriptWords ? "Add words to your Script first." : undefined,
+            onSelect: () => setVoiceoverOpen(true),
+          }] : []),
           ...(hasStoryboardStage ? [{
             id: "convert-to-storyboard",
             label: "Convert script to storyboard",
@@ -2256,6 +2272,9 @@ export function ScriptPage({
   };
   const canRewrite = studioPreviewAccess === "ready" && !isPreviewingVersion && !isScriptApproved
     && canActOnProject(viewer, project, prototypeState, "edit", "script");
+  const voicePreferences = voiceoverOpen
+    ? parseVoiceoverValue(selectProjectBrief(prototypeState, project.id)?.fields.voiceover?.value ?? "")
+    : null;
 
   return (
     <main className={`script-shell script-density-${density} ${isCustomer ? "customer" : "studio"} ${activeSubtabId === "transcripts" ? "transcripts-active" : "script-ai-entry-active"} ${isCommentsOverviewOpen ? "comments-overview-open" : ""}`}>
@@ -2529,6 +2548,24 @@ export function ScriptPage({
           },
         ]}
       /> : null}
+
+      {voiceoverOpen && canGenerateVoiceover && <ScriptVoiceoverDialog
+        key={JSON.stringify([studioId, actorId, project.id, selectedVersion.id])}
+        workspaceId={studioId}
+        actorId={actorId}
+        projectId={project.id}
+        versionLabel={getVersionShortLabel(selectedVersion)}
+        words={visibleRows.map(row => row.words.trim()).filter(Boolean).join("\n\n")}
+        initialVoice={voicePreferences?.gender === "Female" ? "talia" : "baxter"}
+        voiceDirection={[voicePreferences?.tone ?? "", voicePreferences?.age ?? ""].filter(Boolean)}
+        getBearer={getOnboardedBearer}
+        saveAudio={addVoiceover}
+        onClose={() => setVoiceoverOpen(false)}
+        onOpenMedia={id => {
+          setVoiceoverOpen(false);
+          router.push(`/projects/${encodeURIComponent(project.id)}/stages/media?asset=${encodeURIComponent(id)}`);
+        }}
+      />}
 
       {isApprovedEditModalOpen ? (
         <ConfirmationDialog title="This script is approved." description="Any edits will un-approve it and move the video back into the script stage. Do you want to proceed?" confirmLabel="Proceed with edit" onCancel={() => setIsApprovedEditModalOpen(false)} onConfirm={proceedWithApprovedEdit} />
