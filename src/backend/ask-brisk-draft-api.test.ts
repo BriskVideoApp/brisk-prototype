@@ -804,3 +804,37 @@ it("checks Script access before dispatching any video draft generation or stock 
   expect((await h.api(request({ ...stageTurn, videoDraft: true }), "stage")).status).toBe(403);
   expect(h.fetcher).not.toHaveBeenCalled();
 });
+
+const chatDraftInput = {
+  workspaceId: budgetId, projectId: "fixture-garden", projectName: "Garden Film",
+  channel: "external", instruction: "Give the client a quick progress update.",
+  thread: true, messages: ["@Brisk, is the script ready?", "The draft is with the client now."],
+  stages: "Internal status for the studio",
+};
+
+it("returns a client chat draft using shared conversation and read-only project access", async () => {
+  const proposedReply = "The script draft is with you now for review.";
+  const h = harness(true, true, undefined, { draft: proposedReply });
+  h.rpc.mockResolvedValueOnce({ data: stockAccess, error: null });
+  h.rpc.mockResolvedValueOnce({ data: { revision: 0, document: null }, error: null });
+  const result = await h.api(request(chatDraftInput), "chat-draft");
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ draft: proposedReply });
+  const body = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
+  expect(JSON.parse(body.input)).toEqual({
+    projectName: chatDraftInput.projectName, instruction: chatDraftInput.instruction,
+    thread: true, messages: chatDraftInput.messages,
+  });
+  expect(body.store).toBe(false);
+  expect(h.rpc.mock.calls.map(([command]) => command)).toEqual([
+    "read_session_access", "read_work_script", "read_ask_brisk_budget", "reserve_ask_brisk_budget", "settle_ask_brisk_budget",
+  ]);
+});
+
+it("denies Chat drafting without project access before using the model", async () => {
+  const h = harness(true, true);
+  h.rpc.mockResolvedValueOnce({ data: stockAccess, error: null });
+  h.rpc.mockResolvedValueOnce({ data: null, error: { code: "42501" } });
+  expect((await h.api(request(chatDraftInput), "chat-draft")).status).toBe(403);
+  expect(h.fetcher).not.toHaveBeenCalled();
+});

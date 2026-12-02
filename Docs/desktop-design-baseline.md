@@ -1061,3 +1061,7 @@ On 27 November 2026, Tom requested removing the “Optional” and “Still need
 On 27 November 2026, Tom requested consistent selection marks on Footage and voiceover. Footage sources, filming follow-ups and voiceover preferences use the Brief Video type card styling and trailing checkmark. Footage sources allow multiple selections and voiceover allows one.
 
 On 27 November 2026, Tom approved showing the Brief purpose as an editable sentence with a pencil and its preset picker inside the editor. Audience selections use editable chips and a searchable Add audience picker that accepts custom wording.
+
+## Brisk project Chat drafts in Studio Preview
+
+Studio staff can use **Draft update** above the project Chat composer or **Draft reply** in an open thread. Brisk puts the draft into an empty composer. If there is already a message in progress, it shows the suggested wording beside it. Drafts belong to the project, channel and thread in which they were requested. Client drafts use the client conversation and Studio drafts can also use project stage status. The existing Send action stays with the person reviewing the draft.

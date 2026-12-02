@@ -1,3 +1,4 @@
+import { chatDraftModelContext, chatDraftReads, readChatReplyDraft } from "./ask-brisk-chat-draft";
 import { pilotMailbox, readPilotMailbox } from "./pilot-mailbox";
 import { studioReader, studioModelContext, studioOutput, studioReads } from "./ask-brisk-studio";
 import { referenceAnalysisContext, parseReferenceFeatures } from "./reference-analysis";
@@ -159,8 +160,9 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
   const readSources = options.readSources ?? readBriefWebSources;
   const model = options.model ?? "gpt-6.2-sol";
 
-  return async function handle(request: Request, surface: "brief-draft" | "mcp" | "stage" | "brief-rewrite" | "draft-rewrite" | "reference-analysis" | "studio" = "brief-draft") {
+  return async function handle(request: Request, surface: "brief-draft" | "mcp" | "stage" | "brief-rewrite" | "draft-rewrite" | "reference-analysis" | "studio" | "chat-draft" = "brief-draft") {
     const studio = surface === "studio";
+    const chatDraft = surface === "chat-draft";
     const analyse = surface === "reference-analysis";
     const mcp = surface === "mcp";
     const stage = surface === "stage";
@@ -183,12 +185,12 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
       const port = verifiedPort(config.url!, config.publishableKey!, bearer, command => production
         ? command === productionBudgetRpc : analyse
         ? ["reference_analysis_budget", "read_session_access"].includes(command)
-        : budgetRpcs.includes(command) || (stage && stageReadRpcs.includes(command)) || (studio && studioReads.includes(command)));
+        : budgetRpcs.includes(command) || (stage && stageReadRpcs.includes(command)) || (studio && studioReads.includes(command)) || (chatDraft && chatDraftReads.includes(command)));
       return await withTestRequestDeadline(async deadline => {
         const signal = AbortSignal.any([deadline, request.signal]);
         const user = await port.getUser();
         if (!user) throw new HttpError(401, "AUTH_REQUIRED");
-        const input = await readTestJsonBody(request, (stage || studio ? 256 : 128) * 1024);
+        const input = await readTestJsonBody(request, (chatDraft ? 32 : stage || studio ? 256 : 128) * 1024);
         const pilot = user.email?.toLowerCase() === pilotMailbox;
         if (studio && input.action === "searchGmail") {
           if (!pilot) throw new HttpError(403, "ACCESS_DENIED");
@@ -216,7 +218,7 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
           }
         }
         try {
-          const maxOutput = analyse ? 1024 : studio || stage || rewrite ? 2048 : maxBriefOutputTokens;
+          const maxOutput = analyse || chatDraft ? 1024 : studio || stage || rewrite ? 2048 : maxBriefOutputTokens;
           const revision = rewrite ? passageRewriteContext(input, model, surface === "draft-rewrite") : null;
           const analysis = analyse ? await referenceAnalysisContext(input, model, port, user.id, signal) : null;
           const { workspaceId, projectId, ...briefInput } = input;
@@ -224,10 +226,11 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
             || typeof projectId !== "string" || !projectId.trim() || projectId.length > 240)) {
             throw new HttpError(422, "INVALID_PROJECT");
           }
-          const args = analysis || studio || stage || rewrite ? null
+          const args = analysis || studio || stage || rewrite || chatDraft ? null
             : parseBriefDraftRequest(production ? briefInput : mcp ? record(input.params)?.arguments : input);
-          if (!analysis && !studio && !stage && !revision && !args) throw new HttpError(422, "INVALID_NOTES");
+          if (!analysis && !studio && !stage && !revision && !chatDraft && !args) throw new HttpError(422, "INVALID_NOTES");
           signal.throwIfAborted();
+          const chatContext = chatDraft ? await chatDraftModelContext(input, model, port, user.id, signal) : null;
           const studioResult = studio ? await studioModelContext(input, model, port, user.id, signal) : null;
           if (studioResult?.immediate) return response(studioResult.immediate);
           const budgetCall = (action: "read" | "reserve" | "settle", parameters: Record<string, unknown>) => production
@@ -263,7 +266,7 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
             throw new HttpError(422, "BRIEF_SOURCE_UNREADABLE");
           }
           signal.throwIfAborted();
-          const taskContext = studioResult?.context ?? analysis ?? revision ?? stageResult?.context ?? briefModelContext(args!, model, articles, unreadableLinks.length);
+          const taskContext = chatContext ?? studioResult?.context ?? analysis ?? revision ?? stageResult?.context ?? briefModelContext(args!, model, articles, unreadableLinks.length);
           const context = { ...taskContext, instructions: `${taskContext.instructions}\n\n${briskReplyStyle}` };
           const providerRequest = {
             method: "POST", redirect: "error", cache: "no-store", credentials: "omit", signal,
@@ -273,7 +276,7 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
             ...providerRequest, body: JSON.stringify(context),
           });
           if (!counted.ok || counted.redirected) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
-          const inputLimit = articles.length ? maxArticleDraftInputTokens : studio || stage || rewrite || args?.clarify ? 16384 : maxBriefInputTokens;
+          const inputLimit = articles.length ? maxArticleDraftInputTokens : studio || stage || rewrite || chatDraft || args?.clarify ? 16384 : maxBriefInputTokens;
           const inputTokens = readInputCount(await readTestJsonBody(counted, 4096), Number.MAX_SAFE_INTEGER);
           if (!inputTokens) throw new HttpError(422, "INVALID_NOTES");
           if (inputTokens > inputLimit) {
@@ -312,6 +315,7 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
             return message?.type === "message" && Array.isArray(message.content) ? message.content : [];
           }).map(record).find(part => part?.type === "output_text")?.text;
           const parsed = typeof text === "string" ? record(JSON.parse(text)) : null;
+          if (chatDraft) return response({ draft: readChatReplyDraft(parsed), budget });
           if (studioResult?.labels) {
             const output = studioOutput(parsed, studioResult.labels);
             if (!pilot && output.gmailQuery) return response({ ...output, gmailQuery: "", proposal: null, answer: "Gmail search is currently available only to the Studio pilot account.", budget });

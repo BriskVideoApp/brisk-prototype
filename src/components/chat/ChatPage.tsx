@@ -7,6 +7,8 @@ import { IconButton } from "../../../Brisk DS/src/app/components/IconButton";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { useBriskAi } from "@/components/ai/BriskAiContext";
+import { chatDraftMessages, type ChatDraftAction } from "@/components/chat/chat-reply-draft";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import type { ComposerSubmission } from "@/components/chat/ChatComposer";
 import { ChatCallLauncher } from "@/components/chat/ChatCallLauncher";
@@ -74,7 +76,8 @@ type ChatPageProps = {
 export function ChatPage({ initialProjectId, initialMessageId, embedded = false, clientName, onNavigate }: ChatPageProps) {
   const { selectedRole } = usePrototypeRole();
   const viewer = usePrototypeViewer();
-  const { state: prototypeState, hasHydrated: hasHydratedPrototypeState } = usePrototypeState();
+  const { state: prototypeState, hasHydrated: hasHydratedPrototypeState, studioPreviewAccess, productionStudioRole, getOnboardedBearer } = usePrototypeState();
+  const { chatDraftRequest, consumeChatDraft } = useBriskAi();
   const chatUsers = useMemo(() => getChatUsers(prototypeState), [prototypeState]);
   const work = workFor(prototypeState.session.activeWorkspaceId);
   const chatStorageKey = privateChatKey(prototypeState.session.activeWorkspaceId, work ? prototypeState.session.activeUserId : undefined);
@@ -358,6 +361,21 @@ export function ChatPage({ initialProjectId, initialMessageId, embedded = false,
   }, [accessibleProjects, effectiveCurrentUserId, messages, selectedCompanyChatClientName]);
   const activeProjectChat = selectedProject ?? selectedCompanyChatProject;
   const activeProjectChatId = activeProjectChat?.id ?? null;
+  const canDraftChat = studioPreviewAccess === "ready" && isStudioStaff && !productionStudioRole
+    && process.env.NEXT_PUBLIC_BRISK_SHARED_SCRIPT === "enabled";
+  const draftHandoffProject = !embedded && canDraftChat && chatDraftRequest
+    && searchParams.get("project") === chatDraftRequest.projectId && work?.hasProject(chatDraftRequest.projectId)
+    && accessibleProjects.some(project => project.id === chatDraftRequest.projectId && project.status !== "Archived")
+    ? chatDraftRequest : null;
+  useEffect(() => {
+    if (!draftHandoffProject) return;
+    setActiveView("projects");
+    setSelectedProjectId(draftHandoffProject.projectId);
+    setSelectedCompanyChatClientName(null);
+    setSelectedClientName(null);
+    setActiveChannel(draftHandoffProject.channel);
+    setThreadParentId(null);
+  }, [draftHandoffProject]);
   useEffect(() => {
     if (activeView === "projects" && activeProjectChatId) markTimingChannelRead(activeProjectChatId, activeChannel);
   }, [activeChannel, activeProjectChatId, activeView, markTimingChannelRead]);
@@ -379,6 +397,45 @@ export function ChatPage({ initialProjectId, initialMessageId, embedded = false,
         .filter((message) => message.threadId === threadParent.id)
         .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
     : [];
+  const projectChat = selectedProject && selectedProject.status !== "Archived" && canDraftChat && work?.hasProject(selectedProject.id)
+    && loadedChatKey === chatStorageKey && hasHydratedPrototypeState && hasHydratedTiming
+    ? selectedProject : null;
+  const chatDraftScope = `${chatStorageKey}:${selectedRole}:${activeProjectChatId}:${activeChannel}`;
+  const replyThread = threadParent?.projectId === projectChat?.id && threadParent?.channel === activeChannel ? threadParent : null;
+  function draftAction(threadId?: string): ChatDraftAction | undefined {
+    if (!projectChat) return;
+    const request = !threadId && draftHandoffProject?.projectId === projectChat.id && draftHandoffProject.channel === activeChannel
+      ? draftHandoffProject : undefined;
+    return {
+      label: threadId ? "Draft reply" : "Draft update",
+      request,
+      consumeRequest: consumeChatDraft,
+      async generate(prompt, signal) {
+        const bearer = await getOnboardedBearer();
+        signal.throwIfAborted();
+        if (!bearer) throw new Error("Studio access required");
+        const factProject = activeChannel === "internal"
+          ? prototypeState.projects.find(project => project.id === projectChat.id && project.workspaceId === prototypeState.session.activeWorkspaceId)
+          : undefined;
+        const stages = factProject ? Object.entries(factProject.stages)
+          .map(([stage, status]) => `${stage}: ${status.state}`).join(", ") : "";
+        const response = await fetch("/api/test/ask-brisk/chat-draft", {
+          method: "POST", mode: "same-origin", credentials: "omit", cache: "no-store", redirect: "error", signal,
+          headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            workspaceId: prototypeState.session.activeWorkspaceId, projectId: projectChat.id,
+            projectName: projectChat.title.slice(0, 240), channel: activeChannel, thread: Boolean(threadId), instruction: prompt.slice(0, 1200),
+            stages: activeChannel === "internal" ? stages : undefined,
+            messages: chatDraftMessages(messages, projectChat.id, activeChannel, threadId),
+          }),
+        });
+        const result = response.ok ? await response.json() as { draft?: string } : null;
+        if (!result?.draft?.trim()) throw new Error("Draft unavailable");
+        return result.draft;
+      },
+    };
+  }
+
   const visibleDmConversations = (isEmptyPreview ? [] : dmConversations)
     .filter((conversation) => conversation.memberIds.includes(effectiveCurrentUserId))
     .map((conversation) => ({ ...conversation, unread: getConversationUnreadCount(messages, conversation.id, effectiveCurrentUserId) }));
@@ -1640,6 +1697,8 @@ export function ChatPage({ initialProjectId, initialMessageId, embedded = false,
                   onNotify={notify}
                 />
                 <ChatComposer
+                  key={canDraftChat ? chatDraftScope : undefined}
+                  draftAction={draftAction()}
                   project={activeProjectChat}
                   channel={activeChannel}
                   canUseConnectors={!isCustomer}
@@ -1656,6 +1715,8 @@ export function ChatPage({ initialProjectId, initialMessageId, embedded = false,
 
               {threadParent ? (
                 <ChatThreadPane
+                  key={canDraftChat ? `${chatDraftScope}:${threadParent.id}` : undefined}
+                  draftAction={replyThread ? draftAction(replyThread.id) : undefined}
                   parentMessage={threadParent}
                   replies={threadReplies}
                   project={activeProjectChat}

@@ -1,5 +1,7 @@
 "use client";
 
+import { chatDraftAudience } from "@/components/chat/chat-reply-draft";
+
 import { MagnificStockPreview } from "@/components/stock-footage/MagnificStockPreview";
 
 import { usePrototypeState } from "@/components/prototype-state/PrototypeStateContext";
@@ -158,7 +160,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const {
     sessionKey, assistantName, getStageExcerpt, model, insights: workloadInsights, markInsightsSeen, briefStates, setBriefState, getBriefHandler,
     scriptPromptContext,
-    handoffToBrief, setAssistantView, dismissedInsightKeys,
+    handoffToBrief, queueChatDraft, setAssistantView, dismissedInsightKeys,
     applyResponseDraft,
     closeAssistant,
     minimiseAssistant,
@@ -316,6 +318,16 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     const prompt = (requestedPrompt ?? inputValue).trim();
     if (conversationContext.projectId && !contextProject) return;
     if ((!prompt && !draft && !canSendBriefSources) || isProcessing || isBriefReplyPending) return;
+
+    const chatAudience = !draft && !firstScriptDraft ? chatDraftAudience(prompt) : null;
+    if (chatAudience && contextProject && contextProject.status !== "Archived" && scope === "current" && !isHistoricalConversation
+      && contextProject.id === routeContext.projectId && sharedWork?.hasProject(contextProject.id)) {
+      queueChatDraft({ id: crypto.randomUUID(), projectId: contextProject.id, channel: chatAudience, prompt });
+      setInputValue("");
+      closeAssistant();
+      router.push(`/chat?project=${encodeURIComponent(contextProject.id)}`);
+      return;
+    }
 
     if (!draft && !firstScriptDraft && canRunVideoDraft && contextProject && sharedWork && requestsVideoDraft(prompt)) {
       if (videoDraftRun?.progress) return;
@@ -591,7 +603,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
           : getAskProjectResponse(prompt, scopedProjects, allScopedInsights, selectedRole === "Customer");
       finishReply(response);
     }, 720);
-  }, [activeChatId, conversationContext, inputValue, isProcessing, isBriefReplyPending, manualSources, messages, selectedApproach, selectedRole, selectedSources, scopedProjects, scopedInsights, contextProject, isSharedBrief, getBriefHandler, handoffToBrief, router, setAssistantView, canEditBrief, visibleManualSources, setBriefState, briefStates, briefMessages, allScopedInsights, scope, studioPreviewAccess, getOnboardedBearer, getStageExcerpt, model.state, playbook, standardInstructions, composerSources, referenceSources, pendingBriefSources, canSendBriefSources, connectedStage, isProductionStage, stage, connectedStudio, gmail, timing, getDeliveryAgreement, studio.details.timezone, model.viewer, model.workloadProjects, studioAccess, studioScope, model.projects,sessionKey,setScope,pathname,stockThread,canRunVideoDraft,sharedWork,videoDraftRun?.progress,startVideoDraft,withReferenceClient,workspaceId]);
+  }, [activeChatId, conversationContext, inputValue, isProcessing, isBriefReplyPending, manualSources, messages, selectedApproach, selectedRole, selectedSources, scopedProjects, scopedInsights, contextProject, isSharedBrief, getBriefHandler, handoffToBrief, queueChatDraft, closeAssistant, isHistoricalConversation, routeContext.projectId, router, setAssistantView, canEditBrief, visibleManualSources, setBriefState, briefStates, briefMessages, allScopedInsights, scope, studioPreviewAccess, getOnboardedBearer, getStageExcerpt, model.state, playbook, standardInstructions, composerSources, referenceSources, pendingBriefSources, canSendBriefSources, connectedStage, isProductionStage, stage, connectedStudio, gmail, timing, getDeliveryAgreement, studio.details.timezone, model.viewer, model.workloadProjects, studioAccess, studioScope, model.projects,sessionKey,setScope,pathname,stockThread,canRunVideoDraft,sharedWork,videoDraftRun?.progress,startVideoDraft,withReferenceClient,workspaceId]);
   useEffect(()=>{
     if (!studioHandoff || scope!=="everywhere") return;
     setStudioHandoff(null);

@@ -1,5 +1,7 @@
 "use client";
 
+import type { ChatDraftRequest } from "@/components/chat/chat-reply-draft";
+
 import {
   createContext,
   useCallback,
@@ -114,6 +116,9 @@ type BriskAiContextValue = {
   briefHandoff: { projectId: string; prompt: string; id: number } | null;
   handoffToBrief: (projectId: string, prompt: string) => void;
   consumeBriefHandoff: () => void;
+  chatDraftRequest: ChatDraftRequest | null;
+  queueChatDraft: (request: ChatDraftRequest) => void;
+  consumeChatDraft: (id: string) => void;
   view: BriskAiView;
   openRequest: BriskAiOpenRequest | null;
   playbook: StudioAiPlaybook;
@@ -196,6 +201,14 @@ export function BriskAiProvider({ children }: { children: ReactNode }) {
   const consumeBriefHandoff = useCallback(() => setHandoffs((current) => {
     const next = { ...current }; delete next[sessionKey]; return next;
   }), [sessionKey]);
+  const [pendingChatDraft, setPendingChatDraft] = useState<{ session: string; request: ChatDraftRequest } | null>(null);
+  const chatDraftRequest = pendingChatDraft?.session === sessionKey ? pendingChatDraft.request : null;
+  const queueChatDraft = useCallback((request: ChatDraftRequest) => {
+    setPendingChatDraft({ session: sessionKey, request });
+  }, [sessionKey]);
+  const consumeChatDraft = useCallback((id: string) => {
+    setPendingChatDraft(current => current?.session === sessionKey && current.request.id === id ? null : current);
+  }, [sessionKey]);
   const [view, setView] = useState<BriskAiView>("closed");
   const [openRequest, setOpenRequest] = useState<BriskAiOpenRequest | null>(null);
   const workspaceId = prototypeState.session.activeWorkspaceId;
@@ -273,6 +286,7 @@ export function BriskAiProvider({ children }: { children: ReactNode }) {
     scriptPromptContext: scriptContext?.key === sessionKey ? scriptContext.context : null,
     registerScriptPromptContext,
     assistantState, setAssistantState, briefStates, setBriefState, registerBriefHandler, getBriefHandler, briefHandoff, handoffToBrief, consumeBriefHandoff,
+    chatDraftRequest, queueChatDraft, consumeChatDraft,
     view,
     openRequest,
     playbook, standardInstructions,

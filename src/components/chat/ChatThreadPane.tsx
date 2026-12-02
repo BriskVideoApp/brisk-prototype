@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { IconButton } from "../../../Brisk DS/src/app/components/IconButton";
 import { ChatComposer } from "@/components/chat/ChatComposer";
+import type { ChatDraftAction } from "@/components/chat/chat-reply-draft";
 import type { ComposerSubmission } from "@/components/chat/ChatComposer";
 import { ChatDateDivider, ChatMessageCard } from "@/components/chat/ChatMessageList";
 import { groupMessagesByDate, isSameMessageRun } from "@/components/chat/chat-utils";
@@ -25,6 +26,7 @@ type ChatThreadPaneProps = {
   currentUserId: string;
   directContext?: boolean;
   customerContext?: boolean;
+  draftAction?: ChatDraftAction;
   onClose: () => void;
   onSend: (submission: ComposerSubmission) => void;
   onToggleReaction: (messageId: string, emoji: ReactionEmoji, label: string) => void;
@@ -44,6 +46,7 @@ export function ChatThreadPane({
   currentUserId,
   directContext = false,
   customerContext = false,
+  draftAction,
   onClose,
   onSend,
   onToggleReaction,
@@ -117,6 +120,7 @@ export function ChatThreadPane({
 
       <ChatComposer
         compact
+        draftAction={draftAction}
         project={project}
         channel={parentMessage.channel}
         canUseConnectors={!customerContext}

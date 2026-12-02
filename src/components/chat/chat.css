@@ -1601,6 +1601,20 @@
   padding: var(--brisk-space-s) var(--brisk-space-l) var(--brisk-space-l);
 }
 
+.chat-reply-draft {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--brisk-space-xs);
+  margin-bottom: var(--brisk-space-xs);
+}
+
+.chat-reply-draft > p {
+  flex-basis: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .chat-composer-editing {
   justify-content: space-between;
   color: var(--brisk-brand-primary);
