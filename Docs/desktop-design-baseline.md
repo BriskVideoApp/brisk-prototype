@@ -2,7 +2,7 @@
 
 ## Floating Brisk button · 3 December 2026
 
-Use one floating Brisk button across the workspace. The button defaults to the lower-right corner, with a lavender fill, purple four-point star, dark label and border, and a crisp 2px shadow. Opening Brisk replaces the button with the conversation. Closing or minimising brings the button back. The Script selection toolbar keeps its own AI editing action.
+Use one floating Brisk button across the workspace. The button defaults to the lower-right corner, with a lavender fill, purple four-point star, dark label and border, and a crisp 2px shadow. Opening Brisk replaces the button with the conversation. Use the minus button or press Escape to minimise the conversation and return focus to the floating button. The Script selection toolbar keeps its own AI editing action.
 
 ## Create a video draft · 3 December 2026
 
@@ -26,7 +26,7 @@ On 2 December 2026, Tom approved suggested prompts beneath the Script chat. Use 
 
 Tom requested that cleaning up visual descriptions edit the existing Visuals column. Describe visuals and Simplify visuals propose replacements for the affected rows. **Update visuals** applies the reviewed descriptions to the same Script version and rows, preserving the Words column, sketches and media. If a description changed since the request, ask for a fresh proposal.
 
-Tom requested a minimise control for the shared Brisk window. Use the existing quiet IconButton with the Brisk DS Minus export beside Close. Minimise leaves the existing launcher visible as a small labelled Brisk button. Resume reopens the conversation and keeps unsent text and any reply in progress on the current page.
+Tom requested a minimise control for the shared Brisk window. Use the existing quiet IconButton with the Brisk DS Minus export. Minimise leaves the existing launcher visible as a small labelled Brisk button. Resume reopens the conversation and keeps unsent text and any reply in progress on the current page.
 
 Tom chose Magnific for Script stock footage discovery. **Find stock footage** searches for clips for a Script row. Review the preview or open the clip in Magnific before choosing **Add to Visuals**. The Script saves a reference to the selected clip using its Magnific ID and source link. The Preview connection uses the server-side `BRISK_MAGNIFIC_API_KEY`.
 

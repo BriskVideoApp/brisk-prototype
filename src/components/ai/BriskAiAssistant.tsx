@@ -681,12 +681,12 @@ export function BriskAiAssistant() {
         setSourcePickerView(null);
         setSourceQuery("");
       }
-      else if (view === "compact" || view === "panel") closeAssistant();
+      else if (view === "compact" || view === "panel") minimiseAssistant();
     };
 
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, [closeAssistant, isHistoryOpen, previewSourceId, sourcePickerView, view]);
+  }, [minimiseAssistant, isHistoryOpen, previewSourceId, sourcePickerView, view]);
 
   useEffect(() => {
     if (!isHistoryOpen) return;
@@ -1146,10 +1146,6 @@ export function BriskAiAssistant() {
             isHistoryOpen={isHistoryOpen}
             renameValue={renameValue}
             onBeginRename={beginRenamingChat}
-            onClose={() => {
-              setIsHistoryOpen(false);
-              closeAssistant();
-            }}
             onMinimise={() => {
               setIsHistoryOpen(false);
               setSourcePickerView(null);
@@ -1332,7 +1328,6 @@ function AssistantHeader({
   isHistoryOpen,
   renameValue,
   onBeginRename,
-  onClose,
   onMinimise,
   onDeleteChat,
   onFinishRename,
@@ -1354,7 +1349,6 @@ function AssistantHeader({
   isHistoryOpen: boolean;
   renameValue: string;
   onBeginRename: (chat: ChatHistoryItem) => void;
-  onClose: () => void;
   onMinimise: () => void;
   onDeleteChat: (chat: ChatHistoryItem) => void;
   onFinishRename: (chatId: string) => void;
@@ -1404,11 +1398,8 @@ function AssistantHeader({
         {!isBriefConversation ? <IconButton aria-label="Start new chat" onClick={onNewChat}>
           <DsIcon name="pencil-simple-ds" size={16} />
         </IconButton> : null}
-        <IconButton aria-label={`Minimise ${assistantName}`} onClick={onMinimise}>
+        <IconButton aria-label={`Minimise ${assistantName}`} tooltipAlign="end" onClick={onMinimise}>
           <DsIcon name="minus" size={16} />
-        </IconButton>
-        <IconButton aria-label={`Close ${assistantName}`} tooltipAlign="end" onClick={onClose}>
-          <DsIcon name="x-close-cross" size={16} />
         </IconButton>
       </div>
     </header>
