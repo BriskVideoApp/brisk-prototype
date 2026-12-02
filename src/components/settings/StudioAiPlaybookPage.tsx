@@ -9,7 +9,7 @@ import { useBriskAi } from "@/components/ai/BriskAiContext";
 import { useStudioSettingsUnsavedChanges } from "./StudioSettingsShell";
 import { DsIcon } from "@/components/video-review/DsIcon";
 import { initialStudioAiPlaybook, type StudioAiPlaybook } from "@/data/brisk-ai";
-import { maxPlaybookCharacters, filmmakerPlaybookExamples } from "@/data/studio-ai-playbook";
+import { briskReplyStyle, maxPlaybookCharacters, filmmakerPlaybookExamples } from "@/data/studio-ai-playbook";
 import styles from "./StudioAiPlaybookPage.module.css";
 
 export function StudioAiPlaybookPage() {
@@ -50,7 +50,11 @@ export function StudioAiPlaybookPage() {
       <form className="studio-production-form" onSubmit={save} noValidate>
         <div>
           <h2 className="headings-xs-bold">{standard ? "Standard filmmaker" : "Custom filmmaker"}</h2>
-          <p className="paragraph-s studio-review-dialog-note">Brisk uses these instructions for Studio Brief drafts. Changes apply to future replies in this browser.</p>
+          <p className="paragraph-s studio-review-dialog-note">Edit the filmmaker instructions to guide your Studio’s Brief drafts, project replies and rewrites in this browser.</p>
+        </div>
+        <div>
+          <h3 className="label-s-semibold">Brisk’s default reply style</h3>
+          <p className="paragraph-s studio-review-dialog-note">{briskReplyStyle}</p>
         </div>
         <div className={styles.fields}>
               <Textarea label="Filmmaker instructions" maxLength={maxPlaybookCharacters} rows={9} value={draft.customInstructions} onChange={(event) => { patch({ customInstructions: event.target.value }); setError(""); }} />

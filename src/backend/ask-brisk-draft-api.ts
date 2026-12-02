@@ -3,7 +3,7 @@ import { studioReader, studioModelContext, studioOutput, studioReads } from "./a
 import { referenceAnalysisContext, parseReferenceFeatures } from "./reference-analysis";
 import { passageRewriteContext } from "./ask-brisk-rewrite";
 import { stageModelContext, stageReadRpcs, parseStageOutput } from "./ask-brisk-stage";
-import { briefDescriptionGuidance, maxPlaybookCharacters, standardFilmmakerInstructions } from "@/data/studio-ai-playbook";
+import { briefDescriptionGuidance, briskReplyStyle, maxPlaybookCharacters, standardFilmmakerInstructions } from "@/data/studio-ai-playbook";
 import { estimateBriefDraftCost, maxArticleDraftInputTokens, maxBriefDraftCost, maxBriefInputTokens, maxBriefOutputTokens, readInputCount, supportedAskBriskModel } from "./ask-brisk-budget";
 import {
   briefDraftChoices, briefDraftFields, briefDraftNotesLimit, briefFollowUpLimit, briefQuestionFields, briefReferenceImageLimit, briefIntakeQuestions,
@@ -250,7 +250,8 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
             throw new HttpError(422, "BRIEF_SOURCE_UNREADABLE");
           }
           signal.throwIfAborted();
-          const context = studioResult?.context ?? analysis ?? revision ?? stageResult?.context ?? briefModelContext(args!, model, articles, unreadableLinks.length);
+          const taskContext = studioResult?.context ?? analysis ?? revision ?? stageResult?.context ?? briefModelContext(args!, model, articles, unreadableLinks.length);
+          const context = { ...taskContext, instructions: `${taskContext.instructions}\n\n${briskReplyStyle}` };
           const providerRequest = {
             method: "POST", redirect: "error", cache: "no-store", credentials: "omit", signal,
             headers: { Authorization: `Bearer ${serverKey}`, "Content-Type": "application/json" },

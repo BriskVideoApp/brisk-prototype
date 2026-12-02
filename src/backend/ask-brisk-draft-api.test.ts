@@ -7,6 +7,7 @@ import { productionStudioDatabase, productionStudioOrigin } from "./production-s
 import { applyBriefDraftSuggestion, draftBriefTool, parseBriefDraftResult, parseBriefDraftSuggestion } from "./ask-brisk-draft";
 import { scriptBriefContext } from "@/data/script-brief-context";
 import { createInitialBriefFields, parseVoiceoverValue, serialiseVoiceoverValue } from "@/data/brief";
+import { briskReplyStyle } from "@/data/studio-ai-playbook";
 
 const origin = "https://ask-brisk.example.test";
 const config = { enabled: "true", url: "https://ujfxeoyfpobxvvhdxqnu.supabase.co", publishableKey: "sb_publishable_fixture",
@@ -177,6 +178,9 @@ it("uses the same model request and validated draft for the Brief screen and MCP
   expect(ui.fetcher.mock.calls[1][1]?.body).toEqual(mcp.fetcher.mock.calls[1][1]?.body);
   const body = JSON.parse(String(ui.fetcher.mock.calls[1][1]?.body));
   expect(body).toMatchObject({ input: notes, store: false, max_output_tokens: 1024 });
+  const countRequest = JSON.parse(String(ui.fetcher.mock.calls[0][1]?.body));
+  expect(countRequest.instructions).toEqual(body.instructions);
+  expect(body.instructions.split(briskReplyStyle)).toHaveLength(2);
   expect(body).not.toHaveProperty("tools");
   expect(body.text.format.schema.required).toEqual(expect.arrayContaining(["videoType", "platform", "callToAction"]));
   expect(body.text.format.schema.properties.platform.enum).toContain("TikTok");
@@ -392,6 +396,7 @@ it("returns only insertable words on the first Script draft, using an available 
   expect(JSON.parse(body.input).sources).toEqual(records);
   expect(body.text.format.schema.required).toEqual(["draft"]);
   expect(body.instructions).toContain("Use the Brief's supported facts");
+  expect(body.instructions).toContain(briskReplyStyle);
 });
 
 it("asks for a subject only when the words-first response has no usable draft", async () => {

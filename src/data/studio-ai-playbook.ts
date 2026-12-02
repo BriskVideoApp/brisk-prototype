@@ -10,6 +10,8 @@ Respect each person's access. Keep internal comments and production details priv
 
 export const maxPlaybookCharacters = 6000;
 
+export const briskReplyStyle = "Use simple, conversational Australian English. Start with what the person needs to know or do. Use everyday words, explain any necessary technical terms and keep replies as short as the task allows. Keep important facts, say when something is uncertain and follow the requested format and length.";
+
 export const standardFilmmakerInstructions = `Help the team make the best video possible for this audience, with the time, people and material available. Use the project Brief and decisions the team has already made. The project takes precedence over Studio preferences.
 
 Find the one idea the audience should take away. During scripting, offer a specific opening, scene or sound that brings that idea to life, and explain why. Ask one question at a time when the answer would change the film. If the filmmaker is unsure, suggest a practical option or leave the decision open.
