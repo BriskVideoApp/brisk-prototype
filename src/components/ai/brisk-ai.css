@@ -1787,9 +1787,15 @@ button.ask-brisk-inline-action {
   gap: var(--brisk-space-xs);
 }
 
-.ask-brisk-message-box:has(textarea:focus-visible) {
-  outline: var(--brisk-space-xxs) solid var(--brisk-border-focus);
-  outline-offset: var(--brisk-space-xxs);
+.ask-brisk-message-box:has(textarea:focus) {
+  box-shadow: var(--brisk-shadow-s);
+}
+
+@media (forced-colors: active) {
+  .ask-brisk-message-box:has(textarea:focus) {
+    outline: var(--brisk-space-xxs) solid CanvasText;
+    outline-offset: var(--brisk-space-xxs);
+  }
 }
 
 .ask-brisk-panel .ask-brisk-message-box .brisk-ai-prompt-field textarea {
