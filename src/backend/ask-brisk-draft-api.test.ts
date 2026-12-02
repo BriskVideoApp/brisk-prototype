@@ -109,6 +109,10 @@ it("keeps the Brief open when an unreadable link leaves the model with a questio
   const h = harness(true, true, undefined, { logline: "", description: "", followUps: [question] }, { readSources });
   const response = await h.api(request({ notes: "About this video here", sourceLinks: [link] }));
   expect(response.status).toBe(200);
+  const provider = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
+  expect(JSON.parse(provider.input).unreadablePageCount).toBe(1);
+  expect(provider.instructions).toContain("The user did attach links.");
+  expect(provider.input).not.toContain(link);
   const payload = await response.json();
   expect(parseBriefDraftResult(payload)).toMatchObject({
     data: null, followUps: [question], sources: [], unreadableLinks: [link],

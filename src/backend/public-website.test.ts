@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
+import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import { beforeEach, expect, it, vi } from "vitest";
 import { readPublicWebsite } from "./public-website";
 
@@ -9,7 +10,7 @@ vi.mock("node:dns/promises", () => ({ lookup: network.lookup }));
 vi.mock("node:https", () => ({ get: network.get }));
 vi.mock("node:http", () => ({ get: network.get }));
 
-function response(statusCode: number, headers: Record<string, string>, body = "") {
+function response(statusCode: number, headers: Record<string, string>, body: string | Buffer = "") {
   return Object.assign(Readable.from([Buffer.from(body)]), { statusCode, headers });
 }
 
@@ -67,4 +68,27 @@ it("rejects response bodies over the configured limit", async () => {
     return new EventEmitter();
   });
   await expect(read()).rejects.toThrow("too large");
+});
+
+it.each([
+  ["br", brotliCompressSync],
+  ["gzip", gzipSync],
+  ["deflate", deflateSync],
+] as const)("reads a public page served with %s compression", async (encoding, compress) => {
+  network.lookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+  network.get.mockImplementationOnce((_url, options, receive) => {
+    expect(options.headers["Accept-Encoding"]).toContain(encoding);
+    receive(response(200, { "content-type": "text/html", "content-encoding": encoding }, compress("<p>Studio</p>")));
+    return new EventEmitter();
+  });
+  expect((await read()).body.toString()).toBe("<p>Studio</p>");
+});
+
+it("applies the size limit after decompressing a page", async () => {
+  network.lookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+  network.get.mockImplementationOnce((_url, _options, receive) => {
+    receive(response(200, { "content-type": "text/html", "content-encoding": "gzip" }, gzipSync("a".repeat(4096))));
+    return new EventEmitter();
+  });
+  await expect(read()).rejects.toMatchObject({ reason: "too_large" });
 });

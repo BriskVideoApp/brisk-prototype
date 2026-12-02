@@ -2,6 +2,20 @@ import { lookup } from "node:dns/promises";
 import { get as getHttp, type IncomingMessage } from "node:http";
 import { get as getHttps } from "node:https";
 import { BlockList, isIP } from "node:net";
+import { pipeline } from "node:stream/promises";
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
+
+export class WebsiteResponseError extends Error {
+  constructor(
+    readonly reason: "http_status" | "content_type" | "encoding" | "too_large",
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+
+const decoders = { br: createBrotliDecompress, gzip: createGunzip, deflate: createInflate };
 
 const privateAddresses = new BlockList();
 for (const [address, bits] of [
@@ -47,13 +61,30 @@ async function lookupWebsite(hostname: string, signal: AbortSignal) {
 function readResponse(response: IncomingMessage, limit: number, accept: (type: string) => boolean) {
   const type = response.headers["content-type"]?.split(";")[0].trim().toLowerCase() ?? "";
   const declared = Number(response.headers["content-length"]);
-  if (response.statusCode !== 200 || !accept(type)
-    || (response.headers["content-encoding"] && response.headers["content-encoding"] !== "identity")
-    || declared > limit) {
+  const encoding = response.headers["content-encoding"]?.trim().toLowerCase() || "identity";
+  const decoder = decoders[encoding as keyof typeof decoders];
+  const failure = response.statusCode !== 200
+    ? new WebsiteResponseError("http_status", "Unsupported website response", response.statusCode)
+    : !accept(type) ? new WebsiteResponseError("content_type", "Unsupported website content type")
+    : encoding !== "identity" && !Object.hasOwn(decoders, encoding)
+      ? new WebsiteResponseError("encoding", "Unsupported website compression")
+      : declared > limit ? new WebsiteResponseError("too_large", "Website response is too large") : null;
+  if (failure) {
     response.destroy();
-    throw new Error("Unsupported website response");
+    throw failure;
   }
-  return type;
+  return { type, decoder };
+}
+
+async function readBody(stream: AsyncIterable<Buffer>, limit: number) {
+  const chunks: Buffer[] = [];
+  let length = 0;
+  for await (const chunk of stream) {
+    length += chunk.length;
+    if (length > limit) throw new WebsiteResponseError("too_large", "Website response is too large");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, length);
 }
 
 /** Fetch only public web resources, pinning the checked DNS answer to the socket at each hop. */
@@ -74,7 +105,7 @@ export async function readPublicWebsite(url: URL, signal: AbortSignal, limit: nu
       get(current, {
         agent: false, family: destination.family, signal,
         lookup: (_hostname, _options, callback) => callback(null, destination.address, destination.family),
-        headers: { Accept: acceptHeader, "Accept-Encoding": "identity", "User-Agent": "Brisk Studio setup" },
+        headers: { Accept: acceptHeader, "Accept-Encoding": "br, gzip, deflate", "User-Agent": "Brisk Website Reader" },
       }, resolve).once("error", reject);
     });
     if ([301, 302, 303, 307, 308].includes(response.statusCode ?? 0) && response.headers.location) {
@@ -82,19 +113,12 @@ export async function readPublicWebsite(url: URL, signal: AbortSignal, limit: nu
       current = new URL(response.headers.location, current);
       continue;
     }
-    const type = readResponse(response, limit, accept);
-    const chunks: Buffer[] = [];
-    let length = 0;
-    for await (const chunk of response as AsyncIterable<Buffer>) {
-      length += chunk.length;
-      if (length > limit) {
-        response.destroy();
-        throw new Error("Website response is too large");
-      }
-      chunks.push(chunk);
-    }
+    const { type, decoder } = readResponse(response, limit, accept);
+    const body = decoder
+      ? await pipeline(response, decoder(), stream => readBody(stream, limit))
+      : await readBody(response, limit);
     current.hash = "";
-    return { url: current, type, body: Buffer.concat(chunks, length) };
+    return { url: current, type, body };
   }
   throw new Error("Website redirected too many times");
 }

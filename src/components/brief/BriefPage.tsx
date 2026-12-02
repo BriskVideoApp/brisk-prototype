@@ -194,7 +194,6 @@ type BriefAiSubmit = {
 const maxBriefWords = 1000;
 const briefDraftReadyMessage = "I have enough to draft your Brief.";
 const briefSourceNote = "Attached sources for the brief.";
-const unreadableBriefSources = "I couldn’t read every attached page. You can add a public link or paste the relevant text.";
 const summaryMissingSelector =
   ".brief-summary-page .brief-summary-reference-caption .is-guess, .brief-summary-page .brief-summary-add-references.is-missing, .brief-summary-page .brief-written-slot.is-missing, .brief-summary-page .brief-written-slot.is-guess, .brief-summary-page .brief-summary-static-chip.is-missing, .brief-summary-page .brief-summary-static-chip.is-guess, .brief-summary-page .brief-summary-deadline-value.is-missing, .brief-summary-page .brief-summary-deadline-value.is-guess";
 
@@ -1115,7 +1114,10 @@ export function BriefPage({ approvalDestination, briefConfiguration, initialFiel
           projectName: project.name.slice(0, 240),
           studioGuidance: playbook.customInstructions, referenceNotes,
         });
-        const sourceWarning = result.unreadableLinks?.length ? unreadableBriefSources : undefined;
+        const unreadableSites = [...new Set(result.unreadableLinks?.map(link => new URL(link).hostname.replace(/^www\./, "")))];
+        const sourceWarning = unreadableSites.length
+          ? `I couldn’t get the text from ${unreadableSites.join(", ")}. You can paste the part you want me to use.`
+          : undefined;
         pendingAiDraft.current = result.data ? result : null;
         if (askQuestions || !result.data) {
           const questions = result.followUps.filter(({ field }) => !briefConfiguration?.excludedFieldIds.includes(field));

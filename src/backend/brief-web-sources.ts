@@ -1,9 +1,10 @@
 import { parse } from "next/dist/compiled/node-html-parser/index.js";
-import { readPublicWebsite } from "./public-website";
+import { readPublicWebsite, WebsiteResponseError } from "./public-website";
 
 const supportedTypes = ["text/html", "application/xhtml+xml", "text/plain"];
 const excerptLimit = 2200;
 const minimumArticleLength = 100;
+const articleByteLimit = 2 * 1024 * 1024;
 
 function clean(text: string) {
   return text.replace(/[\s\u0000-\u001f]+/gu, " ").trim();
@@ -33,12 +34,18 @@ export async function readBriefWebSources(links: readonly string[], parent: Abor
   const signal = AbortSignal.any([parent, AbortSignal.timeout(6_000)]);
   return Promise.all(links.map(async href => {
     try {
-      const { body, type, url } = await read(new URL(href), signal, 512 * 1024,
+      const { body, type, url } = await read(new URL(href), signal, articleByteLimit,
         candidate => supportedTypes.includes(candidate), supportedTypes.join(", "));
       const article = extractBriefArticle(body.toString("utf8"), type, url);
       // Keep the user-supplied link in the source receipt. Redirect locations can contain credentials.
-      return article ? { href, ...article } : { href, text: null };
-    } catch {
+      if (article) return { href, ...article };
+      console.info("Brief page unavailable", { reason: "no_readable_text" });
+      return { href, text: null };
+    } catch (error) {
+      console.info("Brief page unavailable", {
+        reason: error instanceof WebsiteResponseError ? error.reason : signal.aborted ? "timeout_or_cancelled" : "request_failed",
+        status: error instanceof WebsiteResponseError ? error.status : undefined,
+      });
       return { href, text: null };
     }
   }));
