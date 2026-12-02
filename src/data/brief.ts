@@ -13,6 +13,47 @@ export type BriefStepId =
 
 export type ConfidenceState = "confident" | "guess" | "missing";
 
+export const briefVoiceoverChoices = ["Yes", "No", "We'll do our own"] as const;
+export const briefVoiceoverGenders = ["Male", "Female"] as const;
+
+type VoiceoverPreferences = {
+  choice: typeof briefVoiceoverChoices[number] | "";
+  gender: typeof briefVoiceoverGenders[number] | "";
+  tone: string;
+  age: string;
+};
+
+export function parseVoiceoverValue(value: string): VoiceoverPreferences {
+  const [preference, sound, ...details] = value.split("|");
+  const choice = preference === "No, or we'll do our own" ? "We'll do our own"
+    : briefVoiceoverChoices.find(option => option === preference) ?? "";
+  const gender = choice === "Yes" ? briefVoiceoverGenders.find(option => sound === `${option} voiceover`) ?? "" : "";
+  const preferences: VoiceoverPreferences = { choice, gender, tone: "", age: "" };
+  const direction = details.join("|");
+  // Older Briefs stored an artist name in this slot.
+  if (!gender || !direction.startsWith("{")) return preferences;
+  try {
+    const saved = JSON.parse(direction);
+    if (typeof saved?.tone === "string") preferences.tone = saved.tone;
+    if (typeof saved?.age === "string") preferences.age = saved.age;
+  } catch {
+    // Keep the voice preference and gender if the stored direction is unreadable.
+  }
+  return preferences;
+}
+
+export function serialiseVoiceoverValue({ choice, gender, tone, age }: VoiceoverPreferences) {
+  if (choice !== "Yes" || !gender) return choice;
+  const direction = tone || age ? `|${JSON.stringify({ tone, age })}` : "";
+  return `Yes|${gender} voiceover${direction}`;
+}
+
+export function formatVoiceoverSummary(value: string) {
+  const { choice, gender, tone, age } = parseVoiceoverValue(value);
+  return [choice, gender && `${gender} voice`, tone.trim(), age.trim() && `Age range ${age.trim()}`]
+    .filter(Boolean).join(" · ") || value;
+}
+
 export const briefAudienceOptions = [
   "Prospective customers",
   "Existing customers",
@@ -915,8 +956,8 @@ export const fieldRegenerationValues: Record<BriefFieldId, string[]> = {
   ],
   voiceover: [
     "We'll do our own",
-    "Yes|Male voiceover|Alex",
-    "Yes|Female voiceover|Kai",
+    "Yes|Male voiceover",
+    "Yes|Female voiceover",
   ],
   callToAction: [
     "Book now",

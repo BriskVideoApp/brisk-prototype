@@ -6,7 +6,7 @@ import { readBriefWebSources } from "./brief-web-sources";
 import { productionStudioDatabase, productionStudioOrigin } from "./production-studio-config";
 import { applyBriefDraftSuggestion, draftBriefTool, parseBriefDraftResult, parseBriefDraftSuggestion } from "./ask-brisk-draft";
 import { scriptBriefContext } from "@/data/script-brief-context";
-import { createInitialBriefFields } from "@/data/brief";
+import { createInitialBriefFields, parseVoiceoverValue, serialiseVoiceoverValue } from "@/data/brief";
 
 const origin = "https://ask-brisk.example.test";
 const config = { enabled: "true", url: "https://ujfxeoyfpobxvvhdxqnu.supabase.co", publishableKey: "sb_publishable_fixture",
@@ -407,6 +407,22 @@ it("keeps reference names and user notes distinct from source contents", () => {
   const excluded = JSON.parse(scriptBriefContext({ fields, messages, excludedFieldIds: ["referenceVideos"] }));
   expect(excluded.references).toEqual([]);
   expect(excluded.userNotesWithAttachments).toEqual([]);
+});
+
+it("keeps legacy voiceover choices and supplies the new voice direction to Script", () => {
+  const older = parseVoiceoverValue("Yes|Female voiceover|Kai");
+  expect(older).toEqual({ choice: "Yes", gender: "Female", tone: "", age: "" });
+  expect(parseVoiceoverValue("No, or we'll do our own").choice).toBe("We'll do our own");
+
+  const preferences = { ...older, tone: "Warm | direct", age: "30s or 40s" };
+  const fields = createInitialBriefFields();
+  fields.voiceover.value = serialiseVoiceoverValue(preferences);
+  expect(parseVoiceoverValue(fields.voiceover.value)).toEqual(preferences);
+  expect(serialiseVoiceoverValue({ ...preferences, choice: "No" })).toBe("No");
+  const context = JSON.parse(scriptBriefContext({ fields }));
+  expect(context.fields).toContainEqual(expect.objectContaining({
+    label: fields.voiceover.label, value: "Yes · Female voice · Warm | direct · Age range 30s or 40s",
+  }));
 });
 
 it("returns picture panels without directing notes or a replace-words action", async () => {

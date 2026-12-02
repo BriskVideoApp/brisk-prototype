@@ -33,6 +33,8 @@ The Studio AI Playbook supplies editable creative preferences for Studio Brief c
 
 Footage sources and voiceover preferences use the same two-column choice cards. Footage supports multiple selections with checkboxes. Voiceover uses one radio selection and shows the sound options when Yes is selected.
 
+On 2 December 2026, Tom requested Male and Female as the voice choices. After selecting a voice, the Brief asks for the desired tone and apparent age using the existing Input fields. The team chooses a specific voice later.
+
 Purpose and audience use the same full-width picker with plain option labels, a custom option and an editable wording field. Purpose presets display their short names in the menu and their full wording in the field.
 
 The project Brief has Undo and Redo beside Share on every form step and Summary. Both restore answer values and suggestion status, and return to the affected step when necessary. Consecutive typing in one field is one edit. History lasts while the Brief is open, and a fresh edit clears Redo. Sending, approval and negotiated delivery agreements use their existing controls.

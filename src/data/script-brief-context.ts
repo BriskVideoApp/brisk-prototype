@@ -1,4 +1,4 @@
-import { parseReferenceVideos, type BriefFieldId, type BriefFields, type ChatMessage } from "./brief";
+import { formatVoiceoverSummary, parseReferenceVideos, type BriefFieldId, type BriefFields, type ChatMessage } from "./brief";
 
 type ScriptBriefContext = {
   fields: BriefFields;
@@ -36,6 +36,6 @@ export function scriptBriefContext({ fields, excludedFieldIds = [], messages = [
     references: [...references.values()],
     userNotesWithAttachments: [...sourceNotes],
     fields: Object.values(fields).filter(field => field.value && field.id !== "referenceVideos" && !excludedFieldIds.includes(field.id))
-      .map(({ label, value, source }) => ({ label, value, source })),
+      .map(({ id, label, value, source }) => ({ label, value: id === "voiceover" ? formatVoiceoverSummary(value) : value, source })),
   });
 }

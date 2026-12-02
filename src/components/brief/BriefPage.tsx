@@ -68,9 +68,12 @@ import {
   briefSteps,
   briefToneOptions,
   briefVideoTypeDetails,
+  briefVoiceoverChoices,
+  briefVoiceoverGenders,
   deliverablePlatformGroups,
   confidenceChipLabels,
   fallbackBriefDraft,
+  formatVoiceoverSummary,
   fieldRegenerationValues,
   initialBriefFields,
   initialChatMessages,
@@ -87,6 +90,8 @@ import {
   type InputAttachment,
   type Logline,
   parseReferenceVideos,
+  parseVoiceoverValue,
+  serialiseVoiceoverValue,
   type ReferenceVideoCard,
 } from "@/data/brief";
 import { productionFlowStages } from "@/data/production-flow";
@@ -296,12 +301,6 @@ type BrandKitOption = {
   thumbnailLabel: string;
 };
 
-type VoiceArtist = {
-  name: string;
-  group: "AI voices" | "Human artists";
-  duration: string;
-};
-
 type DeliverableRow = {
   id: string;
   name: string;
@@ -352,15 +351,6 @@ const brandKitOptions: BrandKitOption[] = [
     primaryFont: "Georgia",
     thumbnailLabel: "Min",
   },
-];
-
-const voiceArtists: VoiceArtist[] = [
-  { name: "Alex", group: "AI voices", duration: "0:12" },
-  { name: "Kai", group: "AI voices", duration: "0:10" },
-  { name: "Mick", group: "AI voices", duration: "0:11" },
-  { name: "Patrick", group: "Human artists", duration: "0:14" },
-  { name: "Steve", group: "Human artists", duration: "0:13" },
-  { name: "Will", group: "Human artists", duration: "0:15" },
 ];
 
 const briefPurposeOptions = [
@@ -3946,124 +3936,66 @@ function BriefProductionChoiceCard({
   );
 }
 
-function BriefVoiceoverControl({
-  onChange,
-  value,
-}: {
+function BriefVoiceoverControl({ onChange, value }: {
   onChange: (value: string) => void;
   value: string;
 }) {
   const voiceoverGroupName = useId();
-  const [playingVoice, setPlayingVoice] = useState("");
-  const [voiceoverChoice, soundChoice, artistChoice] = parseVoiceoverValue(value);
-  const wantsVoiceover = voiceoverChoice === "Yes";
-
-  function selectVoiceoverChoice(nextChoice: "Yes" | "No" | "We'll do our own") {
-    setPlayingVoice("");
-
-    if (nextChoice !== "Yes") {
-      onChange(nextChoice);
-      return;
-    }
-
-    onChange(`Yes|${soundChoice || ""}|${artistChoice || ""}`);
-  }
-
-  function selectSoundChoice(nextChoice: "Male voiceover" | "Female voiceover") {
-    onChange(`Yes|${nextChoice}|${artistChoice || ""}`);
-  }
-
-  function selectArtist(nextArtist: string) {
-    onChange(`Yes|${soundChoice || "Male voiceover"}|${nextArtist}`);
-  }
-
-  function togglePreview(nextArtist: string) {
-    setPlayingVoice((currentVoice) => (currentVoice === nextArtist ? "" : nextArtist));
+  const preferences = parseVoiceoverValue(value);
+  const { choice, gender, tone, age } = preferences;
+  function updateVoiceover(change: Partial<typeof preferences>) {
+    onChange(serialiseVoiceoverValue({ ...preferences, ...change }));
   }
 
   return (
     <div className="brief-voiceover-control">
       <div className="brief-production-choice-grid" aria-label="Voiceover preference" role="radiogroup">
-        {(["Yes", "No", "We'll do our own"] as const).map((option) => (
+        {briefVoiceoverChoices.map((option) => (
           <BriefProductionChoiceCard
-            checked={voiceoverChoice === option}
+            checked={choice === option}
             type="radio"
             key={option}
             label={option}
             name={voiceoverGroupName}
-            onChange={() => selectVoiceoverChoice(option)}
+            onChange={() => updateVoiceover({ choice: option })}
           />
         ))}
       </div>
-      {wantsVoiceover ? (
-        <>
-          <div className="brief-nested-field">
-            <p className="label-s-semibold">How should it sound?</p>
-            <div className="brief-pill-toggle-group" aria-label="Voiceover sound" role="group">
-              {(["Male voiceover", "Female voiceover"] as const).map((option) => (
-                <button
-                  className={`brief-pill-toggle label-s-semibold ${soundChoice === option ? "selected" : ""}`}
-                  key={option}
-                  type="button"
-                  aria-pressed={soundChoice === option}
-                  onClick={() => selectSoundChoice(option)}
-                >
-                  {option}
-                </button>
-              ))}
-            </div>
+      {choice === "Yes" ? (
+        <div className="brief-nested-field">
+          <p className="label-s-semibold">What kind of voice?</p>
+          <div className="brief-pill-toggle-group" aria-label="Voiceover gender" role="group">
+            {briefVoiceoverGenders.map((option) => (
+              <button
+                className={`brief-pill-toggle label-s-semibold ${gender === option ? "selected" : ""}`}
+                key={option}
+                type="button"
+                aria-pressed={gender === option}
+                onClick={() => updateVoiceover({ gender: option })}
+              >
+                {option}
+              </button>
+            ))}
           </div>
-          {soundChoice ? (
-            <div className="brief-nested-field">
-              <div>
-                <p className="label-s-semibold">In what voice?</p>
-                <p className="brief-helper-copy label-xs">
-                  Two options: AI voices are available immediately. Human artists add 3-4 days to the edit.
-                </p>
-              </div>
-              {(["AI voices", "Human artists"] as const).map((group) => (
-                <div className="brief-voice-group" key={group}>
-                  <h3 className="label-xs-semibold">{group}</h3>
-                  <div className="brief-voice-card-list">
-                    {voiceArtists
-                      .filter((artist) => artist.group === group)
-                      .map((artist) => {
-                        const isSelected = artistChoice === artist.name;
-                        const isPlaying = playingVoice === artist.name;
-
-                        return (
-                          <article className={`brief-voice-card ${isSelected ? "selected" : ""}`} key={artist.name}>
-                            <button
-                              className="brief-voice-radio"
-                              type="button"
-                              aria-label={`Select ${artist.name}`}
-                              aria-pressed={isSelected}
-                              onClick={() => selectArtist(artist.name)}
-                            >
-                              <span />
-                            </button>
-                            <span className="brief-voice-name label-s-semibold">{artist.name}</span>
-                            <button
-                              className="brief-voice-play"
-                              type="button"
-                              aria-label={`${isPlaying ? "Stop" : "Play"} ${artist.name} preview`}
-                              onClick={() => togglePreview(artist.name)}
-                            >
-                              <DsIcon name={isPlaying ? "pause" : "play"} size={14} />
-                            </button>
-                            <div className={`brief-voice-waveform ${isPlaying ? "playing" : ""}`} aria-hidden="true">
-                              <span />
-                            </div>
-                            <span className="brief-voice-duration label-xs-semibold">{artist.duration}</span>
-                          </article>
-                        );
-                      })}
-                  </div>
-                </div>
-              ))}
-            </div>
+          {gender ? (
+            <>
+              <Input
+                label="What tone should the voice have?"
+                placeholder="e.g. Warm and conversational"
+                maxLength={120}
+                value={tone}
+                onChange={event => updateVoiceover({ tone: event.target.value })}
+              />
+              <Input
+                label="What age should the voice sound?"
+                placeholder="e.g. 30s or 40s"
+                maxLength={60}
+                value={age}
+                onChange={event => updateVoiceover({ age: event.target.value })}
+              />
+            </>
           ) : null}
-        </>
+        </div>
       ) : null}
     </div>
   );
@@ -4437,26 +4369,6 @@ function isLiveFootageValueComplete(value: string) {
   return footageChoices.length > 0 && (
     !footageChoices.includes("Shoot new") || (Boolean(shooterChoice) && filmingContentChoices.length > 0)
   );
-}
-
-function parseVoiceoverValue(
-  value: string,
-): [
-  "Yes" | "No" | "We'll do our own" | "",
-  "Male voiceover" | "Female voiceover" | "",
-  string,
-] {
-  const [voiceoverChoice = "", soundChoice = "", artistChoice = ""] = value.split("|");
-  const normalisedVoiceoverChoice =
-    voiceoverChoice === "Yes" || voiceoverChoice === "No" || voiceoverChoice === "We'll do our own"
-      ? voiceoverChoice
-      : voiceoverChoice === "No, or we'll do our own"
-        ? "We'll do our own"
-        : "";
-  const normalisedSoundChoice =
-    soundChoice === "Male voiceover" || soundChoice === "Female voiceover" ? soundChoice : "";
-
-  return [normalisedVoiceoverChoice, normalisedSoundChoice, artistChoice];
 }
 
 function serialiseReferenceVideos(videos: ReferenceVideoCard[]) {
@@ -4946,7 +4858,7 @@ function ProjectBriefReview({ fields, title, steps, excluded, logline, agreedDat
   ].filter(([, answer]) => answer);
   const production = [
     ["Footage", formatLiveFootageSummary(value("liveFootage")) || value("liveFootage")],
-    ["Voiceover", parseVoiceoverValue(value("voiceover")).filter(Boolean).join(" · ") || value("voiceover")],
+    ["Voiceover", formatVoiceoverSummary(value("voiceover"))],
   ].filter(([, answer]) => answer);
   const hasStep = (id: BriefStepId) => steps.some(step => step.id === id);
   const edit = (step: BriefStepId, label: string) => hasStep(step) ? (
@@ -6629,16 +6541,6 @@ function formatLiveFootageSummary(value: string) {
   ].filter(Boolean).join(". ");
 }
 
-function formatVoiceoverSummary(value: string) {
-  const [choice, sound, voice] = parseVoiceoverValue(value);
-
-  if (choice !== "Yes") {
-    return choice;
-  }
-
-  return [choice, sound, voice ? `${voice} (AI voice)` : ""].filter(Boolean).join(". ");
-}
-
 function getStepIdForField(fieldId: BriefFieldId): BriefStepId {
   if (fieldId === "videoType" || fieldId === "platform") {
     return "videoType";
@@ -6766,7 +6668,7 @@ function getDraftForPrompt(
   ) {
     draft.fields.voiceover = {
       ...draft.fields.voiceover,
-      value: "Yes|Male voiceover|Alex",
+      value: "Yes",
       confidence: "guess",
       source: "ai_inferred",
     };
