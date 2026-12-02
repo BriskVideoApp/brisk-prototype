@@ -2,9 +2,8 @@ import { parse } from "next/dist/compiled/node-html-parser/index.js";
 import { readPublicWebsite, WebsiteResponseError } from "./public-website";
 
 const supportedTypes = ["text/html", "application/xhtml+xml", "text/plain"];
-const excerptLimit = 2200;
-const minimumArticleLength = 100;
-const articleByteLimit = 2 * 1024 * 1024;
+// Bound the HTML download, which can be much larger than the text the model sees.
+const articleByteLimit = 10 * 1024 * 1024;
 
 function clean(text: string) {
   return text.replace(/[\s\u0000-\u001f]+/gu, " ").trim();
@@ -12,8 +11,8 @@ function clean(text: string) {
 
 export function extractBriefArticle(body: string, type: string, url: URL) {
   if (type === "text/plain") {
-    const text = clean(body).slice(0, excerptLimit);
-    return text.length < minimumArticleLength ? null : { title: url.hostname, text };
+    const text = body.trim();
+    return text ? { title: url.hostname, text } : null;
   }
   const page = parse(body, { lowerCaseTagName: true });
   if (page.querySelector('input[type="password"]')
@@ -21,11 +20,12 @@ export function extractBriefArticle(body: string, type: string, url: URL) {
 
   const main = page.querySelector("article") ?? page.querySelector("main")
     ?? page.querySelector('[role="main"]') ?? page.querySelector("body");
-  const text = clean(main?.querySelectorAll("h1,h2,h3,p,li,blockquote").map(row => row.text).join(" ") ?? "")
-    .slice(0, excerptLimit);
-  if (text.length < minimumArticleLength) return null;
+  if (!main) return null;
+  for (const element of main.querySelectorAll("script,style,template,nav,form")) element.remove();
+  const text = main.structuredText.trim();
+  if (!text) return null;
 
-  const title = clean(main?.querySelector("h1")?.text ?? page.querySelector("title")?.text ?? "").slice(0, 140);
+  const title = clean(main.querySelector("h1")?.text ?? page.querySelector("title")?.text ?? "");
   return { title: title || url.hostname, text };
 }
 

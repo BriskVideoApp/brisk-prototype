@@ -43,6 +43,9 @@ export function CanonicalProjectBriefRoute({ projectId, askBriskDraft = false, p
           if (payload.error?.code === "BRIEF_SOURCE_UNREADABLE") {
             throw new Error("I couldn’t read the page you attached. Add a public link or paste the relevant text.");
           }
+          if (payload.error?.code === "BRIEF_SOURCE_TOO_LONG") {
+            throw new Error("The attached pages are too large for the AI to read together. Try one page at a time, or paste the section you want to use.");
+          }
           throw new Error("Add a short description or shorten the notes, then try again.");
         }
         const result = response.ok ? parseBriefDraftResult(await response.json(), request.videoTypeOptions) : null;

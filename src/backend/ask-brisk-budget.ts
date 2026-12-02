@@ -10,14 +10,27 @@ const prices = {
 export type AskBriskModel = keyof typeof prices;
 export const maxBriefInputTokens = 4096;
 export const maxBriefOutputTokens = 1024;
+// The supported models can accept a full article up to their published input window.
+export const maxArticleDraftInputTokens = 922_000;
+const shortContextInputTokens = 272_000;
 
 export function supportedAskBriskModel(model: string): model is AskBriskModel {
   return Object.hasOwn(prices, model);
 }
 
 const withRegionalMargin = (cost: number) => Math.ceil(cost * 11 / 10);
-export function maxBriefDraftCost(model: AskBriskModel, countedInput: number, maxOutput = maxBriefOutputTokens) {
+function requestPrices(model: AskBriskModel, input: number) {
   const price = prices[model];
+  return input <= shortContextInputTokens ? price : {
+    input: price.input * 2,
+    write: price.write * 2,
+    cached: price.cached * 2,
+    output: price.output * 1.5,
+  };
+}
+
+export function maxBriefDraftCost(model: AskBriskModel, countedInput: number, maxOutput = maxBriefOutputTokens) {
+  const price = requestPrices(model, countedInput);
   return withRegionalMargin(countedInput * price.write + maxOutput * price.output);
 }
 
@@ -40,7 +53,7 @@ export function estimateBriefDraftCost(model: AskBriskModel, maximumInput: numbe
   const breakdown = record(usage.input_tokens_details);
   const cached = tokens(breakdown?.cached_tokens, input);
   const writes = cached === null ? null : tokens(breakdown?.cache_write_tokens, input - cached);
-  const price = prices[model];
+  const price = requestPrices(model, input);
   const estimatedInput = writes === null || cached === null ? input * price.write
     : (input - cached - writes) * price.input + cached * price.cached + writes * price.write;
   return withRegionalMargin(estimatedInput + output * price.output);

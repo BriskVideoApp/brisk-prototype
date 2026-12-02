@@ -66,25 +66,56 @@ function request(body: object, token = "fixture", production = false) {
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + token } });
 }
 
-it("gives the model the readable article and cites only sources the server read", async () => {
-  const page = "https://example.test/article";
+it("gives the model the original link and complete article, including the final paragraph", async () => {
+  const page = "https://example.test/article?edition=au#comments";
   const privatePage = "https://example.test/private";
-  const excerpt = "The team is launching free, captioned training videos for volunteer surf lifesavers.";
+  const article = "The team is launching free, captioned training videos for volunteer surf lifesavers. ".repeat(120)
+    + "\nThe last section sets 15 June as the booking deadline.";
   const readSources = vi.fn<typeof readBriefWebSources>().mockResolvedValue([
-    { href: page, text: excerpt, title: "Training launch" }, { href: privatePage, text: null },
+    { href: page, text: article, title: "Training launch" }, { href: privatePage, text: null },
   ]);
   const h = harness(true, true, undefined, {}, { production: true, readSources });
+  h.fetcher.mockResolvedValueOnce(Response.json({ object: "response.input_tokens", input_tokens: 12_000 }));
   const project = { workspaceId: budgetId, projectId: "test-project" };
   const result = await h.api(request({ ...project, notes: "", sourceLinks: [page, privatePage] }, "fixture", true));
   expect(result.status).toBe(200);
   expect(h.rpc).toHaveBeenCalledWith("studio_brief_ai_budget", {
     p_studio: project.workspaceId, p_project: project.projectId, p_action: "read",
   }, expect.any(AbortSignal));
-  expect(JSON.parse(String(h.fetcher.mock.calls[1][1]?.body)).input).toContain(excerpt);
-  expect(JSON.parse(String(h.fetcher.mock.calls[1][1]?.body)).input).not.toContain(privatePage);
+  for (const call of h.fetcher.mock.calls) {
+    const input = JSON.parse(JSON.parse(String(call[1]?.body)).input);
+    expect(input.attachedArticles).toEqual([{ href: page, text: article, title: "Training launch" }]);
+    expect(input.unreadablePageCount).toBe(1);
+  }
+  expect(h.rpc).toHaveBeenCalledWith("studio_brief_ai_budget", expect.objectContaining({
+    p_action: "reserve", p_estimate_nano_usd: 44_264_000,
+  }), expect.any(AbortSignal));
   expect(await result.json()).toMatchObject({
     sources: [{ label: "Training launch", href: page }], unreadableLinks: [privatePage],
   });
+});
+
+it("reports a source that exceeds the model's window without sending an abbreviated draft request", async () => {
+  const page = "https://example.test/article";
+  const readSources = vi.fn<typeof readBriefWebSources>().mockResolvedValue([{ href: page, title: "Long article", text: "Article text" }]);
+  const h = harness(true, true, undefined, {}, { readSources });
+  h.fetcher.mockResolvedValueOnce(Response.json({ object: "response.input_tokens", input_tokens: 922_001 }));
+  const result = await h.api(request({ notes: "", sourceLinks: [page] }));
+  expect(result.status).toBe(422);
+  expect(await result.json()).toEqual({ error: { code: "BRIEF_SOURCE_TOO_LONG" } });
+  expect(h.fetcher).toHaveBeenCalledTimes(1);
+  expect(h.rpc).toHaveBeenCalledTimes(1);
+});
+
+it("reserves the provider's long-context rate before generating from a long article", async () => {
+  const page = "https://example.test/article";
+  const readSources = vi.fn<typeof readBriefWebSources>().mockResolvedValue([{ href: page, title: "Long article", text: "Article text" }]);
+  const h = harness(true, true, undefined, {}, { readSources });
+  h.fetcher.mockResolvedValueOnce(Response.json({ object: "response.input_tokens", input_tokens: 300_000 }));
+  expect((await h.api(request({ notes: "", sourceLinks: [page] }))).status).toBe(200);
+  expect(h.rpc).toHaveBeenCalledWith("reserve_ask_brisk_budget", expect.objectContaining({
+    p_estimate_nano_usd: 1_666_896_000,
+  }), expect.any(AbortSignal));
 });
 
 it("checks Studio project access before fetching links and skips OpenAI for an unreadable link alone", async () => {
