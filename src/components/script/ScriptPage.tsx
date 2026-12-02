@@ -13,6 +13,7 @@ import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/Confirm
 import { currentPageText, useSearchSource } from "@/components/search/SearchContext";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -106,7 +107,7 @@ import {
 } from "@/components/script/script-editor-utils";
 import type { ScriptRowUniversalAnchor } from "@/components/script/script-editor-utils";
 import { AvScriptEditor } from "@/components/script/ScriptAvEditor";
-import { magnificUrl, readMagnificClipReference, type MagnificClipReference } from "@/data/stock-footage";
+import { magnificUrl, readMagnificClipReference, type MagnificClipReference, type MagnificPreviewTarget } from "@/data/stock-footage";
 
 type SelectionState = {
   lastRowId: string | null;
@@ -2286,7 +2287,7 @@ export function ScriptPage({
     : null;
   const canResolveStock = studioPreviewAccess === "ready" && selectedRole === "Studio Staff" && studioWork?.hasProject(project.id);
 
-  async function requestStockPreview(clip: { clipId: number } | { clipUrl: string }, signal?: AbortSignal) {
+  const requestStockPreview = useCallback(async (clip: MagnificPreviewTarget, signal: AbortSignal) => {
     const bearer = await getOnboardedBearer();
     signal?.throwIfAborted();
     if (!bearer) throw new Error("Sign in to Brisk to look up a stock clip.");
@@ -2296,7 +2297,16 @@ export function ScriptPage({
       body: JSON.stringify({ workspaceId: studioId, projectId: project.id, ...clip }),
       signal, credentials: "omit", redirect: "error", mode: "same-origin", cache: "no-store",
     });
-  }
+  }, [getOnboardedBearer, studioId, project.id]);
+
+  const lookupStockPreview = useCallback(async (target: MagnificPreviewTarget, signal: AbortSignal) => {
+    const reply = await requestStockPreview(target, signal);
+    if (!reply.ok) return null;
+    const result = await reply.json();
+    return "clipUrl" in target ? readMagnificClipReference(result.clip) : {
+      preview: magnificUrl(result.preview, true), thumbnail: magnificUrl(result.thumbnail, "thumbnail"),
+    };
+  }, [requestStockPreview]);
 
   useLayoutEffect(() => {
     commitUpload.current = (target, item) => {
@@ -2506,12 +2516,7 @@ export function ScriptPage({
             onDragStartRow={setDraggingRowId}
             onDuplicateRow={duplicateRowById}
             onGuardApproved={isPreviewingVersion ? () => false : guardEditable}
-            onLookupStockPreview={canResolveStock ? async clipId => {
-              const reply = await requestStockPreview({ clipId });
-              if (!reply.ok) return null;
-              const { preview, thumbnail } = await reply.json();
-              return { preview: magnificUrl(preview, true), thumbnail: magnificUrl(thumbnail, true) };
-            } : undefined}
+            onLookupStockPreview={canResolveStock ? lookupStockPreview : undefined}
             onOpenRowAnnotation={openUniversalRowAnchor}
             onPasteWords={handleWordsPaste}
             onReorderRows={(targetRowId) => {

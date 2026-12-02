@@ -1,7 +1,7 @@
 import type { BriskAiResponse, StoryboardSketch } from "./brisk-ai";
-import type { ScriptRow } from "./script";
+import type { ScriptMediaItem, ScriptRow } from "./script";
 import { updateScriptRowText } from "./script-text-marks";
-import { magnificUrl, type MagnificClipReference } from "./stock-footage";
+import { magnificClipId, magnificUrl, type MagnificClipReference } from "./stock-footage";
 
 export type ScriptVisual = { rowId?: string; rowNumber?: number; caption: string; sketch?: StoryboardSketch };
 export type ScriptVisualEdit = { rowId: string; before: string; description: string };
@@ -24,6 +24,25 @@ export function attachScriptLink(rows: ScriptRow[], rowId: string, href: string)
     id: `link:${url}`, type: "link", label: new URL(url).hostname.replace(/^www\./, ""),
     sourceUrl: url, tone: "purple", meta: "Reference link",
   }] } : item);
+}
+
+export function scriptMagnificClips(media: ScriptMediaItem[], description: string) {
+  const clips = new Map<number, { clip: MagnificClipReference; lookupUrl?: string }>();
+  for (const { stockClip } of media) {
+    if (!stockClip) continue;
+    const lookupUrl = magnificClipId(stockClip.url) === stockClip.id ? stockClip.url : undefined;
+    clips.set(stockClip.id, { clip: stockClip, lookupUrl });
+  }
+
+  // A pasted clip may be a saved link tag, plain text, or both.
+  const textLinks = (description.match(/https?:\/\/[^\s<>"']+/gi) ?? []).map(link => link.replace(/[.,;!?)\]]+$/u, ""));
+  for (const address of [...media.map(item => item.sourceUrl), ...textLinks]) {
+    const id = magnificClipId(address);
+    const url = magnificUrl(address);
+    if (!id || !url || clips.has(id)) continue;
+    clips.set(id, { clip: { id, url, title: "Magnific clip" }, lookupUrl: url });
+  }
+  return [...clips.values()];
 }
 
 export function readStoryboardSketch(value: unknown): StoryboardSketch | null {
@@ -59,7 +78,7 @@ export function attachMagnificClip(rows: ScriptRow[], rowId: string, clip: Magni
     ...item,
     media: [...item.media, { id: `magnific-${clip.id}`, type: "stock", label: clip.title, meta: "Magnific reference", tone: "lime",
       stockClip: { id: clip.id, title: clip.title, url,
-        preview: magnificUrl(clip.preview, true), thumbnail: magnificUrl(clip.thumbnail, true) } }],
+        preview: magnificUrl(clip.preview, true), thumbnail: magnificUrl(clip.thumbnail, "thumbnail") } }],
   } : item);
 }
 

@@ -12,24 +12,24 @@ function videoId(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
-function mediaUrl(items: unknown, file: RegExp) {
+function mediaUrl(items: unknown, file: RegExp, kind: true | "thumbnail" = true) {
   if (!Array.isArray(items)) return;
   for (const item of items) {
-    const url = magnificUrl(record(item)?.url, true);
+    const url = magnificUrl(record(item)?.url, kind);
     if (url && file.test(new URL(url).pathname)) return url;
   }
 }
 
-function clipFrom(value: unknown): MagnificStockClip | null {
+function clipFrom(value: unknown, exactLink = false): MagnificStockClip | null {
   const clip = record(value);
   const url = magnificUrl(clip?.url);
   const title = clip?.name ?? clip?.title;
   if (!clip || !videoId(clip.id) || !url || typeof title !== "string" || !title.trim()
-    || clip.is_ai_generated === true || (clip.item_subtype && clip.item_subtype !== "footage")
+    || (!exactLink && (clip.is_ai_generated === true || (clip.item_subtype && clip.item_subtype !== "footage")))
     || clip.active === false || clip.active === 0) return null;
   return {
     id: clip.id, url, title: title.trim().slice(0, 160),
-    thumbnail: mediaUrl(clip.thumbnails, /\.(?:jpe?g|webp|png)$/i),
+    thumbnail: mediaUrl(clip.thumbnails, /\.(?:jpe?g|webp|png)$/i, "thumbnail"),
     preview: mediaUrl(clip.previews, /\.(?:mp4|webm)$/i),
     duration: typeof clip.duration === "string" && /^\d{1,2}:\d{2}(?::\d{2})?$/.test(clip.duration) ? clip.duration : undefined,
   };
@@ -44,10 +44,27 @@ async function readMagnificVideo(path: string, key: string, signal: AbortSignal,
   return record(await readTestJsonBody(result, 512 * 1024))?.data;
 }
 
-export async function readMagnificStockClip(id: number, key: string, signal: AbortSignal, fetcher = fetch) {
+export async function readMagnificStockClip(id: number, key: string, signal: AbortSignal, fetcher = fetch, exactLink = false) {
   if (!videoId(id)) return null;
-  const detail = clipFrom(await readMagnificVideo(`/v1/videos/${id}`, key, signal, fetcher));
+  const detail = clipFrom(await readMagnificVideo(`/v1/videos/${id}`, key, signal, fetcher), exactLink);
   return detail?.id === id ? detail : null;
+}
+
+async function readMagnificLinkedClip(id: number, href: string, key: string, signal: AbortSignal, fetcher = fetch) {
+  const detailSignal = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
+  const detail = await readMagnificStockClip(id, key, detailSignal, fetcher, true).catch(() => null);
+  if (detail?.preview) return detail;
+  signal.throwIfAborted();
+
+  // Search can expose a public preview when the detail lookup omits it.
+  const slug = new URL(href).pathname.split("/").filter(Boolean).at(-1) ?? "";
+  const term = slug.slice(0, slug.lastIndexOf("_")).replaceAll("-", " ").slice(0, 120) || String(id);
+  const params = new URLSearchParams({ term, "filters[ids]": String(id) });
+  const data = await readMagnificVideo(`/v1/videos?${params}`, key, signal, fetcher).catch(() => null);
+  signal.throwIfAborted();
+  const listed = Array.isArray(data) ? clipFrom(data.find(item => record(item)?.id === id), true) : null;
+  if (!detail || !listed) return detail ?? listed;
+  return { ...detail, preview: listed.preview, thumbnail: detail.thumbnail ?? listed.thumbnail };
 }
 
 export async function searchMagnificStock(term: string, key: string, signal: AbortSignal, fetcher = fetch, previousClipIds: number[] = []) {
@@ -93,7 +110,8 @@ export function createStockPreviewApi(config: TestConnectionConfig, options: {
       if (!token) throw new HttpError(401, "AUTH_REQUIRED");
       const { workspaceId, projectId, clipId, clipUrl } = await readTestJsonBody(request, 4096);
       const linking = clipUrl !== undefined;
-      const id = linking ? magnificClipId(clipUrl) : clipId;
+      const link = magnificUrl(clipUrl);
+      const id = linking ? magnificClipId(link) : clipId;
       if (typeof workspaceId !== "string" || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(workspaceId)
         || typeof projectId !== "string" || !/^[\w-]{1,240}$/.test(projectId) || (linking && clipId !== undefined) || !videoId(id)) {
         throw new HttpError(422, "INVALID_CONTEXT");
@@ -108,7 +126,8 @@ export function createStockPreviewApi(config: TestConnectionConfig, options: {
         const key = options.getKey().trim();
         if (!hasMagnificKey(key)) throw new HttpError(503, "MAGNIFIC_KEY_REQUIRED");
         signal.throwIfAborted();
-        const clip = await readMagnificStockClip(id, key, signal, options.fetcher);
+        const clip = link ? await readMagnificLinkedClip(id, link, key, signal, options.fetcher)
+          : await readMagnificStockClip(id, key, signal, options.fetcher);
         if (!clip || (!linking && !clip.preview)) throw new HttpError(404, "PREVIEW_UNAVAILABLE");
         return Response.json(linking ? { clip } : { preview: clip.preview, thumbnail: clip.thumbnail }, { headers });
       });

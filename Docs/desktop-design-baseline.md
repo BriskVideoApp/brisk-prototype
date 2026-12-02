@@ -22,7 +22,7 @@ Tom requested a minimise control for the shared Brisk window. Use the existing q
 
 Tom chose Magnific for Script stock footage discovery. **Find stock footage** searches for clips for a Script row. Review the preview or open the clip in Magnific before choosing **Add to Visuals**. The Script saves a reference to the selected clip using its Magnific ID and source link. The Preview connection uses the server-side `BRISK_MAGNIFIC_API_KEY`.
 
-On 2 December 2026, Tom requested inline playback of Magnific clips in the Script’s Visuals column. Reuse the stock search player in the existing thumbnail slot. Save the preview with new references. **Play preview** retrieves the video for clips saved before inline playback. Keep the source link below the player for opening the clip in Magnific.
+On 2 December 2026, Tom requested inline playback of Magnific clips in the Script’s Visuals column. Reuse the stock search player in the existing thumbnail slot. Save the preview with new references. Look up the preview automatically for Magnific clip links saved on the row or pasted into its Visuals description. Show the poster if Magnific supplies it while the video is unavailable. Offer **Retry preview** after a lookup fails. Keep the source link below the player for opening the clip in Magnific.
 
 On 2 December 2026, Tom set the Visuals cell order to media preview, description, clip tags, then smaller storyboard sketches. With no media preview, lead with the full-size sketch. Keep tags to one line and make the full name available on hover. A preview that still needs to load moves to the top when it becomes available.
 

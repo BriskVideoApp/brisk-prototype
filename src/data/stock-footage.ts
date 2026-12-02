@@ -1,3 +1,5 @@
+export type MagnificPreviewTarget = { clipId: number } | { clipUrl: string };
+
 export type MagnificClipReference = { id: number; title: string; url: string; thumbnail?: string; preview?: string };
 
 export type MagnificStockClip = MagnificClipReference & {
@@ -11,13 +13,13 @@ export type ScriptStockResults = {
   clips: MagnificStockClip[];
 };
 
-export function magnificUrl(value: unknown, media = false) {
+export function magnificUrl(value: unknown, media: boolean | "thumbnail" = false) {
   if (typeof value !== "string" || value.length > 2048) return;
   try {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password || url.port) return;
     const host = url.hostname;
-    if (media ? host === "cdnpk.net" || host.endsWith(".cdnpk.net")
+    if (media ? host === "cdnpk.net" || host.endsWith(".cdnpk.net") || (media === "thumbnail" && host === "img.freepik.com")
       : ["magnific.com", "www.magnific.com", "freepik.com", "www.freepik.com"].includes(host)) {
       return url.href;
     }
@@ -42,7 +44,7 @@ export function readMagnificClipReference(value: unknown): MagnificClipReference
   if (!url || typeof clip.id !== "number" || !Number.isSafeInteger(clip.id) || clip.id < 1
     || typeof clip.title !== "string" || !clip.title.trim()) return null;
   return { id: clip.id, title: clip.title.trim().slice(0, 160), url,
-    thumbnail: magnificUrl(clip.thumbnail, true), preview: magnificUrl(clip.preview, true) };
+    thumbnail: magnificUrl(clip.thumbnail, "thumbnail"), preview: magnificUrl(clip.preview, true) };
 }
 
 export function asksForStockFootage(prompt: unknown): boolean {

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { scriptVersions, type ScriptRow } from "./script";
 import { linkScriptText, toggleBoldTextMark, updateScriptRowText } from "./script-text-marks";
-import { attachMagnificClip, attachScriptLink, changeScriptSketch, insertScriptVisuals, replaceScriptVisualDescriptions, scriptVisualEdits, scriptVisuals, scriptWordsVersion } from "./script-visuals";
+import { attachMagnificClip, attachScriptLink, changeScriptSketch, insertScriptVisuals, replaceScriptVisualDescriptions, scriptMagnificClips, scriptVisualEdits, scriptVisuals, scriptWordsVersion } from "./script-visuals";
 
 const rows = scriptVersions[0].rows;
 const frame = { rowId: rows[1].id, caption: "House lights at dusk", lines: "M1 1L3 4", silhouette: "" };
@@ -15,6 +15,16 @@ it("adds a safe web link to just the requested row and keeps an existing link on
   expect(linked[1].media.at(-1)).toMatchObject({ type: "link", sourceUrl: href, label: "example.test" });
   expect(attachScriptLink(linked, row.id, href)).toBe(linked);
   expect(attachScriptLink(rows, row.id, "javascript:alert(1)")).toBeNull();
+});
+
+it("recovers one Magnific preview from existing linked or pasted URLs", () => {
+  const url = "https://www.magnific.com/free-video/friends-playing-video-games-together_5914566#fromView=subhome";
+  const description = `Play this reference (${url}). Also see https://example.test/video.`;
+  const linked = attachScriptLink(rows, rows[0].id, url)!;
+  const clips = scriptMagnificClips(linked[0].media.filter(item => item.sourceUrl === url), description);
+  expect(clips).toEqual([{ clip: { id: 5914566, url, title: "Magnific clip" }, lookupUrl: url }]);
+  expect(scriptMagnificClips([], description)).toEqual(clips);
+  expect(scriptMagnificClips([], "https://www.magnific.com/videos")).toEqual([]);
 });
 
 it("preserves long web addresses and accepts copied domains without a scheme", () => {

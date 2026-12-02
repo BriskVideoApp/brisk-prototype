@@ -8,8 +8,8 @@ import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/Confirm
 import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { DsIcon } from "@/components/video-review/DsIcon";
 import { MagnificStockPreview } from "@/components/stock-footage/MagnificStockPreview";
-import { magnificUrl, type MagnificClipReference } from "@/data/stock-footage";
-import { scriptMediaHref } from "@/data/script-visuals";
+import { magnificUrl, type MagnificClipReference, type MagnificPreviewTarget } from "@/data/stock-footage";
+import { scriptMagnificClips, scriptMediaHref } from "@/data/script-visuals";
 import { normaliseBoldTextMarks, scriptTextMarksKey } from "@/data/script-text-marks";
 import {
   type ScriptComment,
@@ -51,8 +51,8 @@ type TextRange = {
   end: number;
 };
 
-type StockPreview = Pick<MagnificClipReference, "preview" | "thumbnail">;
-type StockPreviewLookup = (clipId: number) => Promise<StockPreview | null>;
+type StockPreview = Pick<MagnificClipReference, "preview" | "thumbnail"> & { title?: string };
+type StockPreviewLookup = (target: MagnificPreviewTarget, signal: AbortSignal) => Promise<StockPreview | null>;
 
 const scriptRowMediaPickerOptions = scriptMediaPickerOptions.map(option => option.value === "stock"
   ? { ...option, href: "https://www.magnific.com/videos", target: "_blank", rel: "noreferrer" }
@@ -395,6 +395,7 @@ export function AvScriptEditor({
             {areVisualsVisible ? (
               <ScriptVisualCell
                 media={row.media}
+                visualText={row.visuals}
                 uploadScope={uploadScope}
                 onLookupStockPreview={onLookupStockPreview}
                 sketches={row.sketches?.map((frame, index) => sketchEditor && !isApproved
@@ -497,6 +498,7 @@ export function AvScriptEditor({
 
 function ScriptVisualCell({
   media,
+  visualText,
   description,
   sketches,
   addVisual,
@@ -504,6 +506,7 @@ function ScriptVisualCell({
   onLookupStockPreview,
 }: {
   media: ScriptMediaItem[];
+  visualText: string;
   description: ReactNode;
   sketches?: ReactNode[];
   addVisual: ReactNode;
@@ -514,17 +517,17 @@ function ScriptVisualCell({
   const reportAvailability = useCallback((key: string, available: boolean) => {
     setAvailability(current => current[key] === available ? current : { ...current, [key]: available });
   }, []);
-  const clips = media.flatMap(item => item.stockClip ? [{
-    key: JSON.stringify([item.id, item.stockClip.id, item.stockClip.preview, item.stockClip.thumbnail]),
-    clip: item.stockClip,
-  }] : []);
+  const clips = scriptMagnificClips(media, onLookupStockPreview ? visualText : "").map(({ clip, lookupUrl }) => ({
+    key: JSON.stringify([clip.id, clip.preview, clip.thumbnail, lookupUrl]),
+    clip, lookupUrl,
+  }));
   const uploads = uploadScope ? media.flatMap(item => item.type === "upload" && item.browserFile
     ? [{ key: scriptVisualFileKey(uploadScope, item.id), item }] : []) : [];
   const hasPreview = uploads.some(({ key }) => availability[key]) || clips.some(({ key, clip }) => availability[key]
-    ?? Boolean(magnificUrl(clip.preview, true) || magnificUrl(clip.thumbnail, true)));
+    ?? Boolean(magnificUrl(clip.preview, true) || magnificUrl(clip.thumbnail, "thumbnail")));
   const previews = clips.length > 0 || uploads.length > 0 ? <div className="script-media-preview-row" key="previews">
     {uploads.map(({ key, item }) => <ScriptUploadedVisual key={key} fileKey={key} item={item} onAvailability={reportAvailability} />)}
-    {clips.map(({ key, clip }) => <ScriptStockPreview key={key} previewKey={key} clip={clip}
+    {clips.map(({ key, clip, lookupUrl }) => <ScriptStockPreview key={key} previewKey={key} clip={clip} lookupUrl={lookupUrl}
       onAvailability={reportAvailability} onLookup={onLookupStockPreview} />)}
   </div> : null;
   const caption = <Fragment key="description">{description}</Fragment>;
@@ -574,47 +577,59 @@ function ScriptUploadedVisual({ fileKey, item, onAvailability }: {
     : <img className="script-visual-preview" src={source} alt={item.label} onError={() => setFailed(true)} />;
 }
 
-function ScriptStockPreview({ clip, previewKey, onAvailability, onLookup }: {
+function ScriptStockPreview({ clip, lookupUrl, previewKey, onAvailability, onLookup }: {
   clip: MagnificClipReference;
+  lookupUrl?: string;
   previewKey: string;
   onAvailability: (key: string, available: boolean) => void;
   onLookup?: StockPreviewLookup;
 }) {
   const [retrieved, setRetrieved] = useState<StockPreview | null>(null);
-  const [status, setStatus] = useState<"idle" | "loading" | "unavailable">("idle");
+  const [attempt, setAttempt] = useState(0);
+  const [status, setStatus] = useState<"idle" | "loading" | "unavailable">(
+    () => onLookup && lookupUrl && !clip.preview ? "loading" : "idle",
+  );
   const [posterFailed, setPosterFailed] = useState(false);
-  const source = retrieved ?? clip;
-  const preview = magnificUrl(source.preview, true);
-  const poster = posterFailed ? undefined : magnificUrl(source.thumbnail ?? clip.thumbnail, true);
+
+  useEffect(() => {
+    if (!onLookup || (!attempt && (!lookupUrl || clip.preview))) return;
+    const controller = new AbortController();
+    const target = lookupUrl ? { clipUrl: lookupUrl } : { clipId: clip.id };
+    const lookup = onLookup;
+    const timer = window.setTimeout(async () => {
+      setStatus("loading");
+      const result = await lookup(target, controller.signal).catch(() => null);
+      if (controller.signal.aborted) return;
+      setRetrieved(result);
+      setPosterFailed(false);
+      setStatus(result?.preview ? "idle" : "unavailable");
+    }, attempt ? 0 : 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [attempt, clip.id, clip.preview, lookupUrl, onLookup]);
+
+  const title = retrieved?.title ?? clip.title;
+  const preview = magnificUrl(retrieved?.preview ?? clip.preview, true);
+  const poster = posterFailed ? undefined : magnificUrl(retrieved?.thumbnail ?? clip.thumbnail, "thumbnail");
   const showPlayer = Boolean(preview && status === "idle");
   const available = showPlayer || Boolean(poster);
   useEffect(() => onAvailability(previewKey, available), [available, onAvailability, previewKey]);
 
-  if (showPlayer) return <MagnificStockPreview clip={{ title: clip.title, preview, thumbnail: poster }}
-    className="script-visual-preview" autoPlay={Boolean(retrieved)}
+  if (showPlayer) return <MagnificStockPreview clip={{ title, preview, thumbnail: poster }}
+    className="script-visual-preview" autoPlay={attempt > 0} preload={poster ? "none" : "metadata"}
     onError={() => setStatus("unavailable")} />;
 
-  async function loadPreview() {
-    if (!onLookup || status === "loading") return;
-    setStatus("loading");
-    const result = await onLookup(clip.id).catch(() => null);
-    if (result && magnificUrl(result.preview, true)) {
-      setRetrieved(result);
-      setPosterFailed(false);
-      setStatus("idle");
-    } else {
-      setStatus("unavailable");
-    }
-  }
-
   return <div className="script-stock-fallback">
-    {poster && <MagnificStockPreview clip={{ title: clip.title, thumbnail: poster }}
+    {poster && <MagnificStockPreview clip={{ title, thumbnail: poster }}
       className="script-visual-preview" onError={() => setPosterFailed(true)} />}
-    {onLookup ? <Button size="S" variant="secondary" disabled={status === "loading"} onClick={() => void loadPreview()}
-      aria-label={`${status === "unavailable" ? "Retry preview" : "Play preview"} of ${clip.title}`}>
-      {status === "loading" ? "Loading preview…" : status === "unavailable" ? "Retry preview" : "Play preview"}
-    </Button> : !poster && <span className="label-xs">Preview unavailable</span>}
-    {status === "unavailable" && onLookup ? <span className="label-xs" role="status">Preview unavailable</span> : null}
+    {status === "loading" && onLookup ? <span className="label-xs" role="status">Loading preview…</span>
+      : onLookup ? <Button size="S" variant="secondary" onClick={() => { setStatus("loading"); setAttempt(current => current + 1); }}
+        aria-label={`${status === "unavailable" ? "Retry preview" : "Play preview"} of ${title}`}>
+        {status === "unavailable" ? "Retry preview" : "Play preview"}
+      </Button> : !poster && <span className="label-xs">Preview unavailable</span>}
+    {status === "unavailable" && onLookup ? <span className="label-xs" role="status">Video preview unavailable</span> : null}
   </div>;
 }
 

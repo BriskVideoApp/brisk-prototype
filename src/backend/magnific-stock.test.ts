@@ -76,6 +76,25 @@ it("looks up public clip pages with the Studio connection and returns a referenc
   expect(magnificClipId("https://www.freepik.com/premium-video/office_70000")).toBe(clipId);
 });
 
+it("uses an exact match from the Magnific catalogue when a linked clip has no video in its details", async () => {
+  const { link, fetcher } = fixture();
+  const id = 5914566;
+  const url = "https://www.magnific.com/free-video/friends-playing-video-games-together_5914566";
+  const thumbnail = "https://img.freepik.com/sample-preview.jpg";
+  const clip = { id, url, name: "Friends playing video games together", thumbnails: [{ url: thumbnail }] };
+  fetcher.mockResolvedValueOnce(Response.json({ data: clip })).mockResolvedValueOnce(Response.json({ data: [
+    { ...clip, id: id + 1, previews: [{ url: "https://v1.cdnpk.net/different-clip.mp4" }] },
+    { ...clip, previews: [{ url: preview }], is_ai_generated: true },
+  ] }));
+  const result = await link(url + "#fromView=subhome");
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ clip: { id, url, preview, thumbnail } });
+  expect(fetcher.mock.calls[0][0]).toBe(`https://api.magnific.com/v1/videos/${id}`);
+  const catalogue = new URL(String(fetcher.mock.calls[1][0]));
+  expect(catalogue.pathname).toBe("/v1/videos");
+  expect(catalogue.searchParams.get("filters[ids]")).toBe(String(id));
+});
+
 it("keeps clip-page lookups inside a permitted Brisk project and rejects search pages or other hosts", async () => {
   const ready = fixture();
   const denied = fixture({ allowed: false });
