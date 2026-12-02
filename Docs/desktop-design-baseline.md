@@ -37,6 +37,8 @@ On 2 December 2026, Tom requested Male and Female as the voice choices. After se
 
 Purpose and audience use the same full-width picker with plain option labels, a custom option and an editable wording field. Purpose presets display their short names in the menu and their full wording in the field.
 
+On 2 December 2026, Tom flagged that the Brief Brand kit choice was unclear. The shared picker shows the saved kit name, palette and Selected label in the closed field. An empty field prompts the filmmaker to choose a kit. The menu checkmark follows the saved choice.
+
 The project Brief has Undo and Redo beside Share on every form step and Summary. Both restore answer values and suggestion status, and return to the affected step when necessary. Consecutive typing in one field is one edit. History lasts while the Brief is open, and a fresh edit clears Redo. Sending, approval and negotiated delivery agreements use their existing controls.
 
 During guided draft review, a step with multiple confirmable suggestions shows a secondary **Confirm all suggestions** button beside its heading. When all questions on the step are answered, confirmation advances through the existing guided flow.

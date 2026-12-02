@@ -4135,12 +4135,39 @@ function BriefBrandKitPicker({ excludedOptions = [], onChange, value }: {
   excludedOptions?: readonly string[]; onChange: (value: string) => void; value: string;
 }) {
   const availableKits = brandKitOptions.filter((kit) => !excludedOptions.includes(kit.name));
-  const activeKit = availableKits.find((kit) => kit.name === value) ?? availableKits[0] ?? brandKitOptions[0];
-  return <BriskSelect ariaLabel="Brand kit" className="brief-brand-kit-picker" clearable={false} placeholder="Choose brand kit" value={activeKit.name}
-    triggerContent={<><BriefBrandKitPreview kit={activeKit} /><span>{activeKit.name}</span></>}
-    options={availableKits.map((kit) => ({ value: kit.name, label: kit.name,
-      content: <span className="brief-brand-kit-choice"><BriefBrandKitPreview kit={kit} /><span className="brief-brand-kit-option-copy"><strong className="label-s-semibold">{kit.name}</strong><span className="brief-brand-kit-description label-xs">{kit.description}</span></span></span>,
-    }))} onChange={onChange} />;
+  const selectedKit = availableKits.find((kit) => kit.name === value.trim());
+  const placeholder = !availableKits.length ? "No brand kits available"
+    : value.trim() ? "Selected brand kit unavailable" : "Choose a brand kit";
+
+  return (
+    <BriskSelect
+      ariaLabel={selectedKit ? `Brand kit, ${selectedKit.name} selected` : placeholder}
+      className="brief-brand-kit-picker"
+      clearable={false}
+      disabled={!availableKits.length}
+      placeholder={placeholder}
+      value={selectedKit?.name ?? ""}
+      triggerContent={selectedKit ? <>
+        <BriefBrandKitPreview kit={selectedKit} />
+        <span>{selectedKit.name}</span>
+        <span className="brief-brand-kit-selected-label label-xs-semibold">Selected</span>
+      </> : undefined}
+      options={availableKits.map((kit) => ({
+        value: kit.name,
+        label: kit.name,
+        content: (
+          <span className="brief-brand-kit-choice">
+            <BriefBrandKitPreview kit={kit} />
+            <span className="brief-brand-kit-option-copy">
+              <strong className="label-s-semibold">{kit.name}</strong>
+              <span className="brief-brand-kit-description label-xs">{kit.description}</span>
+            </span>
+          </span>
+        ),
+      }))}
+      onChange={onChange}
+    />
+  );
 }
 
 function BriefBrandKitPreview({ kit }: { kit: BrandKitOption }) {
