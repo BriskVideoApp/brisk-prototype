@@ -1,8 +1,21 @@
 import type { BriskAiResponse, StoryboardSketch } from "./brisk-ai";
 import type { ScriptRow } from "./script";
+import { magnificUrl, type MagnificClipReference } from "./stock-footage";
 
 export type ScriptVisual = { rowId?: string; rowNumber?: number; caption: string; sketch?: StoryboardSketch };
 export type ScriptVisualEdit = { rowId: string; before: string; description: string };
+
+export function attachMagnificClip(rows: ScriptRow[], rowId: string, clip: MagnificClipReference): ScriptRow[] | null {
+  const row = rows.find(item => item.id === rowId && !item.deletedMeta);
+  const url = magnificUrl(clip.url);
+  if (!row || !url || !Number.isSafeInteger(clip.id) || clip.id < 1 || !clip.title.trim()) return null;
+  if (row.media.some(item => item.stockClip?.id === clip.id)) return rows;
+  return rows.map(item => item === row ? {
+    ...item,
+    media: [...item.media, { id: `magnific-${clip.id}`, type: "stock", label: clip.title, meta: "Magnific reference", tone: "lime",
+      stockClip: { id: clip.id, title: clip.title, url } }],
+  } : item);
+}
 
 export function scriptWordsVersion(response: BriskAiResponse) {
   if (response.replaceVisuals) return;

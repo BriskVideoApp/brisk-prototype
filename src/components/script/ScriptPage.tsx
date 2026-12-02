@@ -40,7 +40,7 @@ import type {
   ScriptAiPanelPreset,
   ScriptAiRowDraft,
 } from "@/components/script-ai/ScriptAiPanel";
-import { insertScriptVisuals, replaceScriptVisualDescriptions } from "@/data/script-visuals";
+import { attachMagnificClip, insertScriptVisuals, replaceScriptVisualDescriptions } from "@/data/script-visuals";
 import { useBriskAi, type BriskAiResponseDraft } from "@/components/ai/BriskAiContext";
 import {
   FloatingCommentShell,
@@ -1122,6 +1122,12 @@ export function ScriptPage({
   };
 
   const addMediaItem = (rowId: string, type: ScriptMediaType) => {
+    setOpenMediaMenuRowId(null);
+    if (type === "stock" && studioPreviewAccess === "ready" && selectedRole === "Studio Staff") {
+      if (!guardEditable()) return;
+      openAssistant({ prompt: "Find stock footage for this Script row.", scriptStock: { projectId: project.id, rowId } });
+      return;
+    }
     updateRows((currentRows) =>
       currentRows.map((row) =>
         row.id === rowId
@@ -1132,7 +1138,6 @@ export function ScriptPage({
           : row,
       ),
     );
-    setOpenMediaMenuRowId(null);
   };
 
   const reorderRows = (sourceRowId: string, targetRowId: string) => {
@@ -1791,23 +1796,23 @@ export function ScriptPage({
     return true;
   };
 
-  applyAiDraftRef.current = ({ draft, visuals, visualEdits }) => {
-    if (!visuals?.length && !visualEdits?.length) return replaceWordsColumnWithAiDraft(draft);
+  applyAiDraftRef.current = ({ draft, visuals, visualEdits, stockReference }) => {
+    if (!visuals?.length && !visualEdits?.length && !stockReference) return replaceWordsColumnWithAiDraft(draft);
     if (!guardEditable()) return false;
-    const nextRows = visualEdits?.length
+    const nextRows = stockReference ? attachMagnificClip(rows, stockReference.rowId, stockReference.clip) : visualEdits?.length
       ? replaceScriptVisualDescriptions(rows, visualEdits)
       : insertScriptVisuals(rows, visuals ?? []);
     if (!nextRows) {
-      setToastMessage(visualEdits?.length
+      setToastMessage(stockReference ? "This Script row changed. Find footage for the current row again." : visualEdits?.length
         ? "The Visuals column changed. Ask Brisk for a new edit."
         : "These visuals no longer match the script rows. Ask Brisk for an updated visual pass.");
       return false;
     }
-    pushRows(nextRows);
+    if (nextRows !== rows) pushRows(nextRows);
     setActiveSubtabId("script");
     setVisualsOverride(true);
     setHasEditedThisSession(true);
-    setToastMessage(visualEdits?.length ? "Visual descriptions updated." : "Visuals added to the script.");
+    setToastMessage(stockReference ? "Stock reference added to Visuals." : visualEdits?.length ? "Visual descriptions updated." : "Visuals added to the script.");
     return true;
   };
 

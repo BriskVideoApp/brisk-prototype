@@ -27,6 +27,7 @@ import { usePrototypeScenario } from "@/components/prototype-scenarios/Prototype
 import { previousOpeningGuidance, previousFilmmakerInstructions, standardFilmmakerInstructions, studioFilmmakerInstructions } from "@/data/studio-ai-playbook";
 import { useAskBriskModel } from "./useAskBriskModel";
 import type { ScriptVisual, ScriptVisualEdit } from "@/data/script-visuals";
+import type { MagnificClipReference } from "@/data/stock-footage";
 import type { InputAttachment } from "@/data/brief";
 import type { BriefAssistantState } from "@/data/ask-brisk";
 
@@ -52,11 +53,13 @@ export type BriskAiOpenRequest = {
   prompt?: string;
   submit?: boolean;
   scriptDraftProjectId?: string;
+  scriptStock?: { projectId: string; rowId: string };
 };
 
 export type BriskAiResponseDraft = {
   visuals?: ScriptVisual[];
   visualEdits?: ScriptVisualEdit[];
+  stockReference?: { rowId: string; clip: MagnificClipReference };
   draft: string;
   stage: BriskAiStage;
 };
@@ -68,6 +71,7 @@ type OpenAssistantOptions = {
   prompt?: string;
   submit?: boolean;
   scriptDraftProjectId?: string;
+  scriptStock?: { projectId: string; rowId: string };
 };
 
 type StageExcerpt = {
@@ -231,6 +235,7 @@ export function BriskAiProvider({ children }: { children: ReactNode }) {
       prompt: options.prompt,
       submit: options.submit,
       scriptDraftProjectId: options.scriptDraftProjectId,
+      scriptStock: options.scriptStock,
     });
     setView("panel");
   }, []);

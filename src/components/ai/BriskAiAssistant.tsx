@@ -27,6 +27,7 @@ import { StoryboardPicture } from "./StoryboardPicture";
 import { BriskPassageEditor, type PassageRewrite } from "./BriskPassageEditor";
 import { requestPassageRewrite } from "./requestPassageRewrite";
 import { scriptVisualEdits, scriptVisuals, scriptWordsVersion } from "@/data/script-visuals";
+import { readScriptStockResults, type MagnificStockClip } from "@/data/stock-footage";
 import { scriptBriefContext } from "@/data/script-brief-context";
 import { briefClarifyingQuestions } from "@/data/brief";
 import {
@@ -73,6 +74,7 @@ function scriptQuickPrompts(hasWords: boolean, hasDraft: boolean, hasVisuals: bo
     { label: "Try an opening", prompt: "Write a short opening for this video from the Brief that makes the audience want to keep watching." },
   ];
   if (!hasDraft && hasVisuals) return [
+    { label: "Find stock footage", prompt: "Find stock footage for a visual in this Script." },
     { label: "Describe visuals", prompt: "Write a short description for each relevant row in the Visuals column. Use the latest sketches or notes where available. Replace the descriptions already there." },
     { label: "Simplify visuals", prompt: "Clean up the Visuals column. Remove duplicate descriptions and keep one clear description for each affected row." },
     { label: "Use existing footage", prompt: "Tell me how we could use existing footage for this script. If you can’t see the footage, list the shots we’d need to look for." },
@@ -99,6 +101,7 @@ type AssistantMessage =
       response: BriskAiResponse;
       status: AssistantMessageStatus;
       editableDraft: string;
+      addedStockIds?: number[];
     };
 
 type ConversationStateId = "default" | "failure" | "insufficient" | "profile-learning";
@@ -193,7 +196,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const threadRef = useRef<HTMLDivElement>(null);
   const sourceAnchorRef = useRef<HTMLDivElement>(null);
   const historyAnchorRef = useRef<HTMLDivElement>(null);
-  const [pendingFirstDraft, setPendingFirstDraft] = useState<{ projectId: string; prompt: string } | null>(null);
+  const [pendingScriptRequest, setPendingScriptRequest] = useState<{ projectId: string; prompt: string; firstDraft: boolean; stockRowId?: string } | null>(null);
   const handledRequestIdRef = useRef<number | null>(null);
   const stageRequest = useRef<AbortController | null>(null);
   const responseTimerRef = useRef<number | null>(null);
@@ -288,7 +291,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     && !briefMessages.some(message => message.attachments?.some(attachment => attachment.id === source.id)));
   const canSendBriefSources = isConnectedBrief && canEditBrief && pendingBriefSources.length > 0;
   const [studioHandoff,setStudioHandoff]=useState<{key:string;prompt:string}|null>(null);
-  const submitPrompt = useCallback((requestedPrompt?: string, draft = false, connectedMail?:GmailSession, firstScriptDraft = false) => {
+  const submitPrompt = useCallback((requestedPrompt?: string, draft = false, connectedMail?:GmailSession, firstScriptDraft = false, stockRowId?: string) => {
     const prompt = (requestedPrompt ?? inputValue).trim();
     if (conversationContext.projectId && !contextProject) return;
     if ((!prompt && !draft && !canSendBriefSources) || isProcessing || isBriefReplyPending) return;
@@ -442,7 +445,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
         const reply = await fetch("/api/test/ask-brisk/stage", {
           method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
           body: JSON.stringify({ workspaceId: model.state.session.activeWorkspaceId, projectId: contextProject.id,
-            projectName: contextProject.name, stage, prompt, history, firstScriptDraft: firstScriptDraft || undefined,
+            projectName: contextProject.name, stage, prompt, history, firstScriptDraft: firstScriptDraft || undefined, stockRowId,
             sharedScriptVersion: stageExcerpt?.sharedScript?.version, sharedScriptRevision, sharedEditVersion: stageExcerpt?.sharedEdit?.version, sharedEditRevision,
             referenceImage: image && image.length <= briefReferenceImageLimit ? image : undefined,
             studioGuidance: selectedRole === "Studio Staff" ? [
@@ -475,6 +478,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
           return !href;
         });
         if (!controller.signal.aborted) finishReply({ stageReply: true, firstScriptDraft, title: "", body: result.answer, draft: result.draft,
+          stock: stage === "script" ? readScriptStockResults(result.stock) : undefined,
           storyboardFrames: result.storyboardFrames,
           replaceVisuals: stage === "script" && result.replaceVisuals === true,
           scriptDescriptions: stage === "script" && result.replaceVisuals === true ? stageExcerpt?.scriptDescriptions : undefined,
@@ -530,16 +534,17 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   useEffect(() => {
     if (!openRequest || handledRequestIdRef.current === openRequest.id) return;
     handledRequestIdRef.current = openRequest.id;
-    if (openRequest.scriptDraftProjectId && openRequest.prompt) {
-      const projectId = openRequest.scriptDraftProjectId;
+    const scriptProjectId = openRequest.scriptDraftProjectId ?? openRequest.scriptStock?.projectId;
+    if (scriptProjectId && openRequest.prompt) {
       const prompt = openRequest.prompt;
-      if (routeContext.projectId !== projectId || routeContext.stage !== "script") return;
+      if (routeContext.projectId !== scriptProjectId || routeContext.stage !== "script") return;
       void startNewChat().then(started => {
         if (started) {
           setScope("current");
           setReminder(null);
           setChooseReminder(false);
-          setPendingFirstDraft({ projectId, prompt });
+          setPendingScriptRequest({ projectId: scriptProjectId, prompt,
+            firstDraft: Boolean(openRequest.scriptDraftProjectId), stockRowId: openRequest.scriptStock?.rowId });
         }
       });
       return;
@@ -553,13 +558,13 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   }, [openRequest, submitPrompt]);
 
   useEffect(() => {
-    if (!pendingFirstDraft) return;
-    setPendingFirstDraft(null);
-    if (routeContext.projectId === pendingFirstDraft.projectId && routeContext.stage === "script"
-      && conversationContext.projectId === pendingFirstDraft.projectId && stage === "script" && scope === "current") {
-      submitPrompt(pendingFirstDraft.prompt, false, undefined, true);
+    if (!pendingScriptRequest) return;
+    setPendingScriptRequest(null);
+    if (routeContext.projectId === pendingScriptRequest.projectId && routeContext.stage === "script"
+      && conversationContext.projectId === pendingScriptRequest.projectId && stage === "script" && scope === "current") {
+      submitPrompt(pendingScriptRequest.prompt, false, undefined, pendingScriptRequest.firstDraft, pendingScriptRequest.stockRowId);
     }
-  }, [pendingFirstDraft, routeContext, conversationContext.projectId, stage, scope, submitPrompt]);
+  }, [pendingScriptRequest, routeContext, conversationContext.projectId, stage, scope, submitPrompt]);
 
   useEffect(() => {
     const target = view === "minimised" ? launcherRef : view === "compact" || view === "panel" ? promptRef : null;
@@ -1294,6 +1299,13 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
                   message={message}
                   stage={conversationContext.stage}
                   assistantName={assistantName}
+                  onAddStock={message.response.stock && canUseVisuals(message.response) ? clip => {
+                    const stock = message.response.stock;
+                    if (stock && canUseVisuals(message.response) && applyResponseDraft({ stage, draft: "", stockReference: { rowId: stock.rowId, clip } })) {
+                      updateMessage(message.id, current => ({ ...current,
+                        addedStockIds: [...new Set([...(current.addedStockIds ?? []), clip.id])] }));
+                    }
+                  } : undefined}
                   rewrite={connectedStage && contextProject ? async (target, instruction, signal) => {
                     const result = await requestPassageRewrite("draft-rewrite", getOnboardedBearer, {
                       ...target, instruction, projectName: contextProject.name,
@@ -1607,6 +1619,7 @@ function AssistantResponse({
   message,
   onAction,
   onDraftChange,
+  onAddStock,
   rewrite,
   stage,
 }: {
@@ -1616,6 +1629,7 @@ function AssistantResponse({
   message: Extract<AssistantMessage, { role: "assistant" }>;
   onAction: (action: ResponseAction) => void;
   onDraftChange: (draft: string) => void;
+  onAddStock?: (clip: MagnificStockClip) => void;
   rewrite?: PassageRewrite;
   stage: BriskAiStage;
 }) {
@@ -1668,6 +1682,7 @@ function AssistantResponse({
   const successLabel = updatesVisuals ? "Visual descriptions updated" : isVisualPass ? "Visuals added to the script" : getResponseSuccessLabel(stage);
   const links = message.response.links?.filter(({ label }) => stage !== "script"
     || (label !== "Working Brief" && !label.startsWith("Saved Brief revision ")));
+  const stock = stage === "script" ? message.response.stock : undefined;
 
   const actions = (reviewing = false) => hasReviewableOutput ? (
     <div className="brisk-ai-response-actions">
@@ -1694,6 +1709,25 @@ function AssistantResponse({
         <ol className="brisk-ai-storyboard">{message.response.storyboardFrames.map((frame, index) =>
           <li key={index}><StoryboardPicture frame={frame} /></li>)}</ol>
       </> : message.response.body ? <p className="paragraph-s">{message.response.body}</p> : null}
+      {stock ? <section className="brisk-ai-stock" aria-label={`Stock footage for row ${stock.rowNumber}`}>
+        <h3 className="label-s-semibold">Stock footage for row {stock.rowNumber}</h3>
+        <ul>
+          {stock.clips.map(clip => {
+            const added = message.addedStockIds?.includes(clip.id);
+            return <li key={clip.id}>
+              {clip.preview ? <video controls preload="none" src={clip.preview} poster={clip.thumbnail} aria-label={`Preview ${clip.title}`} />
+                : clip.thumbnail ? <img src={clip.thumbnail} alt="" loading="lazy" /> : null}
+              <strong className="label-s-semibold">{clip.title}</strong>
+              {clip.duration ? <span className="label-xs">{clip.duration}</span> : null}
+              <div className="brisk-ai-response-actions">
+                <a className="label-xs-semibold" href={clip.url} target="_blank" rel="noreferrer">Open in Magnific</a>
+                {added ? <span className="brisk-ai-response-status is-success label-xs-semibold">Added to Visuals</span>
+                  : onAddStock ? <Button size="S" variant="secondary" onClick={() => onAddStock(clip)}>Add to Visuals</Button> : null}
+              </div>
+            </li>;
+          })}
+        </ul>
+      </section> : null}
       {message.response.categoryRows ? (
         <div className="brisk-ai-review-categories">
           {message.response.categoryRows.map((row) => (

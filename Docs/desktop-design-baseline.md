@@ -14,6 +14,8 @@ Tom requested that cleaning up visual descriptions edit the existing Visuals col
 
 Tom requested a minimise control for the shared Brisk window. Use the existing quiet IconButton with the Brisk DS Minus export beside Close. Minimise leaves the existing launcher visible as a small labelled Brisk button. Resume reopens the conversation and keeps unsent text and any reply in progress on the current page.
 
+Tom chose Magnific for Script stock footage discovery. **Find stock footage** searches for clips for a Script row. Review the preview or open the clip in Magnific before choosing **Add to Visuals**. The Script saves a reference to the selected clip using its Magnific ID and source link. The Preview connection uses the server-side `BRISK_MAGNIFIC_API_KEY`.
+
 
 ## Custom audiences and tones · 27 November 2026
 

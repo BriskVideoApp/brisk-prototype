@@ -1,4 +1,5 @@
 import type { StoryboardSketch } from "./brisk-ai";
+import type { MagnificClipReference } from "./stock-footage";
 import type { CommentVisibility, Reaction, User } from "@/components/video-review/types";
 import type { DsIconName } from "@/components/video-review/DsIcon";
 import type { TranscriptTextRange } from "@/data/transcripts";
@@ -25,6 +26,7 @@ export type ScriptMediaItem = {
   label: string;
   meta: string;
   tone: "cyan" | "lime" | "pink" | "purple" | "yellow";
+  stockClip?: MagnificClipReference;
 };
 
 export type ScriptRow = {

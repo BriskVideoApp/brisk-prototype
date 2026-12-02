@@ -27,7 +27,7 @@ const followUps = [
 const referenceImage = "data:image/jpeg;base64,/9j/2Q==";
 
 function harness(enabled = true, allowed = true, amount = 10_000_000_000, turn: object = {},
-  options?: { production?: boolean; readSources?: typeof readBriefWebSources }) {
+  options?: { production?: boolean; readSources?: typeof readBriefWebSources; getMagnificKey?: () => string }) {
   let remaining = amount;
   const holds = new Map<string, number>();
   const rpc = vi.fn(async (command: string, params: Record<string, unknown>): Promise<Awaited<ReturnType<TestSessionPort["rpc"]>>> => {
@@ -382,6 +382,66 @@ const stageTurn = {
   workspaceId: budgetId, projectId: "test-film", projectName: "Test film", prompt: "Suggest an opening",
   stage: "script", history: [], studioGuidance: "Use a real moment.", records: [{ label: "Working Brief", text: "An interview for local residents." }],
 };
+
+const stockTurn = { ...stageTurn, stockRowId: "budget", prompt: "Now can you find me some stock footage to help with this?",
+  records: [{ label: "Script V1", text: JSON.stringify({ rows: [
+    { id: "intro", words: "An opening line.", visuals: "The city at dawn." },
+    { id: "budget", words: "The team reviews the budget.", visuals: "People comparing documents at a table." },
+  ] }) }] };
+const stockAccess = { user_id: "studio-fixture", studio_memberships: [{ studio_id: budgetId, access_level: "studio_staff" }] };
+
+it("searches Magnific for a verified Script row and returns a clip reference without downloading it", async () => {
+  const h = harness(true, true, undefined, { rowId: "budget", query: "people comparing documents at a table", answer: "" },
+    { getMagnificKey: () => "fixture-magnific" });
+  h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });
+  h.rpc.mockResolvedValueOnce({ data: stockAccess, error: null });
+  const openAi = h.fetcher.getMockImplementation()!;
+  const url = "https://www.magnific.com/free-video/reading-documents_70000";
+  const preview = "https://v4.cdnpk.net/stock/reading-preview.mp4";
+  h.fetcher.mockImplementation(async (destination, init) => {
+    const target = new URL(String(destination));
+    if (target.hostname !== "api.magnific.com") return openAi(destination, init);
+    expect(new Headers(init?.headers).get("x-magnific-api-key")).toBe("fixture-magnific");
+    expect(init?.redirect).toBe("error");
+    if (target.pathname === "/v1/videos") {
+      expect(target.searchParams.get("term")).toBe("people comparing documents at a table");
+      expect(target.searchParams.get("filters[category]")).toBe("footage");
+      return Response.json({ data: [{ id: 70000 }, { id: 9, is_ai_generated: true }] });
+    }
+    expect(target.pathname).toBe("/v1/videos/70000");
+    return Response.json({ data: { id: 70000, name: "Reading documents", url, previews: [{ url: preview }], item_subtype: "footage" } });
+  });
+  const result = await h.api(request(stockTurn), "stage");
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ draft: "", stock: { rowId: "budget", rowNumber: 2, clips: [
+    { id: 70000, title: "Reading documents", url, preview },
+  ] } });
+  const payload = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
+  expect(JSON.parse(payload.input).rows).toEqual([{ id: "budget", rowNumber: 2, words: "The team reviews the budget.", visuals: "People comparing documents at a table." }]);
+  expect(h.fetcher).toHaveBeenCalledTimes(4);
+});
+
+it("requires the Studio role and a configured key before requesting stock suggestions", async () => {
+  const denied = harness(true, true, undefined, {}, { getMagnificKey: () => "fixture-magnific" });
+  const missing = harness();
+  for (const h of [denied, missing]) h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });
+  denied.rpc.mockResolvedValueOnce({ data: { ...stockAccess, studio_memberships: [] }, error: null });
+  missing.rpc.mockResolvedValueOnce({ data: stockAccess, error: null });
+  expect((await denied.api(request(stockTurn), "stage")).status).toBe(403);
+  const unconfigured = await missing.api(request(stockTurn), "stage");
+  expect(await unconfigured.json()).toMatchObject({ answer: expect.stringContaining("API key"), draft: "" });
+  expect(denied.fetcher).not.toHaveBeenCalled();
+  expect(missing.fetcher).not.toHaveBeenCalled();
+});
+
+it("does not search for a row outside the requested stock search context", async () => {
+  const h = harness(true, true, undefined, { rowId: "intro", query: "city at dawn" }, { getMagnificKey: () => "fixture-magnific" });
+  h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });
+  h.rpc.mockResolvedValueOnce({ data: stockAccess, error: null });
+  const result = await h.api(request(stockTurn), "stage");
+  expect(await result.json()).toMatchObject({ draft: "", answer: expect.stringContaining("row") });
+  expect(h.fetcher).toHaveBeenCalledTimes(2);
+});
 
 it("returns only insertable words on the first Script draft, using an available Brief even with an unread reference", async () => {
   const words = "The new role brings more scrutiny. It could change how decisions are questioned.";

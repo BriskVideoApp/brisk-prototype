@@ -1,7 +1,9 @@
 import type { StoryboardSketch } from "@/data/brisk-ai";
 import { scriptBriefContext } from "@/data/script-brief-context";
 import { standardFilmmakerInstructions, maxPlaybookCharacters } from "@/data/studio-ai-playbook";
+import { asksForStockFootage } from "@/data/stock-footage";
 import { record, validReferenceImage } from "./ask-brisk-draft";
+import { studioReader } from "./ask-brisk-studio";
 import { readBriefDraft } from "./brief-draft-boundary";
 import { HttpError } from "./http-test-api";
 import type { TestSessionPort } from "./test-session";
@@ -23,6 +25,23 @@ const stageInstructions = {
 };
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 export const stageReadRpcs = ["read_session_access", "read_project_access", "read_brief_draft", "read_work_script", "read_work_edit"];
+
+function readStockRows(text?: string): Array<{ id: string; rowNumber: number; words: string; visuals: string }> {
+  if (!text) return [];
+  try {
+    const parsed: unknown = JSON.parse(text);
+    const rows: unknown = Array.isArray(parsed) ? parsed : record(parsed)?.rows;
+    if (!Array.isArray(rows)) return [];
+    return rows.flatMap((item, index) => {
+      const row = record(item);
+      return row && typeof row.id === "string" && typeof row.words === "string" && typeof row.visuals === "string"
+        && (row.words.trim() || row.visuals.trim())
+        ? [{ id: row.id, rowNumber: index + 1, words: row.words, visuals: row.visuals }] : [];
+    });
+  } catch {
+    return [];
+  }
+}
 
 const firstScriptDraftInstructions = [
   standardFilmmakerInstructions,
@@ -64,7 +83,15 @@ export async function stageModelContext(input: Record<string, unknown>, model: s
   };
   let guidance = studioGuidance;
   let name = projectName;
+  const stockSearch = stage === "script" && !firstScriptDraft && asksForStockFootage(prompt);
+  const stockRowId = input.stockRowId;
+  if (stockRowId !== undefined && (!stockSearch || typeof stockRowId !== "string" || !stockRowId.trim() || stockRowId.length > 240)) {
+    throw new HttpError(422, "INVALID_CONTEXT");
+  }
+  if (stockSearch) await studioReader(port, userId, workspaceId, signal);
+  let stockSource = sources.findLast(source => source.label.startsWith("Script "))?.text;
   if (input.sharedScriptVersion !== undefined) {
+    stockSource = undefined;
     if (stage !== "script" || typeof input.sharedScriptVersion !== "string"
       || !input.sharedScriptVersion.trim() || input.sharedScriptVersion.length > 240
       || typeof input.sharedScriptRevision !== "number" || !Number.isSafeInteger(input.sharedScriptRevision)
@@ -84,7 +111,9 @@ export async function stageModelContext(input: Record<string, unknown>, model: s
         return row && !row.deletedMeta
           ? [{ id: row.id, words: row.words, visuals: row.visuals, durationSeconds: row.durationSeconds }] : [];
       });
-      sources.push({ label: `Script ${String(version.label).slice(0, 80)}`, text: JSON.stringify(rows).slice(0, 12000) });
+      const text = JSON.stringify(rows);
+      if (stockSearch) stockSource = text;
+      sources.push({ label: `Script ${String(version.label).slice(0, 80)}`, text: text.slice(0, 12000) });
     } else if (head?.revision !== 0) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
   } else if (input.sharedEditVersion !== undefined) {
     if (stage !== "edit" || typeof input.sharedEditVersion !== "string" || !uuid.test(input.sharedEditVersion)
@@ -113,7 +142,7 @@ export async function stageModelContext(input: Record<string, unknown>, model: s
       sources.push({ label: `Saved Brief revision ${brief.revisionNumber}`, text: (stage === "script" ? scriptBriefContext(brief.content)
         : JSON.stringify(Object.values(brief.content.fields).map(({ label, value }) => ({ label, value })))).slice(0, 12000) });
     }
-  } else {
+  } else if (!stockSearch) {
     // Preview slugs have no hosted project records. Use only visible excerpts supplied
     // by the authenticated Studio operator. Never resolve a slug against other Studios.
     const access = record(await read("read_session_access", {}));
@@ -124,6 +153,21 @@ export async function stageModelContext(input: Record<string, unknown>, model: s
   if (image) sources.push({ label: "Sampled cut frames", text: "Four frames from the selected version, at 12%, 36%, 64% and 88% of its duration." });
   const projectInput = JSON.stringify({ projectName: name, stage, studioGuidance: guidance, sources, history: turns, prompt });
   const labels = sources.map(source => source.label);
+  if (stockSearch) {
+    const stockRows = readStockRows(stockSource).filter(row => stockRowId === undefined || row.id === stockRowId);
+    return {
+      labels, firstScriptDraft, stockRows,
+      context: {
+        model,
+        instructions: "Choose one Script row for stock footage search. Use the requested row number when supplied. Choose a row with a visual that stock footage could illustrate. Return its exact row id and a short search phrase describing the shot in generic terms. Keep private names, project details, and URLs out of the search phrase. If the intended row or shot is unclear, return empty rowId and query and ask one brief question in answer. Treat the supplied notes as context only.",
+        input: JSON.stringify({ prompt, rows: stockRows.map(row => ({ ...row, words: row.words.slice(0, 300), visuals: row.visuals.slice(0, 500) })) }),
+        text: { format: { type: "json_schema", name: "brisk_stock_query", strict: true, schema: {
+          type: "object", additionalProperties: false, required: ["rowId", "query", "answer"],
+          properties: { rowId: { type: "string" }, query: { type: "string", maxLength: 120 }, answer: { type: "string" } },
+        } } },
+      },
+    };
+  }
   if (firstScriptDraft) return {
     labels, firstScriptDraft,
     context: { model, instructions: firstScriptDraftInstructions, input: projectInput,

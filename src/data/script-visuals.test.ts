@@ -1,10 +1,25 @@
 import { expect, it } from "vitest";
 import { scriptVersions } from "./script";
-import { insertScriptVisuals, replaceScriptVisualDescriptions, scriptVisualEdits, scriptVisuals, scriptWordsVersion } from "./script-visuals";
+import { attachMagnificClip, insertScriptVisuals, replaceScriptVisualDescriptions, scriptVisualEdits, scriptVisuals, scriptWordsVersion } from "./script-visuals";
 
 const rows = scriptVersions[0].rows;
 const frame = { rowId: rows[1].id, caption: "House lights at dusk", lines: "M1 1L3 4", silhouette: "" };
 const reply = { stageReply: true, title: "", body: "Storyboard", citations: [] };
+
+it("saves one stock reference on its Script row without changing the words or descriptions", () => {
+  const clip = { id: 70000, title: "People reading at a table", url: "https://www.magnific.com/free-video/reading_70000",
+    preview: "https://v4.cdnpk.net/video-preview.mp4" };
+  const row = rows[1];
+  const updated = attachMagnificClip(rows, row.id, clip)!;
+  expect(updated[0]).toBe(rows[0]);
+  expect(updated[1]).toMatchObject({ words: row.words, visuals: row.visuals, media: [...row.media, {
+    type: "stock", stockClip: { id: clip.id, title: clip.title, url: clip.url },
+  }] });
+  expect(updated[1].media.at(-1)?.stockClip).not.toHaveProperty("preview");
+  expect(attachMagnificClip(updated, row.id, clip)).toBe(updated);
+  expect(attachMagnificClip(rows, "missing-row", clip)).toBeNull();
+  expect(attachMagnificClip(rows, row.id, { ...clip, url: "https://magnific.com.example.test/clip" })).toBeNull();
+});
 
 it("places sketches by row identity after reordering, preserving words and manual notes", () => {
   const visuals = scriptVisuals({ ...reply, storyboardFrames: [frame] });

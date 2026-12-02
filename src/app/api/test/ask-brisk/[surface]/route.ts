@@ -12,5 +12,6 @@ export async function POST(request: Request, context: { params: Promise<{ surfac
     budgetId: process.env.BRISK_TEST_ASK_BRISK_BUDGET_ID ?? "",
     model: process.env.BRISK_TEST_ASK_BRISK_MODEL,
     getServerKey: () => process.env.BRISK_OPENAI_API_KEY ?? "",
+    getMagnificKey: () => process.env.BRISK_MAGNIFIC_API_KEY ?? "",
   })(request, surface);
 }

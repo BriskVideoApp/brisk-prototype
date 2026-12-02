@@ -5,6 +5,7 @@ import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/Confirm
 
 import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { DsIcon } from "@/components/video-review/DsIcon";
+import { magnificUrl } from "@/data/stock-footage";
 import {
   type ScriptComment,
   type ScriptDensity,
@@ -559,16 +560,19 @@ function AddVisualPlaceholder({
 }
 
 function MediaThumb({ mediaItem }: { mediaItem: ScriptMediaItem }) {
-  return (
-    <span className={`script-media-thumb ${mediaItem.tone}`}>
+  const url = magnificUrl(mediaItem.stockClip?.url);
+  const content = <>
       <span className="script-media-thumb-icon">
         <DsIcon name={mediaItem.type === "link" ? "link" : mediaItem.type === "upload" ? "upload-simple" : "image-square"} size={12} />
       </span>
       <span>
         <strong className="label-xs-semibold">{mediaItem.label}</strong>
       </span>
-    </span>
-  );
+  </>;
+  const className = `script-media-thumb ${mediaItem.tone}`;
+  return url
+    ? <a className={className} href={url} target="_blank" rel="noreferrer" aria-label={`Open ${mediaItem.label} in Magnific`}>{content}</a>
+    : <span className={className}>{content}</span>;
 }
 
 function SelectionHighlightOverlay({ ranges, words }: { ranges: TextRange[]; words: string }) {

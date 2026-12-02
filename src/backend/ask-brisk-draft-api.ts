@@ -16,6 +16,7 @@ import { createScopedBearerSessionPort, HttpError, readTestJsonBody } from "./ht
 import { withTestRequestDeadline } from "./test-request-deadline";
 import { readBriefWebSources } from "./brief-web-sources";
 import { productionStudioReady } from "./production-studio-config";
+import { hasMagnificKey, searchMagnificStock } from "./magnific-stock";
 
 const budgetIdPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const responseHeaders = { "Cache-Control": "private, no-store", Vary: "Authorization, Origin" };
@@ -145,6 +146,7 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
   production?: boolean;
   model?: string;
   getServerKey: () => string;
+  getMagnificKey?: () => string;
   makePort?: typeof createScopedBearerSessionPort;
   fetcher?: typeof fetch;
   readSources?: typeof readBriefWebSources;
@@ -242,6 +244,14 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
           const serverKey = options.getServerKey();
           if (!/^[A-Za-z0-9_-]+$/.test(serverKey)) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
           const stageResult = stage ? await stageModelContext(input, model, port, user.id, signal) : null;
+          const stockRows = stageResult?.stockRows;
+          const magnificKey = stockRows ? options.getMagnificKey?.().trim() ?? "" : "";
+          if (stockRows && !hasMagnificKey(magnificKey)) {
+            return response({ answer: "Magnific stock search is waiting for an API key in Studio Preview.", draft: "", sourceLabels: [] });
+          }
+          if (stockRows && !stockRows.length) {
+            return response({ answer: "Add some words or a visual description to a Script row first.", draft: "", sourceLabels: [] });
+          }
           const links = args?.sourceLinks ?? [];
           const sources = links.length ? await readSources(links, signal) : [];
           const articles = sources.flatMap(source => source.text === null ? [] : [{ href: source.href, title: source.title, text: source.text }]);
@@ -309,6 +319,25 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
             const replacement = parsed?.replacement;
             if (typeof replacement !== "string" || !replacement.trim()) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
             return response({ replacement: replacement.trim(), budget });
+          }
+          if (stockRows) {
+            const row = stockRows.find(candidate => candidate.id === parsed?.rowId);
+            const query = typeof parsed?.query === "string" ? parsed.query.trim() : "";
+            const stockReply = (answer: string, stock?: { rowId: string; rowNumber: number; clips: Awaited<ReturnType<typeof searchMagnificStock>> }) =>
+              response({ answer, stock, draft: "", sourceLabels: [], budget });
+            if (!row || !query || query.length > 120 || /(?:https?:|@|[\n\r])/i.test(query)) {
+              return stockReply(!parsed?.rowId && !parsed?.query && typeof parsed?.answer === "string" && parsed.answer.trim()
+                ? parsed.answer.trim() : "Which Script row should I find footage for?");
+            }
+            try {
+              const clips = await searchMagnificStock(query, magnificKey, signal, requestProvider);
+              return clips.length
+                ? stockReply("Here are some Magnific clips you can use as references.", { rowId: row.id, rowNumber: row.rowNumber, clips })
+                : stockReply("Magnific didn’t find any clips for that shot. Try a broader description.");
+            } catch {
+              signal.throwIfAborted();
+              return stockReply("Brisk couldn’t search Magnific. Check the Studio Preview connection or try again.");
+            }
           }
           if (stageResult) return response({ ...parseStageOutput(parsed, stageResult.labels, stageResult.firstScriptDraft, stageResult.requireVisualEdits), budget });
           const { currentBrief, referenceImage, videoTypeOptions, pendingQuestions, clarify } = args!;
