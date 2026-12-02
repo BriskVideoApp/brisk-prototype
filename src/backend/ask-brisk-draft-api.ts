@@ -309,7 +309,7 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
             if (typeof replacement !== "string" || !replacement.trim()) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
             return response({ replacement: replacement.trim(), budget });
           }
-          if (stageResult) return response({ ...parseStageOutput(parsed, stageResult.labels), budget });
+          if (stageResult) return response({ ...parseStageOutput(parsed, stageResult.labels, stageResult.firstScriptDraft), budget });
           const { currentBrief, referenceImage, videoTypeOptions, pendingQuestions, clarify } = args!;
           if (!parsed || !Array.isArray(parsed.followUps)) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
           const { followUps, acknowledgement, answeredFields, deferredFields, ...fields } = parsed;

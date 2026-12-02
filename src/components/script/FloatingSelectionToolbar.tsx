@@ -1,4 +1,7 @@
+import { Fragment, type ComponentPropsWithRef, type ReactNode } from "react";
 import { DsIcon, type DsIconName } from "@/components/video-review/DsIcon";
+
+export type SelectionToolbarTrigger = (props?: ComponentPropsWithRef<"button">) => ReactNode;
 
 export type FloatingSelectionToolbarState = {
   visible: boolean;
@@ -13,8 +16,7 @@ export type FloatingSelectionToolbarAction = {
   symbol?: string;
   showLabel?: boolean;
   disabled?: boolean;
-  onSelect: () => void;
-};
+} & ({ onSelect: () => void; render?: never } | { render: (trigger: SelectionToolbarTrigger) => ReactNode; onSelect?: never });
 
 export function FloatingSelectionToolbar({
   actions,
@@ -35,22 +37,23 @@ export function FloatingSelectionToolbar({
       style={{ left: state.x, top: state.y }}
       aria-label={ariaLabel}
     >
-      {actions.map((action) => (
-        <button
+      {actions.map((action) => {
+        const trigger: SelectionToolbarTrigger = (props = {}) => <button
+          {...props}
           className={`script-selection-toolbar-button label-xs-semibold ${action.showLabel ? "with-label" : "icon-only"}`}
           data-tooltip={action.showLabel ? undefined : action.label}
           disabled={action.disabled}
-          key={action.id}
           type="button"
           aria-label={action.label}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={action.onSelect}
+          onClick={props.onClick ?? action.onSelect}
         >
           {action.symbol ? <span aria-hidden="true">{action.symbol}</span> : null}
           {action.icon ? <DsIcon name={action.icon} size={14} /> : null}
           {action.showLabel ? action.label : null}
-        </button>
-      ))}
+        </button>;
+        return <Fragment key={action.id}>{action.render ? action.render(trigger) : trigger()}</Fragment>;
+      })}
     </div>
   );
 }

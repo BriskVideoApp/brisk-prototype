@@ -155,6 +155,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const [messages, setMessages] = useScopedAiState<AssistantMessage[]>("messages", []);
   const [inputValue, setInputValue] = useScopedAiState("input", "");
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isDraftingScriptWords, setIsDraftingScriptWords] = useState(false);
   const [sourcePickerView, setSourcePickerView] = useState<SourcePickerView | null>(null);
   const [sourceQuery, setSourceQuery] = useState("");
   const [promotedSourceId, setPromotedSourceId] = useState<string | null>(null);
@@ -261,7 +262,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     && !briefMessages.some(message => message.attachments?.some(attachment => attachment.id === source.id)));
   const canSendBriefSources = isConnectedBrief && canEditBrief && pendingBriefSources.length > 0;
   const [studioHandoff,setStudioHandoff]=useState<{key:string;prompt:string}|null>(null);
-  const submitPrompt = useCallback((requestedPrompt?: string, draft = false, connectedMail?:GmailSession) => {
+  const submitPrompt = useCallback((requestedPrompt?: string, draft = false, connectedMail?:GmailSession, firstScriptDraft = false) => {
     const prompt = (requestedPrompt ?? inputValue).trim();
     if (conversationContext.projectId && !contextProject) return;
     if ((!prompt && !draft && !canSendBriefSources) || isProcessing || isBriefReplyPending) return;
@@ -340,6 +341,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     }));
     setInputValue("");
     setConversationState("default");
+    setIsDraftingScriptWords(firstScriptDraft);
     setIsProcessing(true);
 
     const finishReply = (response: BriskAiResponse) => {
@@ -414,7 +416,8 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
         const reply = await fetch("/api/test/ask-brisk/stage", {
           method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
           body: JSON.stringify({ workspaceId: model.state.session.activeWorkspaceId, projectId: contextProject.id,
-            projectName: contextProject.name, stage, prompt, history, sharedScriptVersion: stageExcerpt?.sharedScript?.version, sharedScriptRevision, sharedEditVersion: stageExcerpt?.sharedEdit?.version, sharedEditRevision,
+            projectName: contextProject.name, stage, prompt, history, firstScriptDraft: firstScriptDraft || undefined,
+            sharedScriptVersion: stageExcerpt?.sharedScript?.version, sharedScriptRevision, sharedEditVersion: stageExcerpt?.sharedEdit?.version, sharedEditRevision,
             referenceImage: image && image.length <= briefReferenceImageLimit ? image : undefined,
             studioGuidance: selectedRole === "Studio Staff" ? [
               playbook.customInstructions, selectedApproach.description, playbook.creativePrinciples, playbook.productionPrinciples,
@@ -427,6 +430,10 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
           const problem = await reply.clone().json().catch(() => null);
           if (problem?.error?.code === "SCRIPT_CHANGED") throw new Error("A teammate updated the Script. Reload the latest Script and try again.");
           if (problem?.error?.code === "EDIT_CHANGED") throw new Error("A teammate updated the review notes. Refresh the review and try again.");
+        }
+        if (firstScriptDraft && reply.status === 422) {
+          const problem = await reply.clone().json().catch(() => null);
+          if (problem?.error?.code === "SCRIPT_DRAFT_EMPTY") throw new Error("What is this video about? Give me the subject and I’ll draft the words.");
         }
         if (!reply.ok) throw new Error(reply.status === 409 ? "The preview AI budget is too low for another reply."
           : reply.status === 403 ? "Brisk could not verify access to this project."
@@ -441,7 +448,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
           if (href) links.push({ label, href });
           return !href;
         });
-        if (!controller.signal.aborted) finishReply({ stageReply: true, title: "", body: result.answer, draft: result.draft,
+        if (!controller.signal.aborted) finishReply({ stageReply: true, firstScriptDraft, title: "", body: result.answer, draft: result.draft,
           storyboardFrames: result.storyboardFrames,
           scriptRowIds: stage === "script" && !result.scriptCopy ? stageExcerpt?.scriptRowIds : undefined,
           visualVersionQuery: stage === "script" && !result.scriptCopy ? stageExcerpt?.versionQuery : undefined,
@@ -522,7 +529,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     setPendingFirstDraft(null);
     if (routeContext.projectId === pendingFirstDraft.projectId && routeContext.stage === "script"
       && conversationContext.projectId === pendingFirstDraft.projectId && stage === "script" && scope === "current") {
-      submitPrompt(pendingFirstDraft.prompt);
+      submitPrompt(pendingFirstDraft.prompt, false, undefined, true);
     }
   }, [pendingFirstDraft, routeContext, conversationContext.projectId, stage, scope, submitPrompt]);
 
@@ -887,6 +894,13 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
       }
 
       if (responseApplied && conversationContext.stage === "script" && reply?.role === "assistant" && reply.response.stageReply) {
+        if (reply.response.firstScriptDraft) {
+          const markUsed = (thread: AssistantMessage[]): AssistantMessage[] => thread.map(message =>
+            message.id === messageId && message.role === "assistant" ? { ...message, status: "used" } : message);
+          setMessages(markUsed);
+          setChatHistory(history => history.map(chat => chat.id === activeChatId ? { ...chat, messages: markUsed(chat.messages) } : chat));
+          return;
+        }
         const proposal: AssistantMessage = {
           id: `${messageId}-visual-direction`, role: "assistant", status: "ready", editableDraft: "",
           response: { title: "", citations: [], body: reply.response.visualDirection
@@ -1218,7 +1232,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
                 </Fragment>
               ))
             )}
-            {isProcessing ? <ProcessingState assistantName={assistantName} /> : null}
+            {isProcessing ? <BriskAiProgress label={isDraftingScriptWords ? "I’ll draft just the words first…" : `${assistantName} is reviewing the request…`} /> : null}
             </> : null}
           </div>
           {connectedStudio && gmail && <Button size="S" variant="ghost" onClick={()=>{disconnectGmail(gmail);emailContext.current=null;setMailSession(null);}}>Disconnect Gmail · {gmail.account}</Button>}
@@ -1559,8 +1573,11 @@ function AssistantResponse({
 
   const isVisualPass = stage === "script" && scriptVisuals(message.response).length > 0;
   const copyOnly = message.response.stageReply && !isVisualPass && !canApplyStageScript;
-  const showCopy = message.response.draft && !isVisualPass && (copyOnly || stage === "script");
+  const firstDraftAction = message.response.firstScriptDraft && canApplyStageScript;
+  const showCopy = message.response.draft && !isVisualPass && !firstDraftAction && (copyOnly || stage === "script");
   const hasReviewableOutput = Boolean(message.response.draft) || isVisualPass;
+  const links = message.response.links?.filter(({ label }) => stage !== "script"
+    || (label !== "Working Brief" && !label.startsWith("Saved Brief revision ")));
 
   const actions = (reviewing = false) => hasReviewableOutput ? (
     <div className="brisk-ai-response-actions">
@@ -1573,7 +1590,7 @@ function AssistantResponse({
       )}
       {showCopy && <Button size="S" variant={copyOnly && message.status !== "used" ? "primary" : "ghost"}
         disabled={reviewing || !message.editableDraft.trim()} onClick={copyDraft}>Copy draft</Button>}
-      {message.status !== "used" && <Button size="S" variant="ghost" className="brisk-ai-try-again-button" disabled={reviewing} onClick={() => onAction("retry")}>
+      {message.status !== "used" && !firstDraftAction && <Button size="S" variant="ghost" className="brisk-ai-try-again-button" disabled={reviewing} onClick={() => onAction("retry")}>
         {message.status === "retrying" ? "Trying again..." : "Try again"}
       </Button>}
       {copyNotice && <span role="status" className="label-xs-semibold">{copyNotice}</span>}
@@ -1586,7 +1603,7 @@ function AssistantResponse({
         <h3 className="label-s-semibold">Storyboard sketches</h3>
         <ol className="brisk-ai-storyboard">{message.response.storyboardFrames.map((frame, index) =>
           <li key={index}><StoryboardPicture frame={frame} /></li>)}</ol>
-      </> : <p className="paragraph-s">{message.response.body}</p>}
+      </> : message.response.body ? <p className="paragraph-s">{message.response.body}</p> : null}
       {message.response.categoryRows ? (
         <div className="brisk-ai-review-categories">
           {message.response.categoryRows.map((row) => (
@@ -1598,7 +1615,7 @@ function AssistantResponse({
         </div>
       ) : null}
       {message.response.sourceLabels?.length ? <small className="label-xs">Sources · {message.response.sourceLabels.join(" · ")}</small> : null}
-      {message.response.links?.length ? <div className="ask-brisk-answer-sources">{message.response.links.map((link) => <Link className="label-xs-semibold" href={link.href} key={link.label + link.href}>{link.label}</Link>)}</div> : null}
+      {links?.length ? <div className="ask-brisk-answer-sources">{links.map((link) => <Link className="label-xs-semibold" href={link.href} key={link.label + link.href}>{link.label}</Link>)}</div> : null}
       {message.response.draft && message.status !== "used" ? (
         <BriskPassageEditor inline value={message.editableDraft} onChange={onDraftChange} rewrite={rewrite}
           renderField={(menu, editor, reviewing) => <>
@@ -1615,10 +1632,6 @@ function AssistantResponse({
 
     </article>
   );
-}
-
-function ProcessingState({ assistantName }: { assistantName: string }) {
-  return <BriskAiProgress label={`${assistantName} is reviewing the request…`} />;
 }
 
 function ConversationState({ actionLabel, body, icon, onAction, title }: { actionLabel: string; body: string; icon: DsIconName; onAction: () => void; title: string }) {
@@ -1860,7 +1873,7 @@ function getStageHelperCopy(stage: BriskAiStage) {
 
 function getPrimaryResponseAction(stage: BriskAiStage) {
   if (stage === "brief") return "Use in brief";
-  if (stage === "script") return "Use words";
+  if (stage === "script") return "Use these words";
   if (stage === "edit") return "Add as feedback";
   return "Use suggestion";
 }

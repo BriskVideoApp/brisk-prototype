@@ -95,6 +95,7 @@ export type BriskAiResponse = {
   scriptRowIds?: string[];
   visualVersionQuery?: string;
   stageReply?: boolean;
+  firstScriptDraft?: boolean;
   scriptVersionQuery?: string;
   visualDirection?: string;
   sourceLabels?: string[];

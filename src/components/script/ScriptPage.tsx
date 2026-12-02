@@ -4,6 +4,9 @@ import { SharedScriptError, sharedScriptAccess } from "@/backend/shared-script";
 import { useSharedScript } from "@/components/script/useSharedScript";
 import { workFor } from "@/data/studio-work";
 import { useAskBriskStageSource } from "@/components/ai/BriskAiContext";
+import { requestPassageRewrite } from "@/components/ai/requestPassageRewrite";
+import { briefDraftContext } from "@/backend/ask-brisk-draft";
+import { selectProjectBrief } from "@/data/prototype-state";
 import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/ConfirmationDialog";
 
 
@@ -53,6 +56,7 @@ import {
   FloatingSelectionToolbar,
   type FloatingSelectionToolbarState,
 } from "@/components/script/FloatingSelectionToolbar";
+import { ScriptSelectionRewrite } from "@/components/script/ScriptSelectionRewrite";
 import type { RequestReviewRecipient } from "@/components/share/RequestReviewModal";
 import { TranscriptsPanel } from "@/components/script-transcripts/TranscriptsPanel";
 import { DsIcon, type DsIconName } from "@/components/video-review/DsIcon";
@@ -178,10 +182,10 @@ export function ScriptPage({
   const router = useRouter();
   const searchParams = useSearchParams();
   const [transcriptReturnToScript, setTranscriptReturnToScript] = useState(returnToScript);
-  const { openAssistant, registerResponseDraftHandler } = useBriskAi();
+  const { openAssistant, playbook, registerResponseDraftHandler } = useBriskAi();
   const { selectedRole } = usePrototypeRole();
   const viewer = usePrototypeViewer();
-  const { state: prototypeState, studioPreviewAccess, withReferenceClient } = usePrototypeState();
+  const { state: prototypeState, studioPreviewAccess, withReferenceClient, getOnboardedBearer } = usePrototypeState();
   const studioId = prototypeState.session.activeWorkspaceId;
   const actorId = prototypeState.session.activeUserId;
   const studioWork = workFor(studioId);
@@ -631,7 +635,8 @@ export function ScriptPage({
         return;
       }
 
-      if (target.closest(".script-floating-toolbar") || target.closest(".script-cell-input.words")) {
+      if (target.closest(".script-floating-toolbar, .script-cell-input.words")
+        || target.closest("[data-brisk-popover]")?.querySelector("[data-script-selection-rewrite]")) {
         return;
       }
 
@@ -2224,6 +2229,16 @@ export function ScriptPage({
   const showStart = isNewScript && scriptReady;
   const showDocument = scriptReady && activeSubtabId === "script" && !isNewScript;
   const canDraft = studioPreviewAccess === "ready" || project.id === "loom-launch-film";
+  const rewriteRange = activeCommentAnchor.kind === "selection" && activeCommentAnchor.rowId === floatingToolbar.rowId
+    ? activeCommentAnchor.range : undefined;
+  const rewriteRow = rewriteRange && visibleRows.find(row => row.id === floatingToolbar.rowId);
+  const rewriteTarget = rewriteRow && rewriteRange && {
+    before: rewriteRow.words.slice(0, rewriteRange.start),
+    passage: rewriteRow.words.slice(rewriteRange.start, rewriteRange.end),
+    after: rewriteRow.words.slice(rewriteRange.end),
+  };
+  const canRewrite = studioPreviewAccess === "ready" && !isPreviewingVersion && !isScriptApproved
+    && canActOnProject(viewer, project, prototypeState, "edit", "script");
 
   return (
     <main className={`script-shell script-density-${density} ${isCustomer ? "customer" : "studio"} ${activeSubtabId === "transcripts" ? "transcripts-active" : "script-ai-entry-active"} ${isCommentsOverviewOpen ? "comments-overview-open" : ""}`}>
@@ -2270,7 +2285,7 @@ export function ScriptPage({
                 focusRowWords(emptyScriptRowId);
               }}><DsIcon name="pencil-simple" size={16} />Write from scratch</Button>
               <Button type="button" variant="primary" disabled={!canDraft} onClick={() => {
-                openAssistant({ scriptDraftProjectId: project.id, prompt: "Help me write the first draft of this script from the Brief." });
+                openAssistant({ scriptDraftProjectId: project.id, prompt: "Draft the words for this script from the Brief." });
               }}><DsIcon name="star-four" size={16} />Draft with Brisk</Button>
             </div>
             {legacyDraft ? <Button variant="secondary" size="S" onClick={() => {
@@ -2458,12 +2473,35 @@ export function ScriptPage({
             label: "AI",
             icon: "sparkle",
             showLabel: true,
-            onSelect: () => {
-              openAssistant({
-                expanded: true,
-                prompt: aiSelectionContext.selectedText ? "Rewrite this in the Client's voice" : "Improve this script selection",
-              });
-            },
+            disabled: !canRewrite || !rewriteTarget?.passage.trim(),
+            render: trigger => canRewrite && rewriteRow && rewriteRange && rewriteTarget?.passage.trim() ? (
+              <ScriptSelectionRewrite
+                key={JSON.stringify([selectedVersion.id, rewriteRow.id, rewriteRange, rewriteRow.words])}
+                trigger={trigger}
+                target={rewriteTarget}
+                rewrite={async (target, instruction, signal) => {
+                  const brief = selectProjectBrief(prototypeState, project.id);
+                  const result = await requestPassageRewrite("draft-rewrite", getOnboardedBearer, {
+                    ...target, instruction, projectName: project.name.slice(0, 240),
+                    currentBrief: brief ? briefDraftContext(brief.fields, brief.configuration.excludedFieldIds) : undefined,
+                    studioGuidance: selectedRole === "Studio Staff" ? playbook.customInstructions : undefined,
+                  }, signal);
+                  return result.replacement;
+                }}
+                onApply={replacement => {
+                  if (!guardEditable()) return;
+                  setRowField(rewriteRow.id, "words", rewriteTarget.before + replacement + rewriteTarget.after);
+                  setFloatingToolbar(current => ({ ...current, visible: false }));
+                  setActiveCommentAnchor({ kind: "row", rowId: rewriteRow.id, label: getRowLabel(rewriteRow.id, rows) });
+                  requestAnimationFrame(() => {
+                    const input = wordInputRefs.current.get(rewriteRow.id);
+                    const end = rewriteRange.start + replacement.length;
+                    input?.focus();
+                    input?.setSelectionRange(end, end);
+                  });
+                }}
+              />
+            ) : trigger(),
           },
           {
             id: "comment",

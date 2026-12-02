@@ -4,6 +4,10 @@
 
 Tom requested a centred starting choice like the Brief intake for an empty Script. Use the existing Brief landing heading and shared buttons. Write from scratch opens the Words editor at the first line. Draft with Brisk opens the project’s Script conversation to propose a first draft for review. Existing scripts open directly in the editor.
 
+On 2 December 2026, Tom requested a words-first Script draft. Draft with Brisk shows a short progress message, then editable script words with a **Use these words** action. The first draft draws on the available Brief and does not show a Brief link or an approach summary. The filmmaker can refine the draft in chat or edit it directly before inserting it.
+
+The AI button on the Script selection toolbar opens the shared anchored Popover. Show the selected words, an instruction field and the suggested replacement. Follow-up instructions refine the suggestion. **Use these words** replaces the selection and returns focus to the Words editor.
+
 
 ## Custom audiences and tones · 27 November 2026
 

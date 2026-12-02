@@ -379,6 +379,30 @@ const stageTurn = {
   stage: "script", history: [], studioGuidance: "Use a real moment.", records: [{ label: "Working Brief", text: "An interview for local residents." }],
 };
 
+it("returns only insertable words on the first Script draft, using an available Brief even with an unread reference", async () => {
+  const words = "The new role brings more scrutiny. It could change how decisions are questioned.";
+  const h = harness(true, true, undefined, { draft: words });
+  h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });
+  h.rpc.mockResolvedValueOnce({ data: { user_id: "studio-fixture", studio_memberships: [{ studio_id: budgetId, access_level: "studio_staff" }] }, error: null });
+  const records = [{ label: "Working Brief", text: "Explain how the role brings more responsibilities. Article reference, contents unavailable." }];
+  const response = await h.api(request({ ...stageTurn, records, firstScriptDraft: true }), "stage");
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ answer: "", draft: words, scriptCopy: true, sourceLabels: [] });
+  const body = JSON.parse(String(h.fetcher.mock.calls[1][1]?.body));
+  expect(JSON.parse(body.input).sources).toEqual(records);
+  expect(body.text.format.schema.required).toEqual(["draft"]);
+  expect(body.instructions).toContain("Use the Brief's supported facts");
+});
+
+it("asks for a subject only when the words-first response has no usable draft", async () => {
+  const h = harness(true, true, undefined, { draft: "" });
+  h.rpc.mockResolvedValueOnce({ data: { remaining_nano_usd: 10_000_000_000 }, error: null });
+  h.rpc.mockResolvedValueOnce({ data: { user_id: "studio-fixture", studio_memberships: [{ studio_id: budgetId, access_level: "studio_staff" }] }, error: null });
+  const response = await h.api(request({ ...stageTurn, records: [], firstScriptDraft: true }), "stage");
+  expect(response.status).toBe(422);
+  expect(await response.json()).toEqual({ error: { code: "SCRIPT_DRAFT_EMPTY" } });
+});
+
 it.each(["script", "storyboard", "shoot", "edit", "masters"])("drafts for %s using permitted context and the shared budget", async stage => {
   const h = harness(true, true, 10_000_000_000, { answer: "Try this.", draft: "Open on a resident.", sources: [0, 99] });
   h.rpc.mockImplementationOnce(async () => ({ data: { remaining_nano_usd: 10_000_000_000 }, error: null }));
