@@ -1,5 +1,7 @@
 "use client";
 
+import { MagnificStockPreview } from "@/components/stock-footage/MagnificStockPreview";
+
 import { usePrototypeState } from "@/components/prototype-state/PrototypeStateContext";
 import { useProjectReferenceSources } from "@/components/studio-references/useStudioReferences";
 import { maxPlaybookCharacters } from "@/data/studio-ai-playbook";
@@ -1715,8 +1717,7 @@ function AssistantResponse({
           {stock.clips.map(clip => {
             const added = message.addedStockIds?.includes(clip.id);
             return <li key={clip.id}>
-              {clip.preview ? <video controls preload="none" src={clip.preview} poster={clip.thumbnail} aria-label={`Preview ${clip.title}`} />
-                : clip.thumbnail ? <img src={clip.thumbnail} alt="" loading="lazy" /> : null}
+              <MagnificStockPreview clip={clip} />
               <strong className="label-s-semibold">{clip.title}</strong>
               {clip.duration ? <span className="label-xs">{clip.duration}</span> : null}
               <div className="brisk-ai-response-actions">

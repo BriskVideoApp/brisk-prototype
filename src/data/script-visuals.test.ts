@@ -13,12 +13,13 @@ it("saves one stock reference on its Script row without changing the words or de
   const updated = attachMagnificClip(rows, row.id, clip)!;
   expect(updated[0]).toBe(rows[0]);
   expect(updated[1]).toMatchObject({ words: row.words, visuals: row.visuals, media: [...row.media, {
-    type: "stock", stockClip: { id: clip.id, title: clip.title, url: clip.url },
+    type: "stock", stockClip: { id: clip.id, title: clip.title, url: clip.url, preview: clip.preview },
   }] });
-  expect(updated[1].media.at(-1)?.stockClip).not.toHaveProperty("preview");
   expect(attachMagnificClip(updated, row.id, clip)).toBe(updated);
   expect(attachMagnificClip(rows, "missing-row", clip)).toBeNull();
   expect(attachMagnificClip(rows, row.id, { ...clip, url: "https://magnific.com.example.test/clip" })).toBeNull();
+  const external = attachMagnificClip(rows, row.id, { ...clip, preview: "https://example.test/video.mp4" });
+  expect(external?.[1].media.at(-1)?.stockClip?.preview).toBeUndefined();
 });
 
 it("places sketches by row identity after reordering, preserving words and manual notes", () => {

@@ -1212,6 +1212,16 @@ body:has(.script-shell.script-ai-entry-active) .brisk-ai-launcher:not(.is-minimi
   box-shadow: var(--brisk-shadow-s);
 }
 
+.script-visual-thumbnail:has(button) {
+  flex-direction: column;
+  gap: var(--brisk-space-xs);
+}
+
+.script-stock-video {
+  max-width: 100%;
+  object-fit: contain;
+}
+
 .script-visual-empty-wrap {
   display: inline-flex;
   align-items: center;

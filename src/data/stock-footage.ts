@@ -1,8 +1,6 @@
-export type MagnificClipReference = { id: number; title: string; url: string };
+export type MagnificClipReference = { id: number; title: string; url: string; thumbnail?: string; preview?: string };
 
 export type MagnificStockClip = MagnificClipReference & {
-  thumbnail?: string;
-  preview?: string;
   duration?: string;
 };
 

@@ -16,6 +16,8 @@ Tom requested a minimise control for the shared Brisk window. Use the existing q
 
 Tom chose Magnific for Script stock footage discovery. **Find stock footage** searches for clips for a Script row. Review the preview or open the clip in Magnific before choosing **Add to Visuals**. The Script saves a reference to the selected clip using its Magnific ID and source link. The Preview connection uses the server-side `BRISK_MAGNIFIC_API_KEY`.
 
+On 2 December 2026, Tom requested inline playback of Magnific clips in the Script’s Visuals column. Reuse the stock search player in the existing thumbnail slot. Save the preview with new references. **Play preview** retrieves the video for clips saved before inline playback. Keep the source link below the player for opening the clip in Magnific.
+
 In Studio Preview, **Script → Generate voiceover** fills the narration from the selected version’s Words column. Review the words, choose a voice, and confirm generation with Magnific. Each completed take appears as a playable, downloadable MP3 in the project’s Media tab in the same browser. It uses the existing Magnific connection.
 
 

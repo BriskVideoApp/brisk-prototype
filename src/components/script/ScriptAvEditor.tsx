@@ -5,7 +5,8 @@ import { ConfirmationDialog } from "../../../Brisk DS/src/app/components/Confirm
 
 import { Button } from "../../../Brisk DS/src/app/components/Button";
 import { DsIcon } from "@/components/video-review/DsIcon";
-import { magnificUrl } from "@/data/stock-footage";
+import { MagnificStockPreview } from "@/components/stock-footage/MagnificStockPreview";
+import { magnificUrl, type MagnificClipReference } from "@/data/stock-footage";
 import {
   type ScriptComment,
   type ScriptDensity,
@@ -40,6 +41,9 @@ type TextRange = {
   start: number;
   end: number;
 };
+
+type StockPreview = Pick<MagnificClipReference, "preview" | "thumbnail">;
+type StockPreviewLookup = (clipId: number) => Promise<StockPreview | null>;
 
 function ScriptColumnHeaders({
   areVisualsVisible,
@@ -248,6 +252,7 @@ export function AvScriptEditor({
   onDragStartRow,
   onDuplicateRow,
   onGuardApproved,
+  onLookupStockPreview,
   onOpenRowAnnotation,
   onPasteWords,
   onReorderRows,
@@ -287,6 +292,7 @@ export function AvScriptEditor({
   onDragStartRow: (rowId: string) => void;
   onDuplicateRow: (rowId: string) => void;
   onGuardApproved: () => boolean;
+  onLookupStockPreview?: StockPreviewLookup;
   onOpenRowAnnotation: (anchor: ScriptRowUniversalAnchor, triggerRect: DOMRect) => void;
   onPasteWords: (event: ClipboardEvent<HTMLTextAreaElement>, row: ScriptRow) => void;
   onReorderRows: (targetRowId: string) => void;
@@ -404,6 +410,7 @@ export function AvScriptEditor({
                   rows={editorRows}
                   onAddMediaItem={onAddMediaItem}
                   onGuardApproved={onGuardApproved}
+                  onLookupStockPreview={onLookupStockPreview}
                   onSetMediaMenuRow={onSetMediaMenuRow}
                 />
               </div>
@@ -486,6 +493,7 @@ function VisualMediaStrip({
   rows,
   onAddMediaItem,
   onGuardApproved,
+  onLookupStockPreview,
   onSetMediaMenuRow,
 }: {
   isApproved: boolean;
@@ -495,13 +503,16 @@ function VisualMediaStrip({
   rows: ScriptRow[];
   onAddMediaItem: (rowId: string, type: ScriptMediaType) => void;
   onGuardApproved: () => boolean;
+  onLookupStockPreview?: StockPreviewLookup;
   onSetMediaMenuRow: (rowId: string | null) => void;
 }) {
   return (
     <div className={`script-media-strip ${media.length > 0 ? "has-media" : "empty"}`}>
       {media.length > 0 ? (
         <div className="script-media-preview-row">
-          {media.map((mediaItem) => <VisualThumbnailPlaceholder key={mediaItem.id} mediaItem={mediaItem} />)}
+          {media.map((mediaItem) => (
+            <VisualThumbnail key={mediaItem.id} mediaItem={mediaItem} onLookupStockPreview={onLookupStockPreview} />
+          ))}
         </div>
       ) : null}
       <div className="script-media-chip-row">
@@ -520,12 +531,44 @@ function VisualMediaStrip({
   );
 }
 
-function VisualThumbnailPlaceholder({ mediaItem }: { mediaItem: ScriptMediaItem }) {
+function VisualThumbnail({ mediaItem, onLookupStockPreview }: { mediaItem: ScriptMediaItem; onLookupStockPreview?: StockPreviewLookup }) {
+  const clip = mediaItem.stockClip;
+  if (clip) return <ScriptStockPreview key={`${clip.id}:${clip.preview ?? ""}`} clip={clip} onLookup={onLookupStockPreview} />;
   return (
     <span className={`script-visual-thumbnail ${mediaItem.tone}`} aria-hidden="true">
       <DsIcon name={mediaItem.type === "link" ? "link" : mediaItem.type === "upload" ? "upload-simple" : "image-square"} size={20} />
     </span>
   );
+}
+
+function ScriptStockPreview({ clip, onLookup }: { clip: MagnificClipReference; onLookup?: StockPreviewLookup }) {
+  const [retrieved, setRetrieved] = useState<StockPreview | null>(null);
+  const [status, setStatus] = useState<"idle" | "loading" | "unavailable">("idle");
+  const source = retrieved ?? clip;
+  const preview = magnificUrl(source.preview, true);
+  if (preview && status === "idle") return <MagnificStockPreview clip={{ ...source, title: clip.title }}
+    className="script-visual-thumbnail script-stock-video" autoPlay={Boolean(retrieved)}
+    onError={() => setStatus("unavailable")} />;
+
+  async function loadPreview() {
+    if (!onLookup || status === "loading") return;
+    setStatus("loading");
+    const result = await onLookup(clip.id).catch(() => null);
+    if (result && magnificUrl(result.preview, true)) {
+      setRetrieved(result);
+      setStatus("idle");
+    } else {
+      setStatus("unavailable");
+    }
+  }
+
+  return <div className="script-visual-thumbnail">
+    {onLookup ? <Button size="S" variant="secondary" disabled={status === "loading"} onClick={() => void loadPreview()}
+      aria-label={`${status === "unavailable" ? "Retry preview" : "Play preview"} of ${clip.title}`}>
+      {status === "loading" ? "Loading preview…" : status === "unavailable" ? "Retry preview" : "Play preview"}
+    </Button> : <span className="label-xs">Preview unavailable</span>}
+    {status === "unavailable" && onLookup ? <span className="label-xs" role="status">Preview unavailable</span> : null}
+  </div>;
 }
 
 function AddVisualPlaceholder({

@@ -13,7 +13,8 @@ export function attachMagnificClip(rows: ScriptRow[], rowId: string, clip: Magni
   return rows.map(item => item === row ? {
     ...item,
     media: [...item.media, { id: `magnific-${clip.id}`, type: "stock", label: clip.title, meta: "Magnific reference", tone: "lime",
-      stockClip: { id: clip.id, title: clip.title, url } }],
+      stockClip: { id: clip.id, title: clip.title, url,
+        preview: magnificUrl(clip.preview, true), thumbnail: magnificUrl(clip.thumbnail, true) } }],
   } : item);
 }
 

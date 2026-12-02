@@ -99,6 +99,7 @@ import {
 } from "@/components/script/script-editor-utils";
 import type { ScriptRowUniversalAnchor } from "@/components/script/script-editor-utils";
 import { AvScriptEditor } from "@/components/script/ScriptAvEditor";
+import { magnificUrl } from "@/data/stock-footage";
 
 type SelectionState = {
   lastRowId: string | null;
@@ -2378,6 +2379,18 @@ export function ScriptPage({
             onDragStartRow={setDraggingRowId}
             onDuplicateRow={duplicateRowById}
             onGuardApproved={isPreviewingVersion ? () => false : guardEditable}
+            onLookupStockPreview={studioPreviewAccess === "ready" && selectedRole === "Studio Staff" && studioWork?.hasProject(project.id) ? async clipId => {
+              const bearer = await getOnboardedBearer();
+              if (!bearer) return null;
+              const reply = await fetch("/api/test/stock-preview", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${bearer}` },
+                body: JSON.stringify({ workspaceId: studioId, projectId: project.id, clipId }),
+              });
+              if (!reply.ok) return null;
+              const { preview, thumbnail } = await reply.json();
+              return { preview: magnificUrl(preview, true), thumbnail: magnificUrl(thumbnail, true) };
+            } : undefined}
             onOpenRowAnnotation={openUniversalRowAnchor}
             onPasteWords={handleWordsPaste}
             onReorderRows={(targetRowId) => {

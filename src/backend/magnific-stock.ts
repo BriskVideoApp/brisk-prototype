@@ -1,6 +1,8 @@
 import { magnificUrl, type MagnificStockClip } from "@/data/stock-footage";
 import { record } from "./ask-brisk-draft";
-import { readTestJsonBody } from "./http-test-api";
+import { testConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
+import { createScopedBearerSessionPort, HttpError, readTestJsonBody } from "./http-test-api";
+import { withTestRequestDeadline } from "./test-request-deadline";
 
 export function hasMagnificKey(key?: string) {
   return typeof key === "string" && /^[\x21-\x7e]{1,512}$/.test(key.trim());
@@ -33,20 +35,25 @@ function clipFrom(value: unknown): MagnificStockClip | null {
   };
 }
 
+async function readMagnificVideo(path: string, key: string, signal: AbortSignal, fetcher: typeof fetch) {
+  const result = await fetcher(new URL(path, "https://api.magnific.com").href, {
+    headers: { "x-magnific-api-key": key, Accept: "application/json", "Accept-Language": "en-AU" },
+    cache: "no-store", redirect: "error", credentials: "omit", signal,
+  });
+  if (!result.ok || result.redirected) throw new Error("Magnific footage unavailable");
+  return record(await readTestJsonBody(result, 512 * 1024))?.data;
+}
+
+export async function readMagnificStockClip(id: number, key: string, signal: AbortSignal, fetcher = fetch) {
+  if (!videoId(id)) return null;
+  const detail = clipFrom(await readMagnificVideo(`/v1/videos/${id}`, key, signal, fetcher));
+  return detail?.id === id ? detail : null;
+}
+
 export async function searchMagnificStock(term: string, key: string, signal: AbortSignal, fetcher = fetch) {
   const searchSignal = AbortSignal.any([signal, AbortSignal.timeout(7000)]);
-  const read = async (path: string, params?: URLSearchParams) => {
-    const url = new URL(path, "https://api.magnific.com");
-    if (params) url.search = params.toString();
-    const result = await fetcher(url.href, {
-      headers: { "x-magnific-api-key": key, Accept: "application/json", "Accept-Language": "en-AU" },
-      cache: "no-store", redirect: "error", credentials: "omit", signal: searchSignal,
-    });
-    if (!result.ok || result.redirected) throw new Error("Magnific search unavailable");
-    return record(await readTestJsonBody(result, 512 * 1024))?.data;
-  };
-
-  const data = await read("/v1/videos", new URLSearchParams({ term, order: "relevance", "filters[category]": "footage" }));
+  const params = new URLSearchParams({ term, order: "relevance", "filters[category]": "footage" });
+  const data = await readMagnificVideo(`/v1/videos?${params}`, key, searchSignal, fetcher);
   if (!Array.isArray(data)) throw new Error("Unexpected Magnific response");
   const candidates = new Map<number, unknown>();
   for (const value of data) {
@@ -58,12 +65,52 @@ export async function searchMagnificStock(term: string, key: string, signal: Abo
     const listed = clipFrom(value);
     if (listed?.preview) return listed;
     try {
-      const detail = clipFrom(await read(`/v1/videos/${id}`));
-      return detail?.id === id ? detail : null;
+      return await readMagnificStockClip(id, key, searchSignal, fetcher);
     } catch {
       return listed;
     }
   }));
   signal.throwIfAborted();
   return clips.filter(clip => clip !== null);
+}
+
+export function createStockPreviewApi(config: TestConnectionConfig, options: {
+  enabled: boolean;
+  getKey: () => string;
+  fetcher?: typeof fetch;
+  makePort?: typeof createScopedBearerSessionPort;
+}) {
+  const headers = { "Cache-Control": "private, no-store" };
+  return async (request: Request) => {
+    try {
+      const origin = new URL(request.url).origin;
+      if (!options.enabled || !testConnectionReady(config, origin)) throw new HttpError(503, "UNAVAILABLE");
+      if ((request.headers.has("origin") && request.headers.get("origin") !== origin)
+        || request.headers.get("sec-fetch-site") === "cross-site") throw new HttpError(403, "ORIGIN_DENIED");
+      const token = /^Bearer ([\w.~-]{1,8192})$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+      if (!token) throw new HttpError(401, "AUTH_REQUIRED");
+      const { workspaceId, projectId, clipId } = await readTestJsonBody(request, 4096);
+      if (typeof workspaceId !== "string" || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(workspaceId)
+        || typeof projectId !== "string" || !/^[\w-]{1,240}$/.test(projectId) || !videoId(clipId)) {
+        throw new HttpError(422, "INVALID_CONTEXT");
+      }
+      const port = (options.makePort ?? createScopedBearerSessionPort)(config.url!, config.publishableKey!, token, name => name === "read_work_script");
+      return await withTestRequestDeadline(async deadline => {
+        const signal = AbortSignal.any([request.signal, deadline]);
+        if (!await port.getUser()) throw new HttpError(401, "AUTH_REQUIRED");
+        // This read checks active Studio staff membership and access to the exact project.
+        const script = await port.rpc("read_work_script", { p_studio: workspaceId, p_project: projectId }, signal);
+        if (script.error || !Number.isInteger(record(script.data)?.revision)) throw new HttpError(403, "ACCESS_DENIED");
+        const key = options.getKey().trim();
+        if (!hasMagnificKey(key)) throw new HttpError(503, "MAGNIFIC_KEY_REQUIRED");
+        signal.throwIfAborted();
+        const clip = await readMagnificStockClip(clipId, key, signal, options.fetcher);
+        if (!clip?.preview) throw new HttpError(404, "PREVIEW_UNAVAILABLE");
+        return Response.json({ preview: clip.preview, thumbnail: clip.thumbnail }, { headers });
+      });
+    } catch (error) {
+      return Response.json({ error: error instanceof HttpError ? error.code : "PREVIEW_UNAVAILABLE" },
+        { status: error instanceof HttpError ? error.status : 502, headers });
+    }
+  };
 }
