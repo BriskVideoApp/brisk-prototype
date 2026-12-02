@@ -150,6 +150,7 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
     handoffToBrief, setAssistantView, dismissedInsightKeys,
     applyResponseDraft,
     closeAssistant,
+    minimiseAssistant,
     conversationModeId,
     openAssistant,
     openRequest,
@@ -199,6 +200,8 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   const launcherRef = useRef<HTMLButtonElement>(null);
   const launcherDragRef = useRef<LauncherDrag | null>(null);
   const suppressLauncherClickRef = useRef(false);
+  const isMinimised = view === "minimised";
+  const showRestoreLauncher = isMinimised || (showLauncher && view === "closed");
   const isStandaloneDocument = pathname.startsWith("/print/") || pathname.startsWith("/share/call-sheet/");
   const automaticSources = useMemo(() => getAutomaticBriskAiSources({
     clientName: scope === "current" ? conversationContext.clientName : null,
@@ -559,8 +562,10 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   }, [pendingFirstDraft, routeContext, conversationContext.projectId, stage, scope, submitPrompt]);
 
   useEffect(() => {
-    if (view !== "compact" && view !== "panel") return;
-    window.requestAnimationFrame(() => promptRef.current?.focus());
+    const target = view === "minimised" ? launcherRef : view === "compact" || view === "panel" ? promptRef : null;
+    if (!target) return;
+    const frame = window.requestAnimationFrame(() => target.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
   }, [view]);
 
   useEffect(() => {
@@ -663,16 +668,21 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   }, [launcherPosition]);
 
   useEffect(() => {
+    if (!showRestoreLauncher) return;
     const keepLauncherInViewport = () => {
       const launcher = launcherRef.current;
-      setLauncherPosition((currentPosition) => currentPosition
-        ? clampLauncherPosition(currentPosition, launcher?.offsetWidth ?? 0, launcher?.offsetHeight ?? 0)
-        : currentPosition);
+      if (!launcher) return;
+      setLauncherPosition((current) => {
+        if (!current) return current;
+        const clamped = clampLauncherPosition(current, launcher.offsetWidth, launcher.offsetHeight);
+        return current.x === clamped.x && current.y === clamped.y ? current : clamped;
+      });
     };
 
+    keepLauncherInViewport();
     window.addEventListener("resize", keepLauncherInViewport);
     return () => window.removeEventListener("resize", keepLauncherInViewport);
-  }, []);
+  }, [showRestoreLauncher]);
 
   if (isStandaloneDocument) return null;
 
@@ -1137,35 +1147,36 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
   return (
     <>
       {confirmationDialog}
-      {showLauncher && (view === "closed" || view === "minimised") ? (
+      {showRestoreLauncher ? (
         <button
           ref={launcherRef}
-          className={`brisk-ai-launcher ${isLauncherDragging ? "is-dragging" : ""}`}
+          className={`brisk-ai-launcher ${isMinimised ? "is-minimised" : ""} ${isLauncherDragging ? "is-dragging" : ""}`}
           type="button"
-          aria-label={assistantName}
-          data-tooltip={assistantName}
+          aria-label={isMinimised ? `Resume ${assistantName}` : assistantName}
+          data-tooltip={isMinimised ? `Resume ${assistantName}` : assistantName}
           style={{
             position: "fixed",
             top: launcherPosition ? `${launcherPosition.y}px` : "auto",
             right: launcherPosition ? "auto" : "var(--brisk-space-2xl)",
             bottom: launcherPosition ? "auto" : "calc(var(--brisk-space-3xl) * 3)",
             left: launcherPosition ? `${launcherPosition.x}px` : "auto",
-            zIndex: 1000,
+            zIndex: isMinimised ? undefined : 1000,
           }}
           onClick={() => {
             if (suppressLauncherClickRef.current) {
               suppressLauncherClickRef.current = false;
               return;
             }
-            openAssistant();
+            if (isMinimised) setAssistantView("panel");
+            else openAssistant();
           }}
           onPointerCancel={finishLauncherDrag}
           onPointerDown={handleLauncherPointerDown}
           onPointerMove={handleLauncherPointerMove}
           onPointerUp={finishLauncherDrag}
         >
-          <DsIcon name="sparkle" size={22} />
-          <span className="brisk-ai-launcher-label label-s-semibold">Plan with Brisk</span>
+          <DsIcon name={isMinimised ? "star-four" : "sparkle"} size={isMinimised ? 16 : 22} />
+          <span className="brisk-ai-launcher-label label-s-semibold">{isMinimised ? assistantName : "Plan with Brisk"}</span>
         </button>
       ) : null}
 
@@ -1186,6 +1197,12 @@ export function BriskAiAssistant({ showLauncher = false }: { showLauncher?: bool
             onClose={() => {
               setIsHistoryOpen(false);
               closeAssistant();
+            }}
+            onMinimise={() => {
+              setIsHistoryOpen(false);
+              setSourcePickerView(null);
+              setPreviewSourceId(null);
+              minimiseAssistant();
             }}
             onDeleteChat={deleteHistoryChat}
             onFinishRename={finishRenamingChat}
@@ -1333,6 +1350,7 @@ function AssistantHeader({
   renameValue,
   onBeginRename,
   onClose,
+  onMinimise,
   onDeleteChat,
   onFinishRename,
   onHistoryQueryChange,
@@ -1354,6 +1372,7 @@ function AssistantHeader({
   renameValue: string;
   onBeginRename: (chat: ChatHistoryItem) => void;
   onClose: () => void;
+  onMinimise: () => void;
   onDeleteChat: (chat: ChatHistoryItem) => void;
   onFinishRename: (chatId: string) => void;
   onHistoryQueryChange: (query: string) => void;
@@ -1402,6 +1421,9 @@ function AssistantHeader({
         {!isBriefConversation ? <IconButton aria-label="Start new chat" onClick={onNewChat}>
           <DsIcon name="pencil-simple-ds" size={16} />
         </IconButton> : null}
+        <IconButton aria-label={`Minimise ${assistantName}`} onClick={onMinimise}>
+          <DsIcon name="minus" size={16} />
+        </IconButton>
         <IconButton aria-label={`Close ${assistantName}`} tooltipAlign="end" onClick={onClose}>
           <DsIcon name="x-close-cross" size={16} />
         </IconButton>

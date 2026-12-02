@@ -5,6 +5,7 @@ const iconPaths = {
   "arrow-right": "/brisk-icons/arrow-right.svg",
   "alert-triangle": "/brisk-icons/alert-triangle.svg",
   "caret-down": "/brisk-icons/caret-down.svg",
+  "minus": "/brisk-icons/minus.svg",
   "copy": "/brisk-icons/copy.svg",
   "cursor": "/brisk-icons/cursor.svg",
   "calendar": "/brisk-icons/calendar.svg",

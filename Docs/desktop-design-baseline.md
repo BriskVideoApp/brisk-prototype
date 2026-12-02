@@ -12,6 +12,8 @@ On 2 December 2026, Tom approved suggested prompts beneath the Script chat. Smal
 
 Tom requested that cleaning up visual descriptions edit the existing Visuals column. Describe visuals and Simplify visuals propose replacements for the affected rows. **Update visuals** applies the reviewed descriptions to the same Script version and rows, preserving the Words column, sketches and media. If a description changed since the request, ask for a fresh proposal.
 
+Tom requested a minimise control for the shared Brisk window. Use the existing quiet IconButton with the Brisk DS Minus export beside Close. Minimise leaves the existing launcher visible as a small labelled Brisk button. Resume reopens the conversation and keeps unsent text and any reply in progress on the current page.
+
 
 ## Custom audiences and tones · 27 November 2026
 

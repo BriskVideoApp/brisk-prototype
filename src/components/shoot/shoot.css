@@ -1047,7 +1047,7 @@
   justify-content: flex-start;
 }
 
-.is-shoot-setup-screen .brisk-ai-launcher {
+.is-shoot-setup-screen .brisk-ai-launcher:not(.is-minimised) {
   display: none;
 }
 

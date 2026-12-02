@@ -1071,7 +1071,7 @@
   caret-color: var(--brisk-gray-90);
 }
 
-body:has(.script-shell.script-ai-entry-active) .brisk-ai-launcher {
+body:has(.script-shell.script-ai-entry-active) .brisk-ai-launcher:not(.is-minimised) {
   display: none;
 }
 
