@@ -22,6 +22,8 @@ On 2 December 2026, Tom requested inline playback of Magnific clips in the Scrip
 
 On 2 December 2026, Tom set the Visuals cell order to media preview, description, clip tags, then smaller storyboard sketches. With no media preview, lead with the full-size sketch. Keep tags to one line and make the full name available on hover. A preview that still needs to load moves to the top when it becomes available.
 
+**Upload file** in Script Visuals uses the same file chooser as Media. Choose an image or video to add a preview and filename to that row. The browser keeps the file for later visits. The Script saves the attachment name with the row, and other browsers show where to find the preview.
+
 While Magnific results are the latest reply, short footage feedback refines the search for the same row. The **Refine search** suggested prompt prefills a Magnific request. Explicit Script edits use the usual Script workflow.
 
 On 2 December 2026, Tom requested that **Stock footage search** in a Script row’s Visuals menu open [Magnific’s video search](https://www.magnific.com/videos) in a new tab. Use the existing native-link menu row. Brisk AI suggests stock clips in response to a chat prompt.

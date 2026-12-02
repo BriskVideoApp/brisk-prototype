@@ -14,6 +14,7 @@ import { currentPageText, useSearchSource } from "@/components/search/SearchCont
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -60,6 +61,7 @@ import {
 import { ScriptSelectionRewrite } from "@/components/script/ScriptSelectionRewrite";
 import { ScriptVoiceoverDialog } from "@/components/script/ScriptVoiceoverDialog";
 import { ScriptLinkDialog } from "@/components/script/ScriptLinkDialog";
+import { scriptVisualFileKey, scriptVisualFiles } from "@/components/script/script-local-visuals";
 import { useMediaLibrary } from "@/components/media/MediaLibraryContext";
 import { parseVoiceoverValue } from "@/data/brief";
 import type { RequestReviewRecipient } from "@/components/share/RequestReviewModal";
@@ -164,6 +166,8 @@ type ScriptPageProps = {
   initialVersions?: ScriptVersion[];
 };
 
+type ScriptUploadTarget = { rowId: string; versionId: string; scope: string };
+
 const overallCommentAnchor: ScriptCommentAnchor = {
   kind: "overall",
   label: "Overall",
@@ -194,6 +198,7 @@ export function ScriptPage({
   const { state: prototypeState, studioPreviewAccess, withReferenceClient, getOnboardedBearer } = usePrototypeState();
   const studioId = prototypeState.session.activeWorkspaceId;
   const actorId = prototypeState.session.activeUserId;
+  const uploadScope = JSON.stringify([studioId, project.id, actorId]);
   const studioWork = workFor(studioId);
   const connected = process.env.NEXT_PUBLIC_BRISK_SHARED_SCRIPT === "enabled" && studioPreviewAccess === "ready"
     && Boolean(studioWork?.hasProject(project.id));
@@ -290,6 +295,10 @@ export function ScriptPage({
     y: 0,
   });
   const [commentsPanelTop, setCommentsPanelTop] = useState(0);
+  const uploadInput = useRef<HTMLInputElement>(null);
+  const uploadTarget = useRef<ScriptUploadTarget | null>(null);
+  const uploadInProgress = useRef(false);
+  const commitUpload = useRef<((target: ScriptUploadTarget, item: ScriptMediaItem) => boolean) | null>(null);
   const saveTimeoutRef = useRef<number | null>(null);
   const toastTimeoutRef = useRef<number | null>(null);
   const scriptBodyRef = useRef<HTMLElement | null>(null);
@@ -1135,6 +1144,12 @@ export function ScriptPage({
 
   const addMediaItem = (rowId: string, type: ScriptMediaType) => {
     setOpenMediaMenuRowId(null);
+    if (type === "upload") {
+      if (!guardEditable() || !canEditCurrentScript || uploadInProgress.current) return;
+      uploadTarget.current = { rowId, versionId: selectedVersionId, scope: uploadScope };
+      uploadInput.current?.click();
+      return;
+    }
     if (type === "link") {
       if (guardEditable() && canActOnProject(viewer, project, prototypeState, "edit", "script")) {
         setLinkTarget({ rowId, versionId: selectedVersionId });
@@ -2294,6 +2309,51 @@ export function ScriptPage({
     });
   }
 
+  useLayoutEffect(() => {
+    commitUpload.current = (target, item) => {
+      if (target.scope !== uploadScope || target.versionId !== selectedVersionId || !scriptReady
+        || !canEditCurrentScript || activeSubtabId !== "script") return false;
+      const draftRows = rows.length === 0 && target.rowId === emptyScriptRowId ? [emptyScriptPlaceholderRow] : rows;
+      const row = draftRows.find(candidate => candidate.id === target.rowId && !candidate.deletedMeta);
+      if (!row) return false;
+      pushRows(draftRows.map(candidate => candidate === row ? { ...row, media: [...row.media, item] } : candidate));
+      setHasEditedThisSession(true);
+      setToastMessage("File added to Visuals. The preview is saved in this browser.");
+      return true;
+    };
+    return () => { commitUpload.current = null; };
+  });
+
+  async function addVisualFile(file: File | undefined) {
+    const target = uploadTarget.current;
+    uploadTarget.current = null;
+    if (!file || !target || uploadInProgress.current || target.scope !== uploadScope
+      || target.versionId !== selectedVersionId || !scriptReady || !canEditCurrentScript) return;
+    const kind = file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : null;
+    if (!kind || !file.size) {
+      setToastMessage(kind ? "This file is empty. Choose another file." : "Choose an image or video file.");
+      return;
+    }
+    const id = crypto.randomUUID();
+    const key = scriptVisualFileKey(target.scope, id);
+    uploadInProgress.current = true;
+    setToastMessage("Adding file to Visuals…");
+    try {
+      await scriptVisualFiles.save(key, file);
+      const added = commitUpload.current?.(target, {
+        id, type: "upload", label: file.name, meta: "Saved in this browser", tone: "pink", browserFile: kind,
+      });
+      if (!added) {
+        await scriptVisualFiles.remove(key).catch(() => undefined);
+        setToastMessage("The Script changed before the file could be added. Choose a row and try again.");
+      }
+    } catch {
+      setToastMessage("Brisk couldn’t save this file in your browser. Try again or add a link.");
+    } finally {
+      uploadInProgress.current = false;
+    }
+  }
+
   function applyMediaLink(href: string, clip?: MagnificClipReference) {
     if (!linkTarget || linkTarget.versionId !== selectedVersionId || !canEditCurrentScript || !guardEditable()) return false;
     const draftRows = rows.length === 0 && linkTarget.rowId === emptyScriptRowId ? [emptyScriptPlaceholderRow] : rows;
@@ -2351,6 +2411,13 @@ export function ScriptPage({
         showProjectShare={false}
         actions={scriptReady && activeSubtabId === "script" ? <StageShareControl {...scriptShareProps} allowProjectScope initialLinkOpens="stageOnly" /> : undefined}
       />
+
+      <input ref={uploadInput} className="sr-only" type="file" accept="image/*,video/*" tabIndex={-1}
+        aria-label="Upload an image or video to Visuals" onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          void addVisualFile(file);
+        }} />
 
       {showDocument ? renderDocumentHeader() : null}
 
@@ -2420,6 +2487,7 @@ export function ScriptPage({
             areVisualsVisible={areVisualsVisible}
             selectedRowIds={selectionState.selectedRowIds}
             showChanges={showChanges}
+            uploadScope={uploadScope}
             sketchEditor={canEditCurrentScript ? {
               versionId: selectedVersion.id,
               change: applySketchEdit,
@@ -3145,13 +3213,11 @@ function formatAiDraftAsScriptRows(draft: string) {
     .filter(Boolean);
 }
 
-function createMediaItem(type: ScriptMediaType, index: number): ScriptMediaItem {
-  const labels: Record<ScriptMediaType, { label: string; meta: string; tone: ScriptMediaItem["tone"] }> = {
-    upload: { label: `Upload ${index}`, meta: "Uploaded", tone: "pink" },
+function createMediaItem(type: "library" | "stock", index: number): ScriptMediaItem {
+  const labels = {
     library: { label: `Media ${index}`, meta: "Library clip", tone: "cyan" },
     stock: { label: `Stock ${index}`, meta: "Stock option", tone: "lime" },
-    link: { label: `Link ${index}`, meta: "Reference link", tone: "purple" },
-  };
+  } as const;
 
   return {
     id: `media-${Date.now()}-${type}-${index}`,

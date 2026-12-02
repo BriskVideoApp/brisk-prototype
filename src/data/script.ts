@@ -28,6 +28,7 @@ export type ScriptMediaItem = {
   tone: "cyan" | "lime" | "pink" | "purple" | "yellow";
   stockClip?: MagnificClipReference;
   sourceUrl?: string;
+  browserFile?: "image" | "video";
 };
 
 export type ScriptRow = {
