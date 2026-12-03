@@ -1,3 +1,4 @@
+import { readEditUploadAddress } from "./edit-upload-address";
 import { testConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
 import { createScopedBearerSessionPort, HttpError, readTestJsonBody } from "./http-test-api";
 import { signedCutPlayback } from "./internal-cut-playback-api";
@@ -7,7 +8,6 @@ const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const muxId = /^[a-z0-9_-]{8,128}$/i;
 const commands = new Set(["begin_work_edit_upload", "work_edit_upload_status", "check_work_edit_playback"]);
 const muxOrigin = "https://api.mux.com";
-const uploadHosts = new Set(["storage.googleapis.com", "uploads.mux.com"]);
 
 type Settings = {
   enabled: boolean;
@@ -88,10 +88,8 @@ export function sharedEditMediaHandler(config: TestConnectionConfig, settings: S
           if (reserved !== true) throw new HttpError(409, "UPLOAD_ALREADY_STARTED");
           const upload = await mux("/video/v1/uploads", { cors_origin: url.origin, timeout: 1800,
             new_asset_settings: { passthrough: version, playback_policies: ["signed"], static_renditions: [{ resolution: "highest" }] } });
-          if (typeof upload.id !== "string" || !muxId.test(upload.id) || typeof upload.url !== "string")
-            throw new HttpError(502, "INVALID_UPLOAD");
-          const address = new URL(upload.url);
-          if (address.protocol !== "https:" || !uploadHosts.has(address.hostname) || address.username || address.password || address.port)
+          const address = readEditUploadAddress(upload.url);
+          if (typeof upload.id !== "string" || !muxId.test(upload.id) || !address)
             throw new HttpError(502, "INVALID_UPLOAD");
           await register(upload.id);
           return reply(200, { url: address.href });

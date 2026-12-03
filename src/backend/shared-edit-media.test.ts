@@ -15,6 +15,7 @@ const project = "fixture-film";
 const endpoint = "/api/studio/edit-media";
 const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
 const uploadId = "fixture-upload";
+const regionalUploadHost = "direct-uploads-oci-us-phoenix-1-vop1.mux.com";
 const assetId = "fixture-asset";
 const playbackId = "fixture-playback";
 const readyAsset = {
@@ -28,7 +29,7 @@ function request(body: Record<string, unknown>, headers: Record<string, string> 
   });
 }
 
-function harness(options: { allowed?: boolean; asset?: object; reservation?: boolean; signedIn?: boolean } = {}) {
+function harness(options: { allowed?: boolean; asset?: object; reservation?: boolean; signedIn?: boolean; uploadUrl?: string } = {}) {
   const port: TestSessionPort = {
     getUser: vi.fn(async () => options.signedIn === false ? null : ({ id: actor })), onIdentityChange: () => () => {},
     rpc: vi.fn(async command => ({
@@ -41,7 +42,9 @@ function harness(options: { allowed?: boolean; asset?: object; reservation?: boo
   const provider = vi.fn<typeof fetch>(async input => {
     const url = new URL(String(input));
     if (url.href === supabase + "/rest/v1/rpc/record_work_edit_upload") return Response.json(true);
-    if (url.pathname === "/video/v1/uploads") return Response.json({ data: { id: uploadId, url: "https://storage.googleapis.com/fixture-upload" } });
+    if (url.pathname === "/video/v1/uploads") return Response.json({ data: {
+      id: uploadId, url: options.uploadUrl ?? "https://storage.googleapis.com/fixture-upload",
+    } }, { status: 201 });
     if (url.pathname === "/video/v1/uploads/" + uploadId) return Response.json({ data: { id: uploadId, status: "asset_created", asset_id: assetId } });
     if (url.pathname === "/video/v1/assets/" + assetId) return Response.json({ data: options.asset ?? readyAsset });
     throw new Error("Unexpected provider route");
@@ -67,6 +70,29 @@ describe("shared private review media", () => {
       cors_origin: origin, new_asset_settings: { passthrough: version, playback_policies: ["signed"], static_renditions: [{ resolution: "highest" }] },
     });
     expect(JSON.parse(String(provider.mock.calls[1][1]?.body))).toEqual({ p_id: version, p_actor: actor, p_upload: uploadId });
+  });
+
+  it("registers a Mux 201 response using the verified regional upload host", async () => {
+    const url = `https://${regionalUploadHost}/fixture-upload?signature=fixture`;
+    const { handle, provider } = harness({ uploadUrl: url });
+    const response = await handle(request({ action: "start", studio, project, name: "Fixture cut.mp4", bytes: 900 }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ url });
+    expect(JSON.parse(String(provider.mock.calls[1][1]?.body))).toEqual({ p_id: version, p_actor: actor, p_upload: uploadId });
+  });
+
+  it.each([
+    `https://${regionalUploadHost}.example.test/fixture`,
+    "https://direct-uploads-unverified.mux.com/fixture",
+    `http://${regionalUploadHost}/fixture`,
+    `https://user:pass@${regionalUploadHost}/fixture`,
+    `https://${regionalUploadHost}:8443/fixture`,
+  ])("rejects an untrusted Mux upload URL (%s)", async uploadUrl => {
+    const { handle, provider } = harness({ uploadUrl });
+    const response = await handle(request({ action: "start", studio, project, name: "Fixture cut.mp4", bytes: 900 }));
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ code: "INVALID_UPLOAD" });
+    expect(provider).toHaveBeenCalledTimes(1);
   });
 
   it("does not create another Mux upload for a repeated reservation or a client", async () => {
