@@ -2,6 +2,9 @@
 import { expect, it, vi } from "vitest";
 import { magnificVoices, maxVoiceoverCharacters } from "@/data/magnific-voiceover";
 import { createVoiceoverApi } from "./magnific-voiceover";
+import { productionStudioDatabase, productionStudioOrigin } from "./production-studio-config";
+import { POST as liveVoiceover } from "@/app/api/test/voiceover/route";
+import { POST as liveStockPreview } from "@/app/api/test/stock-preview/route";
 
 const origin = "https://brisk-studio-preview-brisk1.vercel.app";
 const workspaceId = "20000000-0000-4000-8000-000000000001";
@@ -78,4 +81,29 @@ it("keeps provider calls behind Preview, access, connection, and narration valid
   expect((await disabled.call(narration)).status).toBe(503);
   expect((await ready.call({ ...narration, text: "x".repeat(maxVoiceoverCharacters + 1) })).status).toBe(422);
   for (const { send } of [ready, denied, missing, disabled]) expect(send).not.toHaveBeenCalled();
+});
+
+
+it("holds Live stock previews and voiceovers off even if a Magnific key is present", async () => {
+  const fetcher = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", fetcher);
+  vi.stubEnv("VERCEL_ENV", "production");
+  vi.stubEnv("BRISK_PRODUCTION_ENABLED", "true");
+  vi.stubEnv("BRISK_PRODUCTION_ORIGIN", productionStudioOrigin);
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", productionStudioDatabase);
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_fixture");
+  vi.stubEnv("BRISK_MAGNIFIC_API_KEY", key);
+  vi.stubEnv("NEXT_PUBLIC_BRISK_PRODUCTION_MAGNIFIC", undefined);
+  try {
+    for (const [endpoint, handle] of [["voiceover", liveVoiceover], ["stock-preview", liveStockPreview]] as const) {
+      const response = await handle(new Request(`${productionStudioOrigin}/api/test/${endpoint}`, {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer fixture" }, body: "{}",
+      }));
+      expect(response.status).toBe(503);
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
 });

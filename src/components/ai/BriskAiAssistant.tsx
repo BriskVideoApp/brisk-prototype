@@ -194,7 +194,8 @@ export function BriskAiAssistant() {
   const assistantEnabled = !productionStudioRole || process.env.NEXT_PUBLIC_BRISK_PRODUCTION_ASK_BRISK === "enabled";
   const studioAccess = assistantEnabled && studioPreviewAccess === "ready" && selectedRole === "Studio Staff";
   const workspaceId = model.state.session.activeWorkspaceId;
-  const { run: videoDraftRun, start: startVideoDraft, resume: resumeVideoDraft } = useVideoDraftRun(workspaceId, getOnboardedBearer, addVoiceover);
+  const magnificEnabled = !productionStudioRole || process.env.NEXT_PUBLIC_BRISK_PRODUCTION_MAGNIFIC === "enabled";
+  const { run: videoDraftRun, start: startVideoDraft, resume: resumeVideoDraft } = useVideoDraftRun(workspaceId, getOnboardedBearer, addVoiceover, magnificEnabled);
   const visibleVideoDraft = scope === "current" && videoDraftRun?.projectId === contextProject?.id ? videoDraftRun : null;
   const sharedWork = process.env.NEXT_PUBLIC_BRISK_SHARED_SCRIPT === "enabled" && studioAccess
     ? workFor(workspaceId) : undefined;

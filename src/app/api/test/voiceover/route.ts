@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export function POST(request: Request) {
   const production = productionStudioConnection();
   return createVoiceoverApi(production ?? httpTestEnvironment(), {
-    enabled: Boolean(production) || googleStudioPreviewEnabled(),
+    enabled: production ? process.env.NEXT_PUBLIC_BRISK_PRODUCTION_MAGNIFIC === "enabled" : googleStudioPreviewEnabled(),
     getKey: () => process.env.BRISK_MAGNIFIC_API_KEY ?? "",
   })(request);
 }

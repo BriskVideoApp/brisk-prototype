@@ -6,7 +6,8 @@ import { Input } from "../../../Brisk DS/src/app/components/Input";
 
 type LinkAction = "status" | "create" | "revoke";
 
-export function EditGuestLinkControl({ manage }: {
+export function EditGuestLinkControl({ manage, unavailableMessage = "Guest review is available for shared uploads." }: {
+  unavailableMessage?: string;
   manage?: (action: LinkAction, signal?: AbortSignal) => Promise<string | null>;
 }) {
   const [token, setToken] = useState<string | null>(null);
@@ -73,7 +74,7 @@ export function EditGuestLinkControl({ manage }: {
     </div>
     {copyFallback ? <Input size="S" label="Review link" readOnly value={copyFallback} onFocus={event => event.currentTarget.select()} /> : null}
     {message ? <p className="label-xs" role="status">{message}</p> : null}
-  </> : <p className="label-xs">Guest review is available for shared uploads.</p>;
+  </> : <p className="label-xs">{unavailableMessage}</p>;
 
   return <section className="guest-edit-link-control" aria-label="Guest review">
     <p className="label-s-semibold">Anyone with the review link can watch and comment</p>

@@ -208,7 +208,7 @@ export function ScriptPage({
   const { openAssistant, playbook, registerResponseDraftHandler, registerScriptPromptContext } = useBriskAi();
   const { selectedRole } = usePrototypeRole();
   const viewer = usePrototypeViewer();
-  const { state: prototypeState, studioPreviewAccess, withReferenceClient, getOnboardedBearer } = usePrototypeState();
+  const { state: prototypeState, studioPreviewAccess, productionStudioRole, withReferenceClient, getOnboardedBearer } = usePrototypeState();
   const studioId = prototypeState.session.activeWorkspaceId;
   const actorId = prototypeState.session.activeUserId;
   const uploadScope = JSON.stringify([studioId, project.id, actorId]);
@@ -424,7 +424,8 @@ export function ScriptPage({
   const selectedVersion = versions.find((version) => version.id === selectedVersionId) ?? versions[versions.length - 1] ?? latestVersion;
   const versionQuery = `?version=${encodeURIComponent(selectedVersion.id)}`;
   const hasScriptWords = totalWords > 0;
-  const canGenerateVoiceover = studioPreviewAccess === "ready" && selectedRole === "Studio Staff"
+  const magnificEnabled = !productionStudioRole || process.env.NEXT_PUBLIC_BRISK_PRODUCTION_MAGNIFIC === "enabled";
+  const canGenerateVoiceover = magnificEnabled && studioPreviewAccess === "ready" && selectedRole === "Studio Staff"
     && scriptReady && !!studioWork?.hasProject(project.id)
     && canActOnProject(viewer, project, prototypeState, "edit", "script");
   useEffect(() => {
@@ -2287,7 +2288,8 @@ export function ScriptPage({
   const voicePreferences = voiceoverOpen
     ? parseVoiceoverValue(selectProjectBrief(prototypeState, project.id)?.fields.voiceover?.value ?? "")
     : null;
-  const canResolveStock = studioPreviewAccess === "ready" && selectedRole === "Studio Staff" && studioWork?.hasProject(project.id);
+  const canPreviewLinks = studioPreviewAccess === "ready" && selectedRole === "Studio Staff" && studioWork?.hasProject(project.id);
+  const canResolveStock = magnificEnabled && canPreviewLinks;
 
   const requestScriptPreview = useCallback(async (
     endpoint: "stock-preview" | "script-link-preview" | "script-video",
@@ -2588,7 +2590,7 @@ export function ScriptPage({
             onDuplicateRow={duplicateRowById}
             onGuardApproved={isPreviewingVersion ? () => false : guardEditable}
             onLookupStockPreview={canResolveStock ? lookupStockPreview : undefined}
-            onLookupLinkPreview={canResolveStock ? lookupLinkPreview : undefined}
+            onLookupLinkPreview={canPreviewLinks ? lookupLinkPreview : undefined}
             onOpenRowAnnotation={openUniversalRowAnchor}
             onPasteWords={handleWordsPaste}
             onReorderRows={(targetRowId) => {

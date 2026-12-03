@@ -1207,7 +1207,12 @@ export function VideoReviewScreen({
     customerName: project.clientName,
     projectAccessOnly: true,
     guestReviewLink: selectedRole === "Studio Staff" && selectedReviewVersion && canActOnProject(viewer, project, prototypeState, "send", "edit")
-      ? <EditGuestLinkControl key={selectedReviewVersion.label} manage={manageGuestLink} /> : undefined,
+      ? <EditGuestLinkControl
+        key={`${selectedReviewVersion.label}:${selectedReviewVersion.releasedToClient}`}
+        manage={selectedReviewVersion.releasedToClient ? manageGuestLink : undefined}
+        unavailableMessage={connected && !selectedReviewVersion.releasedToClient
+          ? "Release this version before sharing it with guests." : undefined}
+      /> : undefined,
     shareUrl: connected ? "/studio-onboard?view=invitations" : selectedReviewVersion ? `/projects/${project.id}/stages/edit?version=${encodeURIComponent(selectedReviewVersion.label)}` : `/projects/${project.id}/stages/edit`,
   } satisfies ShareActionRowProps;
 

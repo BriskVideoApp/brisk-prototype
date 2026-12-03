@@ -16,7 +16,7 @@ type Run = {
   error?: string;
 };
 
-export function useVideoDraftRun(workspaceId: string, getBearer: () => Promise<string | null>, saveAudio: SaveVoiceover) {
+export function useVideoDraftRun(workspaceId: string, getBearer: () => Promise<string | null>, saveAudio: SaveVoiceover, magnificEnabled: boolean) {
   const [run, setRun] = useState<Run | null>(null);
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
@@ -34,12 +34,12 @@ export function useVideoDraftRun(workspaceId: string, getBearer: () => Promise<s
 
     try {
       if (prepare) {
-        update({ progress: "Writing the Script and looking for opening footage…" });
+        update({ progress: magnificEnabled ? "Writing the Script and looking for opening footage…" : "Writing the Script…" });
         const draft = await prepare(controller.signal, () => update({ progress: "Saving the new Script version…" }));
         controller.signal.throwIfAborted();
-        update({ draft });
+        update({ draft: magnificEnabled ? draft : { ...draft, voice: undefined, searched: 0 } });
       }
-      if (current.draft?.voice && !current.mediaHref) {
+      if (magnificEnabled && current.draft?.voice && !current.mediaHref) {
         update({ progress: "Generating the voiceover and saving it to Media…" });
         const assetId = await generateScriptVoiceover({
           workspaceId, projectId: current.projectId, versionLabel: current.draft.label,
@@ -56,7 +56,7 @@ export function useVideoDraftRun(workspaceId: string, getBearer: () => Promise<s
       active.current = null;
     }
     if (current.draft && prepare && !controller.signal.aborted) openScript(current.draft.scriptHref);
-  }, [getBearer, saveAudio, workspaceId]);
+  }, [getBearer, magnificEnabled, saveAudio, workspaceId]);
 
   const start = useCallback((options: {
     projectId: string;

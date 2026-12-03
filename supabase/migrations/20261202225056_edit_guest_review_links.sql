@@ -1,5 +1,5 @@
--- Guest review links grant access to one playable version. Sharing a link
--- does not change access to the project or release the cut in the client portal.
+-- Guest review links grant access to one released, playable version.
+-- Link creation never releases a cut or changes project access.
 create table brisk_private.edit_review_links (
   version_id uuid primary key references brisk_private.work_edit_versions on delete cascade,
   token text not null unique default replace(gen_random_uuid()::text || gen_random_uuid()::text,'-','')
@@ -14,7 +14,7 @@ begin
   perform pg_advisory_xact_lock(hashtextextended(p_studio::text,1));
   if not exists(select from brisk_private.edit_scope(p_studio,p_project,null))
     or not exists(select from brisk_private.work_edit_versions v where (v.id,v.studio_id,v.project_id)=(p_version,p_studio,p_project)
-      and v.number is not null and v.playback_id is not null) then
+      and v.number is not null and v.playback_id is not null and v.released_at is not null) then
     raise exception 'Cut access required' using errcode='42501';
   end if;
   case p_action
@@ -33,7 +33,7 @@ returns brisk_private.work_edit_versions language sql stable security invoker se
   select v.* from brisk_private.edit_review_links l
   join brisk_private.work_edit_versions v on v.id=l.version_id
   join brisk_private.studio_work_records r on (r.studio_id,r.kind,r.id)=(v.studio_id,'project',v.project_id)
-  where l.token=p_token and v.number is not null and v.playback_id is not null
+  where l.token=p_token and v.released_at is not null and v.number is not null and v.playback_id is not null
     and r.data->>'status' is distinct from 'Archived'
 $$;
 

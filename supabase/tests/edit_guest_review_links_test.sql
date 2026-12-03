@@ -38,6 +38,11 @@ select jsonb_build_object('comments',jsonb_build_array(
   jsonb_build_object('id','external','versionLabel','v1','body','Project-facing note','authorId',:'staff',
     'visibility','external','resolved',false,'replies','[]'::jsonb)), 'statuses','{}'::jsonb) notes \gset
 select pg_temp.assert_guest(brisk_test_api.save_work_edit_notes(:'studio','film',0,:'notes')=1);
+-- A staff member must release a playable version before creating its guest link.
+select pg_temp.deny_guest(format('select brisk_test_api.manage_edit_review_link(%L,%L,%L,%L)',
+  :'studio','film',:'cut','create'),'42501');
+select brisk_test_api.release_work_edit(:'studio','film',:'cut');
+select brisk_test_api.release_work_edit(:'studio','film',:'other_cut');
 select brisk_test_api.manage_edit_review_link(:'studio','film',:'cut','create') token \gset
 select brisk_test_api.manage_edit_review_link(:'studio','film',:'other_cut','create') other_token \gset
 select pg_temp.assert_guest(length(:'token')=64 and :'token'<>:'other_token'
@@ -68,4 +73,11 @@ select pg_temp.deny_guest(format('select brisk_test_api.read_edit_review_link(%L
 select pg_temp.deny_guest(format('select brisk_test_api.add_edit_review_link_comment(%L,%L,%L,%L,0)',
   :'token',:'guest_note','Mina','Revoked'),'42501');
 select pg_temp.assert_guest(brisk_test_api.read_edit_review_link(:'other_token')->>'playbackId'='fixture_playback_two');
+-- An existing token cannot read or comment on a cut whose release was removed.
+reset role;
+update brisk_private.work_edit_versions set released_at=null where id=:'other_cut';
+set local role service_role;
+select pg_temp.deny_guest(format('select brisk_test_api.read_edit_review_link(%L)',:'other_token'),'42501');
+select pg_temp.deny_guest(format('select brisk_test_api.add_edit_review_link_comment(%L,%L,%L,%L,0)',
+  :'other_token',:'guest_note','Mina','Blocked'),'42501');
 rollback;
