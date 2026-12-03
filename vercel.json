@@ -1,5 +1,6 @@
 {
   "framework": "nextjs",
+  "buildCommand": "node src/backend/check-production-edit-credentials.mjs && npm run build",
   "git": {
     "deploymentEnabled": {
       "codex/backend-foundation": false
