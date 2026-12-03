@@ -27,8 +27,10 @@ export function CanonicalProjectBriefRoute({ projectId, askBriskDraft = false, p
       initialFields={brief.fields}
       briefConfiguration={brief.configuration}
       onFieldsChange={(fields) => updateProjectBrief(project.id, fields)}
-      requestDescriptionRewrite={askBriskDraft ? (request, signal) =>
-        requestPassageRewrite("brief-rewrite", getOnboardedBearer, request, signal) : undefined}
+      requestDescriptionRewrite={askBriskDraft || (production && process.env.NEXT_PUBLIC_BRISK_PRODUCTION_ASK_BRISK === "enabled")
+        ? (request, signal) => requestPassageRewrite("brief-rewrite", getOnboardedBearer,
+          { ...request, workspaceId: project.workspaceId, projectId: project.id }, signal)
+        : undefined}
       requestAiDraft={askBriskDraft || production ? async request => {
         const bearer = await getOnboardedBearer();
         if (!bearer) throw new Error("Sign in to Brisk in this tab before requesting an AI draft.");

@@ -147,6 +147,7 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
   enabled: boolean;
   budgetId?: string;
   production?: boolean;
+  productionAssistant?: boolean;
   model?: string;
   getServerKey: () => string;
   getMagnificKey?: () => string;
@@ -170,7 +171,9 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
     try {
       const url = new URL(request.url);
       const production = options.production === true;
-      const ready = production ? surface === "brief-draft" && productionStudioReady(config, url.origin)
+      const assistant = production && options.productionAssistant === true;
+      const ready = production
+        ? (surface === "brief-draft" || (assistant && !mcp)) && productionStudioReady(config, url.origin)
         : budgetIdPattern.test(options.budgetId ?? "") && testConnectionReady(config, url.origin);
       if (!options.enabled || !supportedAskBriskModel(model) || !ready) {
         throw new HttpError(503, "DRAFTING_UNAVAILABLE");
@@ -182,10 +185,13 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
       }
       const bearer = /^Bearer ([A-Za-z0-9._~-]{1,8192})$/i.exec(request.headers.get("authorization") ?? "")?.[1];
       if (!bearer) throw new HttpError(401, "AUTH_REQUIRED");
-      const port = verifiedPort(config.url!, config.publishableKey!, bearer, command => production
-        ? command === productionBudgetRpc : analyse
-        ? ["reference_analysis_budget", "read_session_access"].includes(command)
-        : budgetRpcs.includes(command) || (stage && stageReadRpcs.includes(command)) || (studio && studioReads.includes(command)) || (chatDraft && chatDraftReads.includes(command)));
+      const port = verifiedPort(config.url!, config.publishableKey!, bearer, command => {
+        const readsContext = (stage && stageReadRpcs.includes(command)) || (chatDraft && chatDraftReads.includes(command))
+          || (studio && (production ? command === "read_session_access" : studioReads.includes(command)))
+          || (analyse && command === "read_session_access");
+        if (production) return command === productionBudgetRpc || Boolean(assistant && readsContext);
+        return readsContext || (analyse ? command === "reference_analysis_budget" : budgetRpcs.includes(command));
+      });
       return await withTestRequestDeadline(async deadline => {
         const signal = AbortSignal.any([deadline, request.signal]);
         const user = await port.getUser();
@@ -193,13 +199,13 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
         const input = await readTestJsonBody(request, (chatDraft ? 32 : stage || studio ? 256 : 128) * 1024);
         const pilot = user.email?.toLowerCase() === pilotMailbox;
         if (studio && input.action === "searchGmail") {
-          if (!pilot) throw new HttpError(403, "ACCESS_DENIED");
+          if (production || !pilot) throw new HttpError(403, "ACCESS_DENIED");
           await studioReader(port, user.id, input.workspaceId, signal);
           if (typeof input.googleToken !== "string" || !/^[a-zA-Z0-9._~+-]{1,8192}$/.test(input.googleToken)
             || typeof input.query !== "string" || !input.query.trim() || input.query.length > 300) throw new HttpError(422, "INVALID_CONTEXT");
           return response({ messages: await readPilotMailbox(input.googleToken, input.query, signal) });
         }
-        if (studio && !pilot && Array.isArray(input.records) && input.records.some(r => /^Gmail(?: ·| search)/.test(String(record(r)?.label)))) {
+        if (studio && (production || !pilot) && Array.isArray(input.records) && input.records.some(r => /^Gmail(?: ·| search)/.test(String(record(r)?.label)))) {
           throw new HttpError(403, "ACCESS_DENIED");
         }
         const rpcId = input.id;
@@ -219,11 +225,13 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
         }
         try {
           const maxOutput = analyse || chatDraft ? 1024 : studio || stage || rewrite ? 2048 : maxBriefOutputTokens;
-          const revision = rewrite ? passageRewriteContext(input, model, surface === "draft-rewrite") : null;
-          const analysis = analyse ? await referenceAnalysisContext(input, model, port, user.id, signal) : null;
           const { workspaceId, projectId, ...briefInput } = input;
-          if (production && (typeof workspaceId !== "string" || !budgetIdPattern.test(workspaceId)
-            || typeof projectId !== "string" || !projectId.trim() || projectId.length > 240)) {
+          const revision = rewrite ? passageRewriteContext(briefInput, model, surface === "draft-rewrite") : null;
+          const analysis = analyse ? await referenceAnalysisContext(input, model, port, user.id, signal) : null;
+          const budgetWorkspace = analyse ? input.studioId : workspaceId;
+          const workspaceScope = studio || analyse;
+          if (production && (typeof budgetWorkspace !== "string" || !budgetIdPattern.test(budgetWorkspace)
+            || (!workspaceScope && (typeof projectId !== "string" || !projectId.trim() || projectId.length > 240)))) {
             throw new HttpError(422, "INVALID_PROJECT");
           }
           const args = analysis || studio || stage || rewrite || chatDraft ? null
@@ -231,13 +239,17 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
           if (!analysis && !studio && !stage && !revision && !chatDraft && !args) throw new HttpError(422, "INVALID_NOTES");
           signal.throwIfAborted();
           const chatContext = chatDraft ? await chatDraftModelContext(input, model, port, user.id, signal) : null;
-          const studioResult = studio ? await studioModelContext(input, model, port, user.id, signal) : null;
+          // Live's Studio sources already come from the signed-in native workspace.
+          const studioResult = studio ? await studioModelContext(production ? { ...input, hostedProjects: [] } : input,
+            model, port, user.id, signal) : null;
           if (studioResult?.immediate) return response(studioResult.immediate);
           const budgetCall = (action: "read" | "reserve" | "settle", parameters: Record<string, unknown>) => production
             ? port.rpc(productionBudgetRpc, { ...parameters, p_action: action }, signal) : analyse
             ? port.rpc("reference_analysis_budget", {...parameters, p_studio: input.studioId, p_action: action}, signal)
             : port.rpc({read: readBudgetRpc, reserve: reserveBudgetRpc, settle: settleBudgetRpc}[action], parameters, signal);
-          const budgetArgs = production ? { p_studio: workspaceId, p_project: projectId } : { p_budget_id: options.budgetId };
+          const budgetArgs = production
+            ? { p_studio: budgetWorkspace, p_project: workspaceScope ? null : projectId }
+            : { p_budget_id: options.budgetId };
           const activeBudget = await budgetCall("read", budgetArgs);
           if (activeBudget.error?.code === "42501") throw new HttpError(403, "ACCESS_DENIED");
           if (activeBudget.error) throw new HttpError(503, "DRAFTING_UNAVAILABLE");
@@ -252,7 +264,7 @@ export function createAskBriskDraftApi(config: TestConnectionConfig, options: {
           const stockRows = stageResult?.stockRows;
           const magnificKey = stockRows ? options.getMagnificKey?.().trim() ?? "" : "";
           if (stockRows && !hasMagnificKey(magnificKey)) {
-            return response({ answer: "Magnific stock search is waiting for an API key in Studio Preview.", stockSearch: true, draft: "", sourceLabels: [] });
+            return response({ answer: "Magnific stock search is waiting for an API key in this environment.", stockSearch: true, draft: "", sourceLabels: [] });
           }
           if (stockRows && !stockRows.length) {
             return response({ answer: input.stockRowId ? "That Script row is unavailable. Tell me which row to search for."

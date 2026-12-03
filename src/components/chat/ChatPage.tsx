@@ -361,7 +361,8 @@ export function ChatPage({ initialProjectId, initialMessageId, embedded = false,
   }, [accessibleProjects, effectiveCurrentUserId, messages, selectedCompanyChatClientName]);
   const activeProjectChat = selectedProject ?? selectedCompanyChatProject;
   const activeProjectChatId = activeProjectChat?.id ?? null;
-  const canDraftChat = studioPreviewAccess === "ready" && isStudioStaff && !productionStudioRole
+  const canDraftChat = studioPreviewAccess === "ready" && isStudioStaff
+    && (!productionStudioRole || process.env.NEXT_PUBLIC_BRISK_PRODUCTION_ASK_BRISK === "enabled")
     && process.env.NEXT_PUBLIC_BRISK_SHARED_SCRIPT === "enabled";
   const draftHandoffProject = !embedded && canDraftChat && chatDraftRequest
     && searchParams.get("project") === chatDraftRequest.projectId && work?.hasProject(chatDraftRequest.projectId)

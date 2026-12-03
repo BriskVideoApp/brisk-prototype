@@ -2734,7 +2734,7 @@ export function ScriptPage({
                 rewrite={async (target, instruction, signal) => {
                   const brief = selectProjectBrief(prototypeState, project.id);
                   const result = await requestPassageRewrite("draft-rewrite", getOnboardedBearer, {
-                    ...target, instruction, projectName: project.name.slice(0, 240),
+                    ...target, instruction, workspaceId: studioId, projectId: project.id, projectName: project.name.slice(0, 240),
                     currentBrief: brief ? briefDraftContext(brief.fields, brief.configuration.excludedFieldIds) : undefined,
                     studioGuidance: selectedRole === "Studio Staff" ? playbook.customInstructions : undefined,
                   }, signal);

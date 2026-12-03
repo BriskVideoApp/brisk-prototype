@@ -1,4 +1,4 @@
-import { readEditUploadAddress } from "./edit-upload-address";
+import { readMuxUploadAddress } from "@/data/mux-upload-address";
 import type { TestSdkClient } from "./test-session";
 import { withTestRequestDeadline } from "./test-request-deadline";
 import type { ReviewComment, ReviewVersionStatus } from "@/components/video-review/types";
@@ -104,7 +104,7 @@ export function sharedEditAccess(withClient: WithClient, scope: EditScope, actor
     },
     async upload(file: File, version: string, signal: AbortSignal, started: () => void) {
       const result = await media({ action: "start", version, name: file.name, bytes: file.size }, signal);
-      const address = readEditUploadAddress(result.url);
+      const address = readMuxUploadAddress(result.url);
       if (!address) throw new EditSyncError("INVALID_UPLOAD");
       started();
       const transfer = await fetch(address, { method: "PUT", body: file, credentials: "omit", redirect: "error", signal });

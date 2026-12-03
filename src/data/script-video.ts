@@ -1,3 +1,5 @@
+import { readMuxUploadAddress } from "./mux-upload-address";
+
 export type ScriptMuxUpload = {
   uploadId: string;
   proof: string;
@@ -13,10 +15,8 @@ export function readScriptMuxUpload(value: unknown): ScriptMuxUpload | undefined
 }
 
 export function muxUploadAddress(value: unknown) {
-  if (typeof value !== "string" || !URL.canParse(value)) return;
-  const address = new URL(value);
-  if (address.protocol === "https:" && ["storage.googleapis.com", "uploads.mux.com"].includes(address.hostname)
-    && !address.username && !address.password && !address.port && !address.hash) return address.href;
+  const address = readMuxUploadAddress(value);
+  if (address && !address.hash) return address.href;
 }
 
 export type ScriptVideoRequest = { action: "start"; mediaId: string; bytes: number } | { action: "playback"; mediaId: string };

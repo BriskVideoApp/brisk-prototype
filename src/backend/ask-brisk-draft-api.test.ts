@@ -27,7 +27,7 @@ const followUps = [
 const referenceImage = "data:image/jpeg;base64,/9j/2Q==";
 
 function harness(enabled = true, allowed = true, amount = 10_000_000_000, turn: object = {},
-  options?: { production?: boolean; readSources?: typeof readBriefWebSources; getMagnificKey?: () => string }) {
+  options?: { production?: boolean; productionAssistant?: boolean; readSources?: typeof readBriefWebSources; getMagnificKey?: () => string }) {
   let remaining = amount;
   const holds = new Map<string, number>();
   const rpc = vi.fn(async (command: string, params: Record<string, unknown>): Promise<Awaited<ReturnType<TestSessionPort["rpc"]>>> => {
@@ -829,6 +829,35 @@ it("returns a client chat draft using shared conversation and read-only project 
   expect(h.rpc.mock.calls.map(([command]) => command)).toEqual([
     "read_session_access", "read_work_script", "read_ask_brisk_budget", "reserve_ask_brisk_budget", "settle_ask_brisk_budget",
   ]);
+});
+
+it("meters Live Chat drafts against the authorised Studio project and never sends the reply", async () => {
+  const proposedReply = "The script draft is with you now for review.";
+  const h = harness(true, true, undefined, { draft: proposedReply }, { production: true, productionAssistant: true });
+  h.rpc.mockResolvedValueOnce({ data: stockAccess, error: null });
+  h.rpc.mockResolvedValueOnce({ data: { revision: 0, document: null }, error: null });
+  const result = await h.api(request(chatDraftInput, "fixture", true), "chat-draft");
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ draft: proposedReply });
+  expect(h.rpc.mock.calls.map(([command]) => command)).toEqual([
+    "read_session_access", "read_work_script", "studio_brief_ai_budget", "studio_brief_ai_budget", "studio_brief_ai_budget",
+  ]);
+  expect(h.rpc.mock.calls.slice(2).map(([, params]) => [params.p_studio, params.p_project, params.p_action])).toEqual(
+    ["read", "reserve", "settle"].map(action => [chatDraftInput.workspaceId, chatDraftInput.projectId, action]));
+});
+
+it("uses the Live workspace budget for reference analysis and rejects calls on the Preview hostname", async () => {
+  const studioId = crypto.randomUUID();
+  const feature = { aspect: "Visual style", note: "Use warm colours against a neutral background." };
+  const h = harness(true, true, undefined, { features: [feature] }, { production: true, productionAssistant: true });
+  h.rpc.mockResolvedValueOnce({ data: { user_id: "studio-fixture",
+    studio_memberships: [{ studio_id: studioId, access_level: "studio_staff" }] }, error: null });
+  expect((await h.api(request({ studioId, referenceImage }), "reference-analysis")).status).toBe(503);
+  expect(h.fetcher).not.toHaveBeenCalled();
+  const response = await h.api(request({ studioId, referenceImage }, "fixture", true), "reference-analysis");
+  expect(response.status).toBe(200);
+  expect(h.rpc.mock.calls.slice(1).map(([command, params]) => [command, params.p_studio, params.p_project, params.p_action])).toEqual(
+    ["read", "reserve", "settle"].map(action => ["studio_brief_ai_budget", studioId, null, action]));
 });
 
 it("denies Chat drafting without project access before using the model", async () => {

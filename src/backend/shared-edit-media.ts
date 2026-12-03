@@ -1,5 +1,5 @@
-import { readEditUploadAddress } from "./edit-upload-address";
-import { testConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
+import { readMuxUploadAddress } from "@/data/mux-upload-address";
+import { studioConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
 import { createScopedBearerSessionPort, HttpError, readTestJsonBody } from "./http-test-api";
 import { signedCutPlayback } from "./internal-cut-playback-api";
 import { withTestRequestDeadline } from "./test-request-deadline";
@@ -28,7 +28,7 @@ export function sharedEditMediaHandler(config: TestConnectionConfig, settings: S
     function reply(status: number, data: object) { return Response.json(data, { status, headers }); }
     try {
       const url = new URL(request.url);
-      if (!settings.enabled || !testConnectionReady(config, url.origin)) throw new HttpError(503, "MEDIA_UNAVAILABLE");
+      if (!settings.enabled || !studioConnectionReady(config, url.origin)) throw new HttpError(503, "MEDIA_UNAVAILABLE");
       if (request.headers.get("origin") !== url.origin || request.headers.get("sec-fetch-site") === "cross-site" || url.search)
         throw new HttpError(403, "ORIGIN_DENIED");
       const token = /^Bearer ([A-Za-z0-9._~-]{1,8192})$/i.exec(request.headers.get("authorization") ?? "")?.[1];
@@ -88,7 +88,7 @@ export function sharedEditMediaHandler(config: TestConnectionConfig, settings: S
           if (reserved !== true) throw new HttpError(409, "UPLOAD_ALREADY_STARTED");
           const upload = await mux("/video/v1/uploads", { cors_origin: url.origin, timeout: 1800,
             new_asset_settings: { passthrough: version, playback_policies: ["signed"], static_renditions: [{ resolution: "highest" }] } });
-          const address = readEditUploadAddress(upload.url);
+          const address = readMuxUploadAddress(upload.url);
           if (typeof upload.id !== "string" || !muxId.test(upload.id) || !address)
             throw new HttpError(502, "INVALID_UPLOAD");
           await register(upload.id);

@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { isSharedScriptDocument } from "@/data/shared-script";
 import { muxUploadAddress, muxVideoIdPattern, readScriptMuxUpload } from "@/data/script-video";
 import { record } from "./ask-brisk-draft";
-import { testConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
+import { studioConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
 import { createScopedBearerSessionPort, HttpError, readTestJsonBody } from "./http-test-api";
 import { signedMuxStreamPlayback } from "./internal-cut-playback-api";
 import { withTestRequestDeadline } from "./test-request-deadline";
@@ -31,7 +31,7 @@ export function createScriptVideoApi(config: TestConnectionConfig, settings: Set
     const headers = { "Cache-Control": "private, no-store", Vary: "Authorization, Origin" };
     try {
       const url = new URL(request.url);
-      if (!settings.enabled || !testConnectionReady(config, url.origin)) throw new HttpError(503, "VIDEO_UNAVAILABLE");
+      if (!settings.enabled || !studioConnectionReady(config, url.origin)) throw new HttpError(503, "VIDEO_UNAVAILABLE");
       if (request.headers.get("origin") !== url.origin || request.headers.get("sec-fetch-site") === "cross-site" || url.search)
         throw new HttpError(403, "ORIGIN_DENIED");
       const token = /^Bearer ([\w.~-]{1,8192})$/i.exec(request.headers.get("authorization") ?? "")?.[1];

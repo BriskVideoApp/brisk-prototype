@@ -1,6 +1,6 @@
 import { magnificClipId, magnificUrl, type MagnificStockClip } from "@/data/stock-footage";
 import { record } from "./ask-brisk-draft";
-import { testConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
+import { studioConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
 import { createScopedBearerSessionPort, HttpError, readTestJsonBody } from "./http-test-api";
 import { withTestRequestDeadline } from "./test-request-deadline";
 import { readLinkedPage, scriptLinkMetadata } from "./script-link-preview";
@@ -119,7 +119,7 @@ export function createStockPreviewApi(config: TestConnectionConfig, options: {
   return async (request: Request) => {
     try {
       const origin = new URL(request.url).origin;
-      if (!options.enabled || !testConnectionReady(config, origin)) throw new HttpError(503, "UNAVAILABLE");
+      if (!options.enabled || !studioConnectionReady(config, origin)) throw new HttpError(503, "UNAVAILABLE");
       if ((request.headers.has("origin") && request.headers.get("origin") !== origin)
         || request.headers.get("sec-fetch-site") === "cross-site") throw new HttpError(403, "ORIGIN_DENIED");
       const token = /^Bearer ([\w.~-]{1,8192})$/i.exec(request.headers.get("authorization") ?? "")?.[1];

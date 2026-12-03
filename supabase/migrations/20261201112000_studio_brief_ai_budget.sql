@@ -11,7 +11,7 @@ create table brisk_private.studio_brief_ai_requests (
   id uuid primary key,
   studio_id uuid not null references brisk_private.studio_brief_ai_budgets(studio_id) on delete cascade,
   actor_id uuid not null,
-  project_id text not null check (length(project_id) between 1 and 240),
+  project_id text check (length(project_id) between 1 and 240),
   reserved_nano_usd bigint not null check (reserved_nano_usd > 0),
   estimated_nano_usd bigint check (estimated_nano_usd between 0 and reserved_nano_usd),
   created_at timestamptz not null default now()
@@ -32,10 +32,11 @@ declare
 begin
   perform 1 from brisk.studio_memberships where studio_id=p_studio and user_id=actor
     and state='active' and revoked_at is null and access_level in ('studio_admin','studio_staff') for share;
-  if not found or not exists (
+  if not found or (p_project is not null and not exists (
     select from brisk_private.studio_work_records where studio_id=p_studio and kind='project' and id=p_project
-  ) then
-    raise exception 'Studio project access required' using errcode='42501';
+      and data->>'status' is distinct from 'Archived'
+  )) then
+    raise exception 'Studio access required' using errcode='42501';
   end if;
 
   if p_action='reserve' then
@@ -54,7 +55,7 @@ begin
     perform 1 from brisk_private.studio_brief_ai_budgets where studio_id=p_studio for update;
     update brisk_private.studio_brief_ai_requests
       set estimated_nano_usd=p_estimate_nano_usd
-      where id=p_request_id and studio_id=p_studio and actor_id=actor and project_id=p_project
+      where id=p_request_id and studio_id=p_studio and actor_id=actor and project_id is not distinct from p_project
         and estimated_nano_usd is null and p_estimate_nano_usd between 0 and reserved_nano_usd
       returning reserved_nano_usd into held;
     if not found then return null; end if;

@@ -191,11 +191,12 @@ export function BriskAiAssistant() {
     studioName: studio.details.name,
   }), [conversationContext.clientName, conversationContext.projectName, conversationContext.stage, scope, studio.details.name]);
   const contextProject = model.projects.find((project) => project.id === conversationContext.projectId);
-  const studioAccess = studioPreviewAccess === "ready" && selectedRole === "Studio Staff";
+  const assistantEnabled = !productionStudioRole || process.env.NEXT_PUBLIC_BRISK_PRODUCTION_ASK_BRISK === "enabled";
+  const studioAccess = assistantEnabled && studioPreviewAccess === "ready" && selectedRole === "Studio Staff";
   const workspaceId = model.state.session.activeWorkspaceId;
   const { run: videoDraftRun, start: startVideoDraft, resume: resumeVideoDraft } = useVideoDraftRun(workspaceId, getOnboardedBearer, addVoiceover);
   const visibleVideoDraft = scope === "current" && videoDraftRun?.projectId === contextProject?.id ? videoDraftRun : null;
-  const sharedWork = process.env.NEXT_PUBLIC_BRISK_SHARED_SCRIPT === "enabled" && studioAccess && !productionStudioRole
+  const sharedWork = process.env.NEXT_PUBLIC_BRISK_SHARED_SCRIPT === "enabled" && studioAccess
     ? workFor(workspaceId) : undefined;
   const canRunVideoDraft = Boolean(contextProject && scope === "current" && !isHistoricalConversation
     && contextProject.id === routeContext.projectId && contextProject.id !== clientNewVideoScriptProject.id
@@ -259,7 +260,7 @@ export function BriskAiAssistant() {
 
   const stage = conversationContext.stage;
   const isProductionStage = stage === "script" || stage === "storyboard" || stage === "shoot" || stage === "edit" || stage === "masters";
-  const connectedStage = studioPreviewAccess === "ready" && scope === "current" && isProductionStage && Boolean(contextProject);
+  const connectedStage = assistantEnabled && studioPreviewAccess === "ready" && scope === "current" && isProductionStage && Boolean(contextProject);
   const connectedStudio = studioAccess && !connectedStage && !isSharedBrief;
   const lastMessage = messages.at(-1);
   const lastResponse = lastMessage?.role === "assistant" ? lastMessage.response : undefined;
@@ -1252,7 +1253,7 @@ export function BriskAiAssistant() {
                   } : undefined}
                   rewrite={connectedStage && contextProject ? async (target, instruction, signal) => {
                     const result = await requestPassageRewrite("draft-rewrite", getOnboardedBearer, {
-                      ...target, instruction, projectName: contextProject.name,
+                      ...target, instruction, workspaceId, projectId: contextProject.id, projectName: contextProject.name,
                       studioGuidance: selectedRole === "Studio Staff" ? playbook.customInstructions : standardInstructions,
                     }, signal);
                     return result.replacement;

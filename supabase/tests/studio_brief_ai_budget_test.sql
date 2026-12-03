@@ -48,6 +48,13 @@ select test.assert_true(brisk_test_api.studio_brief_ai_budget('1b200000-0000-000
 select test.assert_true(brisk_test_api.studio_brief_ai_budget('1b200000-0000-0000-0000-000000000001','brief-fixture','settle',
   '1b300000-0000-0000-0000-000000000001',25) is null,'settlement cannot be replayed');
 
+select test.assert_true(brisk_test_api.studio_brief_ai_budget('1b200000-0000-0000-0000-000000000001',null,'reserve',
+  '1b300000-0000-0000-0000-000000000003',20)->>'remaining_nano_usd'='55','workspace drafts share the Studio budget');
+select test.assert_true(brisk_test_api.studio_brief_ai_budget('1b200000-0000-0000-0000-000000000001','brief-fixture','settle',
+  '1b300000-0000-0000-0000-000000000003',0) is null,'a project cannot settle a workspace reservation');
+select test.assert_true(brisk_test_api.studio_brief_ai_budget('1b200000-0000-0000-0000-000000000001',null,'settle',
+  '1b300000-0000-0000-0000-000000000003',2)->>'remaining_nano_usd'='73','workspace reservation settles against the same cap');
+
 reset role;
 update brisk.studio_memberships set state='revoked', revoked_at=now()
   where studio_id='1b200000-0000-0000-0000-000000000001' and user_id='1b100000-0000-0000-0000-000000000002';

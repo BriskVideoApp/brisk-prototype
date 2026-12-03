@@ -47,10 +47,10 @@ export async function requestChatReplyDraft(bearer: string, input: object, signa
     headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
     body: JSON.stringify(input),
   });
-  if (response.status === 401) throw new ChatDraftError("Sign in to Studio Preview, then retry.");
+  if (response.status === 401) throw new ChatDraftError("Sign in to Brisk, then retry.");
   if (response.status === 403) throw new ChatDraftError("Brisk needs Studio access to this project.");
   const result = await response.json().catch(() => null);
-  if (result?.error?.code === "DRAFT_BUDGET_UNAVAILABLE") throw new ChatDraftError("The Preview AI budget is unavailable.");
+  if (result?.error?.code === "DRAFT_BUDGET_UNAVAILABLE") throw new ChatDraftError("The Studio’s AI budget is unavailable.");
   if (!response.ok || typeof result?.draft !== "string" || !result.draft.trim()) {
     throw new ChatDraftError("Brisk couldn’t finish the draft.");
   }

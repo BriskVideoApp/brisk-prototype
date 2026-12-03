@@ -1,4 +1,4 @@
-import { testConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
+import { studioConnectionReady, type TestConnectionConfig } from "./connected-test-workflow";
 import { createScopedBearerSessionPort, HttpError, readTestJsonBody } from "./http-test-api";
 import { signedCutPlayback } from "./internal-cut-playback-api";
 import { withTestRequestDeadline } from "./test-request-deadline";
@@ -26,7 +26,7 @@ export function editReviewLinkHandler(config: TestConnectionConfig, settings: Se
     try {
       const url = new URL(request.url);
       const { serviceKey, signingKeyId, signingPrivateKey } = settings;
-      if (!settings.enabled || !serviceKey || !signingKeyId || !signingPrivateKey || !testConnectionReady(config, url.origin))
+      if (!settings.enabled || !serviceKey || !signingKeyId || !signingPrivateKey || !studioConnectionReady(config, url.origin))
         throw new HttpError(503, "LINK_UNAVAILABLE");
       if (request.headers.get("origin") !== url.origin || request.headers.get("sec-fetch-site") === "cross-site" || url.search)
         throw new HttpError(403, "ORIGIN_DENIED");
